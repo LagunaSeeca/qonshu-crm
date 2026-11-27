@@ -5,6 +5,10 @@ import { buildingKey, makeTeamWithUsers, uniq } from "@/test/fixtures";
 import { listStages, seedTeamStages } from "./stages";
 import { createLead, moveLeadStage } from "./leads";
 import { startTrialFromLead } from "./lead-conversion";
+// Asserted against the template's own length, never a literal: the checklist grew from 6 steps to
+// 10 when the five per-category data-entry steps replaced one combined step, and a hardcoded count
+// here fails for a reason that has nothing to do with what this test is about (seeding once).
+import { ONBOARDING_TEMPLATE } from "./onboarding-template";
 
 async function fixture(companyId?: string) {
   const t = await makeTeamWithUsers(companyId ? { companyId } : {});
@@ -153,7 +157,7 @@ describe("moveLeadStage: a building already on trial", () => {
     expect(await testPrisma.account.count({ where: { sourceLeadId: lead.id } })).toBe(1);
     const promoted = await testPrisma.account.findUniqueOrThrow({ where: { id: account.id } });
     expect(promoted.status).toBe("ACTIVE");
-    expect(await testPrisma.onboardingStep.count({ where: { accountId: account.id } })).toBe(6);
+    expect(await testPrisma.onboardingStep.count({ where: { accountId: account.id } })).toBe(ONBOARDING_TEMPLATE.length);
   });
 
   it("leaves the DEMO account alone on a LOST move", async () => {

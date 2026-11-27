@@ -29,7 +29,7 @@ function getReq(query?: Record<string, string>) {
   return new NextRequest(`http://localhost/api/users${qs}`, { method: "GET" });
 }
 
-function creds(role: "COMPANY_ADMIN" | "MEMBER" | "PARTNER_VIEWER") {
+function creds(role: "COMPANY_ADMIN" | "MEMBER" | "ONBOARDING" | "PARTNER_VIEWER") {
   return { name: "New Person", email: `${uniq("rt-")}@test.local`, password: "pw123456", role };
 }
 
@@ -128,6 +128,65 @@ describe("POST /api/users", () => {
     mockUser = su(partner);
     const res = await POST(postReq(creds("MEMBER")));
     expect(res.status).toBe(403);
+  });
+
+  // -------------------------------------------------------------------------------------------
+  // ONBOARDING. The role was previously UNCREATABLE: it is a real Role in the schema, createUser
+  // has handled it since the onboarding work, but the route's `z.enum` left it out, so every
+  // attempt was a 400 from Zod before any authorization ran. These assert the whole path through
+  // the route, because the enum is the only thing that changed and the enum is route-level.
+  //
+  // THE SESSION HERE CARRIES A companyId. A SUPER_ADMIN row has companyId null in this model, but
+  // a super admin REACHING the app has one — (app)/layout.tsx redirects a session without one
+  // straight to /login — and createUser falls back to the actor's companyId for this role. A super
+  // admin whose session really has none gets a 400 instead (asserted below): the route body has no
+  // `companyId` field to name one with.
+  // -------------------------------------------------------------------------------------------
+
+  it("SUPER_ADMIN creates an ONBOARDING user: 201, teamId null, the actor's company", async () => {
+    const { team } = await makeTeamWithUsers();
+    const sa = await makeUser("SUPER_ADMIN");
+    mockUser = { ...su(sa), companyId: team.companyId };
+    const res = await POST(postReq(creds("ONBOARDING")));
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.role).toBe("ONBOARDING");
+    expect(body.teamId).toBeNull();
+    const stored = await testPrisma.user.findUniqueOrThrow({ where: { id: body.id } });
+    expect(stored.companyId).toBe(team.companyId);
+    expect(stored.teamId).toBeNull();
+    // Teamless AND accountless: its buildings come from AccountAssignment rows and nothing else.
+    expect(stored.accountId).toBeNull();
+    expect(stored.status).toBe("ACTIVE");
+  });
+
+  it("a COMPANY_ADMIN creating an ONBOARDING user gets 403 and creates nothing", async () => {
+    const { suAdmin } = await makeTeamWithUsers();
+    mockUser = suAdmin;
+    const res = await POST(postReq(creds("ONBOARDING")));
+    // 403, not a 400 and not a quietly-downgraded MEMBER: an ONBOARDING login is company-wide (no
+    // team filter at all), so a team admin able to mint one would be minting reach beyond its own.
+    expect(res.status).toBe(403);
+    expect(await testPrisma.user.count({ where: { role: "ONBOARDING" } })).toBe(0);
+  });
+
+  it("a SUPER_ADMIN naming a teamId for an ONBOARDING user gets 400, not a dropped field", async () => {
+    const { team } = await makeTeamWithUsers();
+    const sa = await makeUser("SUPER_ADMIN");
+    mockUser = { ...su(sa), companyId: team.companyId };
+    const res = await POST(postReq({ ...creds("ONBOARDING"), teamId: team.id }));
+    expect(res.status).toBe(400);
+    expect(await testPrisma.user.count({ where: { role: "ONBOARDING" } })).toBe(0);
+  });
+
+  it("a SUPER_ADMIN session with NO company cannot create one through this route (400)", async () => {
+    await makeTeamWithUsers();
+    mockUser = su(await makeUser("SUPER_ADMIN"));
+    const res = await POST(postReq(creds("ONBOARDING")));
+    // The login would be unusable (accountScopeWhere's requireCompany throws without one), so
+    // createUser refuses rather than defaulting. The route body carries no companyId field, which
+    // is why this is a documented limit rather than a form the owner can fill in.
+    expect(res.status).toBe(400);
   });
 
   it("a suspended company gets no new logins (400)", async () => {

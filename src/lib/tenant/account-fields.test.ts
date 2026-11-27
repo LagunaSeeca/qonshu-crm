@@ -83,6 +83,23 @@ describe("account-fields", () => {
     expect(rows.every((r) => r.value === "")).toBe(true);
   });
 
+  it("getAccountFields blanks CURRENCY values for a caller without view_financials", async () => {
+    const { user, acc, team, c } = await setup("f9b");
+    const money = await createFieldDef(testPrisma, user, { label: "Agreed monthly fee", type: "CURRENCY" });
+    const area = await createFieldDef(testPrisma, user, { label: "Total area", type: "NUMBER" });
+    await setAccountFieldValue(testPrisma, user, acc.id, money.id, "1500");
+    await setAccountFieldValue(testPrisma, user, acc.id, area.id, "320");
+    const ob = await makeUser("ONBOARDING", team);
+    await testPrisma.accountAssignment.create({ data: { companyId: c.id, accountId: acc.id, userId: ob.id } });
+
+    const asOnboarding = await getAccountFields(testPrisma, su(ob), acc.id);
+    expect(asOnboarding.find((r) => r.fieldDefId === money.id)?.value).toBe("");
+    expect(asOnboarding.find((r) => r.fieldDefId === area.id)?.value).toBe("320");
+
+    const asAdmin = await getAccountFields(testPrisma, user, acc.id);
+    expect(asAdmin.find((r) => r.fieldDefId === money.id)?.value).toBe("1500");
+  });
+
   it("setAccountFieldValue upserts (set then update)", async () => {
     const { user, acc } = await setup("f10");
     const d = await createFieldDef(testPrisma, user, { label: "Total area", type: "NUMBER" });

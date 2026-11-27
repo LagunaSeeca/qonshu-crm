@@ -17,10 +17,17 @@ import { getAccount, getWritableAccount } from "./accounts";
 // checked against THIS account by its (accountId, userId) unique key, so being assigned to some
 // other building grants nothing here.
 //
+// ONBOARDING IS REFUSED OUTRIGHT, assigned or not — and that is this file's own rule about dead
+// links, applied to itself. The product decision: an onboarding user's work channel is the
+// ONBOARDING CHECKLIST, whose steps already carry an assignee, a due date and a note
+// (onboarding.ts assigneeSet, which DOES include them). Account tasks are the sales side's own
+// to-do list on the building, and `GET /api/accounts/[id]/tasks` refuses this role — so being a
+// valid assignee here while the list they would read it from answers 403 is EXACTLY the "dead link
+// in their list" bug the paragraph above describes, just reached from the other direction. Fail
+// closed: refuse the assignment rather than create a task nobody can see.
+//
 // Note what this does NOT widen: the candidate must still be an ACTIVE user of the account's own
-// company. An ONBOARDING user assigned to the building is now assignable — deliberately, because
-// the checklist steps are the work being handed over — and an ONBOARDING user who is NOT assigned
-// is refused, because they cannot open the account at all.
+// company.
 async function assertAssignable(db: PrismaClient, account: Account, assigneeId: string): Promise<void> {
   if (assigneeId === account.accountManagerId) return;
   const candidate = await db.user.findUnique({
@@ -31,6 +38,13 @@ async function assertAssignable(db: PrismaClient, account: Account, assigneeId: 
     throw new NotFoundError("assignee not in tenant");
   }
   if (candidate.role === "COMPANY_ADMIN" && candidate.teamId === account.teamId) return;
+  // BEFORE the assignment lookup: an ONBOARDING user assigned to this very building would otherwise
+  // pass on the next arm. ForbiddenError and not NotFoundError, matching the "assignee cannot see
+  // this account" refusal below — the caller already knows the id is a real user in their company
+  // (the tenancy check above answered that), so there is nothing left to probe for here.
+  if (candidate.role === "ONBOARDING") {
+    throw new ForbiddenError("onboarding staff are not account-task assignees — use the onboarding checklist");
+  }
   const assigned = await db.accountAssignment.findUnique({
     where: { accountId_userId: { accountId: account.id, userId: assigneeId } },
     select: { id: true },

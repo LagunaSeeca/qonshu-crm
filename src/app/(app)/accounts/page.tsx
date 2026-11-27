@@ -3,9 +3,9 @@ import Link from "next/link";
 import { Settings2 } from "lucide-react";
 import { getSessionUser } from "@/lib/auth/session";
 import { prisma } from "@/db/client";
-import { isAdmin } from "@/lib/auth/guards";
+import { can, isAdmin } from "@/lib/auth/guards";
 import { listAccounts } from "@/lib/tenant/accounts";
-import { loadOwnerOptions, loadTeams } from "../_lib/pickers";
+import { loadOwnerOptions, loadTeams, type OwnerOption } from "../_lib/pickers";
 import { AccountCreate } from "./AccountCreate";
 import { AccountTable, type AccountRow } from "./AccountTable";
 import { Input } from "@/components/ui/input";
@@ -16,10 +16,18 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
   if (!user) redirect("/login");
   const sp = await searchParams;
 
-  const teams = await loadTeams(user);
+  // THE OWNER PICKER IS LOADED ONLY FOR SOMEONE WHO CAN ACTUALLY CREATE AN ACCOUNT.
+  //
+  // loadOwnerOptions -> listAssignableUsers THROWS for any role that is neither an admin nor a
+  // MEMBER (users.ts: "cannot be offered an owner picker"). Calling it unconditionally is what made
+  // this page a 500 — not a 403 — for an ONBOARDING user, whose ONLY two pages are this one and
+  // /onboarding. The capability is the same one AccountCreate's POST is gated on, so the form is
+  // hidden exactly when it would be refused, and the picker is fetched exactly when it is rendered.
+  const canCreate = can(user, "edit_accounts");
+  const teams = canCreate ? await loadTeams(user) : [];
   const [accounts, owners] = await Promise.all([
     listAccounts(prisma, user, { q: sp.q }),
-    loadOwnerOptions(user, teams),
+    canCreate ? loadOwnerOptions(user, teams) : Promise.resolve([] as OwnerOption[]),
   ]);
 
   // Managers can be people the viewer cannot assign to (deactivated, or another team's for the
@@ -72,7 +80,9 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
               Custom fields
             </Link>
           )}
-          <AccountCreate owners={owners} currentUserId={user.id} role={user.role} canGrantPartnerAccess={isAdmin(user)} />
+          {canCreate && (
+            <AccountCreate owners={owners} currentUserId={user.id} role={user.role} canGrantPartnerAccess={isAdmin(user)} />
+          )}
         </div>
       </div>
 

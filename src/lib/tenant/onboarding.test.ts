@@ -44,7 +44,7 @@ describe("onboarding checklist", () => {
     const steps = await listOnboardingSteps(testPrisma, w.suMember, w.account.id);
     expect(steps.map((s) => s.templateKey)).toEqual(ONBOARDING_TEMPLATE.map((t) => t.key));
 
-    const last = steps[5], first = steps[0];
+    const last = steps[steps.length - 1], first = steps[0];
     const done = await updateOnboardingStep(testPrisma, w.suOnb, last.id, { done: true });
     expect(done.done).toBe(true);
     expect(done.completedByName).toBe("Onboarder");
@@ -58,21 +58,21 @@ describe("onboarding checklist", () => {
     expect(row.completedAt).toBeNull();
   });
 
-  it("step 1 is not applicable and excluded from progress when takesOnlinePayments is false", async () => {
+  it("the payment step is not applicable and excluded from progress when takesOnlinePayments is false", async () => {
     const w = await world();
     let steps = await listOnboardingSteps(testPrisma, w.suMember, w.account.id);
-    expect(steps[0].applicable).toBe(true); // null = not yet asked
-    expect((await getOnboardingProgress(testPrisma, [w.account.id])).get(w.account.id)).toEqual({ done: 0, total: 6 });
+    expect(steps[1].applicable).toBe(true); // null = not yet asked
+    expect((await getOnboardingProgress(testPrisma, [w.account.id])).get(w.account.id)).toEqual({ done: 0, total: ONBOARDING_TEMPLATE.length });
 
     await setTakesOnlinePayments(testPrisma, w.suOnb, w.account.id, false); // ONBOARDING may answer it
     steps = await listOnboardingSteps(testPrisma, w.suMember, w.account.id);
-    expect(steps[0].templateKey).toBe(PAYMENT_STEP_KEY);
-    expect(steps[0].applicable).toBe(false);
-    expect(steps.slice(1).every((s) => s.applicable)).toBe(true);
-    expect((await getOnboardingProgress(testPrisma, [w.account.id])).get(w.account.id)).toEqual({ done: 0, total: 5 });
+    expect(steps[1].templateKey).toBe(PAYMENT_STEP_KEY);
+    expect(steps[1].applicable).toBe(false);
+    expect(steps.filter((s) => s.templateKey !== PAYMENT_STEP_KEY).every((s) => s.applicable)).toBe(true);
+    expect((await getOnboardingProgress(testPrisma, [w.account.id])).get(w.account.id)).toEqual({ done: 0, total: ONBOARDING_TEMPLATE.length - 1 });
 
     await setTakesOnlinePayments(testPrisma, w.suMember, w.account.id, true);
-    expect((await getOnboardingProgress(testPrisma, [w.account.id])).get(w.account.id)).toEqual({ done: 0, total: 6 });
+    expect((await getOnboardingProgress(testPrisma, [w.account.id])).get(w.account.id)).toEqual({ done: 0, total: ONBOARDING_TEMPLATE.length });
   });
 
   it("template steps cannot be deleted; custom steps can, and get the next position", async () => {
@@ -83,7 +83,7 @@ describe("onboarding checklist", () => {
     const custom = await addOnboardingStep(testPrisma, w.suMember, w.account.id, { title: "  Install intercom  " });
     expect(custom.title).toBe("Install intercom");
     expect(custom.isCustom).toBe(true);
-    expect(custom.position).toBe(7);
+    expect(custom.position).toBe(ONBOARDING_TEMPLATE.length + 1);
     await expect(addOnboardingStep(testPrisma, w.suMember, w.account.id, { title: "   " })).rejects.toThrow();
     await deleteOnboardingStep(testPrisma, w.suMember, custom.id);
     expect(await testPrisma.onboardingStep.count({ where: { id: custom.id } })).toBe(0);
@@ -117,7 +117,7 @@ describe("onboarding checklist", () => {
   it("an assigned ONBOARDING user can list and complete; an unassigned one gets NotFound", async () => {
     const w = await world();
     const steps = await listOnboardingSteps(testPrisma, w.suOnb, w.account.id);
-    expect(steps).toHaveLength(6);
+    expect(steps).toHaveLength(ONBOARDING_TEMPLATE.length);
     await updateOnboardingStep(testPrisma, w.suOnb, steps[1].id, { done: true });
 
     const stranger = su(await makeUser("ONBOARDING", w.team));
@@ -171,7 +171,7 @@ describe("onboarding checklist", () => {
     expect(ids).toContain(unstaffed.id);
     expect(ids).not.toContain(finished.id); // only the inapplicable step is open
     const row = queue.find((q) => q.accountId === w.account.id)!;
-    expect(row).toMatchObject({ done: 1, total: 6, myOpenCount: 0, overdueCount: 1, hasOnboardingAssignee: true });
+    expect(row).toMatchObject({ done: 1, total: ONBOARDING_TEMPLATE.length, myOpenCount: 0, overdueCount: 1, hasOnboardingAssignee: true });
     expect(row.nextStepTitle).toBe(steps[0].title);
     expect(queue.find((q) => q.accountId === unstaffed.id)!.hasOnboardingAssignee).toBe(false);
 

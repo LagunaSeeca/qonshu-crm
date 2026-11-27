@@ -4,7 +4,7 @@ import { getAccount } from "./accounts";
 import { accountScopeWhere } from "./scope";
 import { isStepApplicable } from "./onboarding-template";
 
-// THE ONBOARDING CHECKLIST SERVICE. The six template steps are seeded elsewhere (onboarding-seed.ts);
+// THE ONBOARDING CHECKLIST SERVICE. The template steps are seeded elsewhere (onboarding-seed.ts);
 // this module reads and mutates them. Steps are numbered and shown in `position` order but have NO
 // locks: any step can be completed in any order.
 //
@@ -184,7 +184,7 @@ export async function updateOnboardingStep(
   return toView(updated, account, names);
 }
 
-// Custom steps only: the six template steps are the company's fixed process, and progress must
+// Custom steps only: the template steps are the company's fixed process, and progress must
 // stay comparable across buildings.
 export async function deleteOnboardingStep(
   db: PrismaClient, user: SessionUser, stepId: string, expectedAccountId?: string,

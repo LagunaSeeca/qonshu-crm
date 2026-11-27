@@ -10,7 +10,11 @@ const CreateBody = z.object({
   name: z.string().min(1),
   email: z.string().email(),
   password: z.string().min(8),
-  role: z.enum(["COMPANY_ADMIN", "MEMBER", "PARTNER_VIEWER"]),
+  // ONBOARDING is creatable here, but ONLY by the owner, and the route does not decide that:
+  // createUser() refuses a COMPANY_ADMIN asking for one (403), forces teamId null, and rejects a
+  // named teamId/accountId rather than dropping it. SUPER_ADMIN is deliberately still absent — the
+  // owner account is provisioned out of band by prisma/scripts/super-admin.ts.
+  role: z.enum(["COMPANY_ADMIN", "MEMBER", "ONBOARDING", "PARTNER_VIEWER"]),
   accountId: z.string().min(1).optional(),
   // Replaces the old `companyId` field, which is gone: with one org, the question is never "which
   // company" but "which TEAM". A SUPER_ADMIN must name it (it has no team of its own). A team

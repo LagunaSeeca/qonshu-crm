@@ -4,15 +4,7 @@ import { getSessionUser } from "@/lib/auth/session";
 import { getCurrentUser } from "@/lib/tenant/me";
 import { prisma } from "@/db/client";
 import { AppShell } from "@/components/AppShell";
-
-// Partner logins are read-only and tied to exactly one account — everywhere else in the
-// tenant app (CRM, accounts, reports, users…) is off-limits and bounces to /analytics.
-// /profile is the one exception: changing their own password is the only write a partner may perform.
-const PARTNER_ALLOWED_PREFIXES = ["/analytics", "/settlements", "/service-fees", "/profile"];
-
-function isPartnerAllowed(pathname: string): boolean {
-  return PARTNER_ALLOWED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-}
+import { redirectForRole } from "./_lib/route-gates";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const sessionUser = await getSessionUser();
@@ -21,10 +13,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // login with no company has nothing to show here.
   if (!sessionUser.companyId) redirect("/login");
 
-  if (sessionUser.role === "PARTNER_VIEWER") {
-    const pathname = (await headers()).get("x-pathname") ?? "";
-    if (!isPartnerAllowed(pathname)) redirect("/analytics");
-  }
+  // PARTNER_VIEWER and ONBOARDING each reach only a few prefixes of the tenant app; every other
+  // route is redirected to their own landing page rather than left to 500 in a server component.
+  // The rule itself (and why the pathname may be empty) lives in ./_lib/route-gates.
+  const pathname = (await headers()).get("x-pathname") ?? "";
+  const bounceTo = redirectForRole(sessionUser.role, pathname);
+  if (bounceTo) redirect(bounceTo);
 
   const currentUser = await getCurrentUser(prisma, sessionUser);
 

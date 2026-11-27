@@ -28,11 +28,32 @@ type Row = { id: string; email: string; name: string; role: string; status: stri
 type Team = { id: string; name: string };
 type Account = { id: string; name: string };
 
+// Every role this page can DISPLAY. Also the source of the role badge in the table, which is why
+// ONBOARDING belongs here unconditionally: once one exists, every admin who can see the row has to
+// see it labelled rather than as a raw enum value.
 const ROLE_LABELS: Record<string, string> = {
   MEMBER: "Member",
   COMPANY_ADMIN: "Team Admin",
+  ONBOARDING: "Onboarding",
   PARTNER_VIEWER: "Partner (read-only)",
 };
+
+// Which of them this actor may CREATE — a strictly smaller set, and the picker's `items` map.
+//
+// COMPANY_ADMIN and ONBOARDING are both owner-only, for the same reason: createUser() (users.ts
+// rules 1 and 3) refuses a team admin either one, and an ONBOARDING login is company-wide, so a
+// team admin minting one would be minting a role whose reach exceeds their own. Offering it to them
+// here would only produce a 403 toast. Exported and pure so the rule can be asserted without
+// rendering the dialog.
+export function creatableRoles(isSuper: boolean): Record<string, string> {
+  if (!isSuper) return { MEMBER: ROLE_LABELS.MEMBER, PARTNER_VIEWER: ROLE_LABELS.PARTNER_VIEWER };
+  return {
+    MEMBER: ROLE_LABELS.MEMBER,
+    COMPANY_ADMIN: ROLE_LABELS.COMPANY_ADMIN,
+    ONBOARDING: ROLE_LABELS.ONBOARDING,
+    PARTNER_VIEWER: ROLE_LABELS.PARTNER_VIEWER,
+  };
+}
 
 function roleBadge(role: string) {
   if (role === "COMPANY_ADMIN") return <Badge variant="default">{ROLE_LABELS[role] ?? role}</Badge>;
@@ -73,8 +94,11 @@ export function UserAdmin({ initial, accounts = [], isSuper = false, teams = [] 
     setTeamId("");
   }
 
-  // A partner login belongs to a building, not a team; every other role needs a team picked by the owner.
-  const needsTeam = isSuper && role !== "PARTNER_VIEWER";
+  const roleItems = creatableRoles(isSuper);
+  // A partner login belongs to a building, not a team, and ONBOARDING is teamless by design (its
+  // buildings come from AccountAssignment rows) — createUser REJECTS a teamId for either, rather
+  // than dropping it, so sending one would be a 400 and not a harmless extra field.
+  const needsTeam = isSuper && role !== "PARTNER_VIEWER" && role !== "ONBOARDING";
 
   async function createUser() {
     setCreating(true);
@@ -226,7 +250,7 @@ export function UserAdmin({ initial, accounts = [], isSuper = false, teams = [] 
             <div className="space-y-1.5">
               <Label htmlFor="new-user-role">Role</Label>
               <Select
-                items={ROLE_LABELS}
+                items={roleItems}
                 value={role}
                 onValueChange={(v) => {
                   setRole(v ?? "MEMBER");
@@ -238,9 +262,11 @@ export function UserAdmin({ initial, accounts = [], isSuper = false, teams = [] 
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="MEMBER">Member</SelectItem>
-                  {isSuper && <SelectItem value="COMPANY_ADMIN">Team Admin</SelectItem>}
-                  <SelectItem value="PARTNER_VIEWER">Partner (read-only)</SelectItem>
+                  {Object.entries(roleItems).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>

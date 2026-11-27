@@ -37,6 +37,8 @@ import { ServiceFees } from "./ServiceFees";
 import { Objects } from "./Objects";
 import { AccountFields } from "./AccountFields";
 import { PartnerAccess, type PartnerLogin } from "./PartnerAccess";
+import { Onboarding, type OnboardingStepData } from "./Onboarding";
+import { Assignments, type AssignedStaff, type AssignmentCandidate } from "./Assignments";
 import { OwnerSelectItems } from "@/components/OwnerSelectItems";
 
 type Activity = { id: string; kind: string; body: string; outcome: string | null; occurredAt: string; authorId: string | null };
@@ -86,6 +88,37 @@ type Props = {
   groupOwners?: boolean;
   /** The building's representative logins (the "Partner access" card). */
   partnerLogins?: PartnerLogin[];
+  /**
+   * `edit_accounts`: without it the header and contact fields are read-only, and the sales record
+   * (Activity / Tasks / Asks) is neither rendered NOR fetched by the page.
+   */
+  canEdit?: boolean;
+  /**
+   * `view_financials`: without it `account.monthlyServiceFee` arrives null, attachments are not
+   * fetched, and the Files / Service fees tabs do not exist.
+   */
+  canViewFinancials?: boolean;
+  /** `manage_onboarding`: the activation checklist tab and the "Assigned staff" card. */
+  canManageOnboarding?: boolean;
+  /** `manage_account_assignments`: may grant/revoke building access from the staff card. */
+  canManageAssignments?: boolean;
+  /**
+   * The activation checklist. `undefined` means it was NOT read on the server (no
+   * `manage_onboarding`), which is the difference between hidden and absent.
+   */
+  onboarding?: {
+    steps: OnboardingStepData[];
+    assignees: { id: string; name: string }[];
+    takesOnlinePayments: boolean | null;
+  };
+  /** Who is assigned to this building; `undefined` when not read (no `manage_onboarding`). */
+  assignedStaff?: AssignedStaff[];
+  /**
+   * People the viewer may ASSIGN. Passed straight through to `Assignments`, where `undefined` is
+   * the read-only signal and `[]` means "you may manage, but nobody is available". Never defaulted
+   * to `[]` — doing so would hand a read-only viewer the grant/revoke controls.
+   */
+  assignmentCandidates?: AssignmentCandidate[];
 };
 
 const ACTIVITY_KINDS = ["NOTE", "CALL", "MEETING", "EMAIL"] as const;
@@ -125,9 +158,31 @@ function isOverdue(dueDate: string | null, done: boolean) {
   return new Date(dueDate) < new Date();
 }
 
-type TabKey = "activity" | "tasks" | "asks" | "files" | "settlement" | "serviceFees" | "objects" | "analytics";
+type TabKey = "activity" | "tasks" | "asks" | "onboarding" | "files" | "settlement" | "serviceFees" | "objects" | "analytics";
 
-export function AccountDetail({ account, members, activities, tasks, asks, attachments, isAdmin = false, canViewSettlements = true, canWriteSettlements = false, canSeePayments = true, canManagePartnerAccess = false, owners = [], groupOwners = false, partnerLogins = [] }: Props) {
+export function AccountDetail({
+  account,
+  members,
+  activities,
+  tasks,
+  asks,
+  attachments,
+  isAdmin = false,
+  canEdit = true,
+  canViewFinancials = true,
+  canManageOnboarding = false,
+  canManageAssignments = false,
+  canViewSettlements = true,
+  canWriteSettlements = false,
+  canSeePayments = true,
+  canManagePartnerAccess = false,
+  owners = [],
+  groupOwners = false,
+  partnerLogins = [],
+  onboarding,
+  assignedStaff,
+  assignmentCandidates,
+}: Props) {
   const router = useRouter();
 
   // Account fields
@@ -143,6 +198,10 @@ export function AccountDetail({ account, members, activities, tasks, asks, attac
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
+    // The submit control is not rendered without `edit_accounts`, but a form can still be
+    // submitted by pressing Enter in a field, so the guard lives on the handler too. (The route
+    // would 403 regardless; this just avoids a pointless error toast.)
+    if (!canEdit) return;
     setSaving(true);
     const res = await fetch(`/api/accounts/${account.id}`, {
       method: "PATCH",
@@ -292,9 +351,6 @@ export function AccountDetail({ account, members, activities, tasks, asks, attac
     router.refresh();
   }
 
-  // Manual tabs — keeps all panels in DOM so tests can find text in inactive tabs
-  const [activeTab, setActiveTab] = useState<TabKey>("activity");
-
   const memberMap = Object.fromEntries(members.map((m) => [m.id, m.name]));
   // Names for the read-only view come from `members`; the admin picker lists `owners`.
   const managerItems = Object.fromEntries([...members, ...owners].map((m) => [m.id, m.name]));
@@ -303,14 +359,49 @@ export function AccountDetail({ account, members, activities, tasks, asks, attac
     { key: "activity", label: "Activity" },
     { key: "tasks", label: "Tasks" },
     { key: "asks", label: "Asks" },
+    { key: "onboarding", label: "Onboarding" },
     { key: "files", label: "Files" },
     { key: "settlement", label: "Settlement" },
     { key: "serviceFees", label: "Service fees" },
     { key: "objects", label: "Objects" },
     { key: "analytics", label: "Analytics" },
   ];
-  const tabs = allTabs.filter(
-    (t) => (t.key !== "settlement" || canViewSettlements) && (t.key !== "analytics" || canSeePayments),
+  // One switch, so a new tab cannot be added without deciding who sees it. Each arm names the
+  // capability that also decides whether the page FETCHES the data (see page.tsx) — a tab shown
+  // here with no data behind it would just be an empty panel, and data fetched for a hidden tab
+  // would still ship to the browser.
+  function tabVisible(key: TabKey): boolean {
+    switch (key) {
+      // The sales record. Notes discuss pricing and internal opinions of the client.
+      case "activity":
+      case "tasks":
+      case "asks":
+        return canEdit;
+      case "onboarding":
+        return canManageOnboarding;
+      // Contracts and invoices.
+      case "files":
+      case "serviceFees":
+        return canViewFinancials;
+      case "settlement":
+        return canViewSettlements;
+      case "analytics":
+        return canSeePayments;
+      // Units and residents, with money already stripped by the service for a viewer without
+      // `view_financials` — this is the one tab activation staff share with sales.
+      case "objects":
+        return true;
+    }
+  }
+  const tabs = allTabs.filter((t) => tabVisible(t.key));
+
+  // Manual tabs — keeps all panels in DOM so tests can find text in inactive tabs.
+  //
+  // The default is the first tab the viewer actually HAS. Activation staff (ONBOARDING) have
+  // neither Activity nor most of the rest, so they land on Onboarding — the one tab their job is
+  // about — rather than on an empty or missing first panel.
+  const [activeTab, setActiveTab] = useState<TabKey>(
+    () => (canEdit ? "activity" : canManageOnboarding ? "onboarding" : tabs[0]?.key ?? "objects"),
   );
 
   return (
@@ -335,17 +426,17 @@ export function AccountDetail({ account, members, activities, tasks, asks, attac
             <form onSubmit={handleSave} className="space-y-4">
               <div className="space-y-1.5">
                 <Label htmlFor="accName">Building name <span className="text-destructive">*</span></Label>
-                <Input id="accName" value={name} onChange={(e) => setName(e.target.value)} required />
+                <Input id="accName" value={name} onChange={(e) => setName(e.target.value)} required readOnly={!canEdit} />
               </div>
 
               <div className="space-y-1.5">
                 <Label htmlFor="website">Website</Label>
-                <Input id="website" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://…" />
+                <Input id="website" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://…" readOnly={!canEdit} />
               </div>
 
               <div className="space-y-1.5">
                 <Label htmlFor="industry">Industry</Label>
-                <Input id="industry" value={industry} onChange={(e) => setIndustry(e.target.value)} placeholder="e.g. SaaS" />
+                <Input id="industry" value={industry} onChange={(e) => setIndustry(e.target.value)} placeholder="e.g. SaaS" readOnly={!canEdit} />
               </div>
 
               {/* Read-only by design. The external partner namespace is shared across every
@@ -378,16 +469,24 @@ export function AccountDetail({ account, members, activities, tasks, asks, attac
 
               <div className="space-y-1.5">
                 <Label>Status</Label>
-                <Select items={STATUS_LABELS} value={status} onValueChange={(val) => { if (val) setStatus(val); }}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {STATUSES.map((s) => (
-                      <SelectItem key={s} value={s}>{STATUS_LABELS[s]}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                {canEdit ? (
+                  <Select items={STATUS_LABELS} value={status} onValueChange={(val) => { if (val) setStatus(val); }}>
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {STATUSES.map((s) => (
+                        <SelectItem key={s} value={s}>{STATUS_LABELS[s]}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                ) : (
+                  // DEMO -> ACTIVE seeds the checklist and ACTIVE -> CHURNED ends the engagement:
+                  // a status change is a sales decision, not activation work.
+                  <div className="rounded-lg border border-input bg-muted/40 px-2.5 py-2 text-sm">
+                    {STATUS_LABELS[status] ?? status}
+                  </div>
+                )}
               </div>
 
               <div className="space-y-1.5">
@@ -414,32 +513,55 @@ export function AccountDetail({ account, members, activities, tasks, asks, attac
 
               <div className="space-y-1.5">
                 <Label htmlFor="contactName">Name</Label>
-                <Input id="contactName" value={primaryContactName} onChange={(e) => setPrimaryContactName(e.target.value)} />
+                <Input id="contactName" value={primaryContactName} onChange={(e) => setPrimaryContactName(e.target.value)} readOnly={!canEdit} />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="contactEmail">Email</Label>
-                  <Input id="contactEmail" type="email" value={primaryContactEmail} onChange={(e) => setPrimaryContactEmail(e.target.value)} />
+                  <Input id="contactEmail" type="email" value={primaryContactEmail} onChange={(e) => setPrimaryContactEmail(e.target.value)} readOnly={!canEdit} />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="contactPhone">Phone</Label>
-                  <Input id="contactPhone" value={primaryContactPhone} onChange={(e) => setPrimaryContactPhone(e.target.value)} />
+                  <Input id="contactPhone" value={primaryContactPhone} onChange={(e) => setPrimaryContactPhone(e.target.value)} readOnly={!canEdit} />
                 </div>
               </div>
 
-              <Separator />
+              {canEdit && (
+                <>
+                  <Separator />
 
-              <div className="flex justify-end">
-                <Button type="submit" disabled={saving} size="sm">
-                  {saving ? "Saving…" : "Save changes"}
-                </Button>
-              </div>
+                  <div className="flex justify-end">
+                    <Button type="submit" disabled={saving} size="sm">
+                      {saving ? "Saving…" : "Save changes"}
+                    </Button>
+                  </div>
+                </>
+              )}
             </form>
           </CardContent>
         </Card>
 
-        <AccountFields accountId={account.id} isAdmin={isAdmin} />
+        {/*
+          canEdit makes the VALUES read-only; isAdmin governs the "Manage fields" link separately.
+          An ONBOARDING user reads an assigned building's fields but cannot write them, so without
+          canEdit the inputs invited an edit the route then refused.
+        */}
+        <AccountFields accountId={account.id} isAdmin={isAdmin && canEdit} canEdit={canEdit} />
+
+        {/* Who may see this building. `assignmentCandidates` is SPREAD rather than passed, so an
+            absent value stays absent: `candidates={undefined}` and no `candidates` key are the
+            same to React, but writing `candidates={x ?? []}` would turn a read-only card into a
+            management card. */}
+        {canManageOnboarding && assignedStaff && (
+          <Assignments
+            accountId={account.id}
+            assignees={assignedStaff}
+            {...(canManageAssignments && assignmentCandidates !== undefined
+              ? { candidates: assignmentCandidates }
+              : {})}
+          />
+        )}
 
         {canManagePartnerAccess && <PartnerAccess accountId={account.id} logins={partnerLogins} />}
         </div>
@@ -475,302 +597,310 @@ export function AccountDetail({ account, members, activities, tasks, asks, attac
           </div>
 
           {/* Activity panel */}
-          <div hidden={activeTab !== "activity"}>
-            <Card>
-              <CardHeader className="border-b border-border pb-4">
-                <CardTitle className="text-base font-semibold">Activity Timeline</CardTitle>
-              </CardHeader>
-              <CardContent className="pt-4 space-y-4">
-                {activities.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
-                    <MessageSquare className="size-8 mb-2 opacity-40" />
-                    <p className="text-sm">No activity yet</p>
-                  </div>
-                ) : (
-                  <ul className="space-y-3">
-                    {activities.map((a) => (
-                      <li key={a.id} className="flex gap-3 text-sm">
-                        <div className="mt-0.5 flex-none flex items-center justify-center size-6 rounded-full bg-muted">
-                          {activityIcon(a.kind)}
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 text-xs text-muted-foreground mb-0.5">
-                            <span className="font-medium text-foreground">{a.kind}</span>
-                            <span>{new Date(a.occurredAt).toLocaleDateString()}</span>
-                            <span>{(a.authorId ? memberMap[a.authorId] : null) ?? a.authorId ?? "unknown"}</span>
+          {canEdit && (
+            <div hidden={activeTab !== "activity"}>
+              <Card>
+                <CardHeader className="border-b border-border pb-4">
+                  <CardTitle className="text-base font-semibold">Activity Timeline</CardTitle>
+                </CardHeader>
+                <CardContent className="pt-4 space-y-4">
+                  {activities.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
+                      <MessageSquare className="size-8 mb-2 opacity-40" />
+                      <p className="text-sm">No activity yet</p>
+                    </div>
+                  ) : (
+                    <ul className="space-y-3">
+                      {activities.map((a) => (
+                        <li key={a.id} className="flex gap-3 text-sm">
+                          <div className="mt-0.5 flex-none flex items-center justify-center size-6 rounded-full bg-muted">
+                            {activityIcon(a.kind)}
                           </div>
-                          <p className="text-foreground">{a.body}</p>
-                          {a.outcome && <p className="text-muted-foreground italic text-xs mt-0.5">Outcome: {a.outcome}</p>}
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-
-                <Separator />
-
-                <form onSubmit={handleAddActivity} className="space-y-3">
-                  <p className="text-sm font-medium text-foreground">Add Activity</p>
-                  <div className="space-y-1.5">
-                    <Label>Kind</Label>
-                    <Select items={ACTIVITY_KIND_LABELS} value={actKind} onValueChange={(val) => { if (val) setActKind(val); }}>
-                      <SelectTrigger className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {ACTIVITY_KINDS.map((k) => (
-                          <SelectItem key={k} value={k}>{ACTIVITY_KIND_LABELS[k]}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="actBody">Notes <span className="text-destructive">*</span></Label>
-                    <Textarea
-                      id="actBody"
-                      rows={2}
-                      placeholder="Notes…"
-                      value={actBody}
-                      onChange={(e) => setActBody(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="actOutcome">Outcome (optional)</Label>
-                    <Input
-                      id="actOutcome"
-                      placeholder="Outcome…"
-                      value={actOutcome}
-                      onChange={(e) => setActOutcome(e.target.value)}
-                    />
-                  </div>
-                  <Button type="submit" size="sm" disabled={addingActivity}>
-                    {addingActivity ? "Adding…" : "Add activity"}
-                  </Button>
-                </form>
-              </CardContent>
-            </Card>
-          </div>
-
-          {/* Tasks panel */}
-          <div hidden={activeTab !== "tasks"}>
-            <Card>
-              <CardHeader className="border-b border-border pb-4">
-                <CardTitle className="text-base font-semibold">Tasks</CardTitle>
-              </CardHeader>
-              <CardContent className="pt-4 space-y-4">
-                {tasks.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
-                    <CheckCircle2 className="size-8 mb-2 opacity-40" />
-                    <p className="text-sm">No tasks yet</p>
-                  </div>
-                ) : (
-                  <ul className="space-y-2">
-                    {tasks.map((t) => {
-                      const overdue = isOverdue(t.dueDate, t.done);
-                      return (
-                        <li key={t.id} className="flex items-center gap-3 text-sm">
-                          <button
-                            type="button"
-                            className="flex-none cursor-pointer text-muted-foreground hover:text-foreground transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
-                            onClick={() => handleToggleTask(t.id, !t.done)}
-                            aria-label={t.done ? "Mark as not done" : "Mark as done"}
-                          >
-                            {t.done
-                              ? <CheckCircle2 className="size-4 text-green-600 dark:text-green-400" />
-                              : <Circle className="size-4" />
-                            }
-                          </button>
-                          <span className={t.done ? "line-through text-muted-foreground flex-1 min-w-0" : "flex-1 min-w-0 text-foreground"}>
-                            {t.title}
-                          </span>
-                          {t.dueDate && (
-                            <span className="text-xs text-muted-foreground ml-auto shrink-0">
-                              {new Date(t.dueDate).toLocaleDateString()}
-                            </span>
-                          )}
-                          {overdue && (
-                            <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 font-medium text-xs shrink-0">
-                              Overdue
-                            </Badge>
-                          )}
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 text-xs text-muted-foreground mb-0.5">
+                              <span className="font-medium text-foreground">{a.kind}</span>
+                              <span>{new Date(a.occurredAt).toLocaleDateString()}</span>
+                              <span>{(a.authorId ? memberMap[a.authorId] : null) ?? a.authorId ?? "unknown"}</span>
+                            </div>
+                            <p className="text-foreground">{a.body}</p>
+                            {a.outcome && <p className="text-muted-foreground italic text-xs mt-0.5">Outcome: {a.outcome}</p>}
+                          </div>
                         </li>
-                      );
-                    })}
-                  </ul>
-                )}
+                      ))}
+                    </ul>
+                  )}
 
-                <Separator />
+                  <Separator />
 
-                <form onSubmit={handleAddTask} className="space-y-3">
-                  <p className="text-sm font-medium text-foreground">Add Task</p>
-                  <div className="flex gap-2">
-                    <div className="flex-1 space-y-1.5">
-                      <Label htmlFor="taskTitle">Title <span className="text-destructive">*</span></Label>
-                      <Input
-                        id="taskTitle"
-                        placeholder="New task…"
-                        value={taskTitle}
-                        onChange={(e) => setTaskTitle(e.target.value)}
+                  <form onSubmit={handleAddActivity} className="space-y-3">
+                    <p className="text-sm font-medium text-foreground">Add Activity</p>
+                    <div className="space-y-1.5">
+                      <Label>Kind</Label>
+                      <Select items={ACTIVITY_KIND_LABELS} value={actKind} onValueChange={(val) => { if (val) setActKind(val); }}>
+                        <SelectTrigger className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {ACTIVITY_KINDS.map((k) => (
+                            <SelectItem key={k} value={k}>{ACTIVITY_KIND_LABELS[k]}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="actBody">Notes <span className="text-destructive">*</span></Label>
+                      <Textarea
+                        id="actBody"
+                        rows={2}
+                        placeholder="Notes…"
+                        value={actBody}
+                        onChange={(e) => setActBody(e.target.value)}
                         required
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <Label htmlFor="taskDue">Due date</Label>
+                      <Label htmlFor="actOutcome">Outcome (optional)</Label>
                       <Input
-                        id="taskDue"
-                        type="date"
-                        value={taskDue}
-                        onChange={(e) => setTaskDue(e.target.value)}
-                        className="w-36"
+                        id="actOutcome"
+                        placeholder="Outcome…"
+                        value={actOutcome}
+                        onChange={(e) => setActOutcome(e.target.value)}
                       />
                     </div>
-                  </div>
-                  <Button type="submit" size="sm" disabled={addingTask}>
-                    {addingTask ? "Adding…" : "Add task"}
-                  </Button>
-                </form>
-              </CardContent>
-            </Card>
-          </div>
+                    <Button type="submit" size="sm" disabled={addingActivity}>
+                      {addingActivity ? "Adding…" : "Add activity"}
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>
+            </div>
+          )}
+
+          {/* Tasks panel */}
+          {canEdit && (
+            <div hidden={activeTab !== "tasks"}>
+              <Card>
+                <CardHeader className="border-b border-border pb-4">
+                  <CardTitle className="text-base font-semibold">Tasks</CardTitle>
+                </CardHeader>
+                <CardContent className="pt-4 space-y-4">
+                  {tasks.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
+                      <CheckCircle2 className="size-8 mb-2 opacity-40" />
+                      <p className="text-sm">No tasks yet</p>
+                    </div>
+                  ) : (
+                    <ul className="space-y-2">
+                      {tasks.map((t) => {
+                        const overdue = isOverdue(t.dueDate, t.done);
+                        return (
+                          <li key={t.id} className="flex items-center gap-3 text-sm">
+                            <button
+                              type="button"
+                              className="flex-none cursor-pointer text-muted-foreground hover:text-foreground transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
+                              onClick={() => handleToggleTask(t.id, !t.done)}
+                              aria-label={t.done ? "Mark as not done" : "Mark as done"}
+                            >
+                              {t.done
+                                ? <CheckCircle2 className="size-4 text-green-600 dark:text-green-400" />
+                                : <Circle className="size-4" />
+                              }
+                            </button>
+                            <span className={t.done ? "line-through text-muted-foreground flex-1 min-w-0" : "flex-1 min-w-0 text-foreground"}>
+                              {t.title}
+                            </span>
+                            {t.dueDate && (
+                              <span className="text-xs text-muted-foreground ml-auto shrink-0">
+                                {new Date(t.dueDate).toLocaleDateString()}
+                              </span>
+                            )}
+                            {overdue && (
+                              <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 font-medium text-xs shrink-0">
+                                Overdue
+                              </Badge>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+
+                  <Separator />
+
+                  <form onSubmit={handleAddTask} className="space-y-3">
+                    <p className="text-sm font-medium text-foreground">Add Task</p>
+                    <div className="flex gap-2">
+                      <div className="flex-1 space-y-1.5">
+                        <Label htmlFor="taskTitle">Title <span className="text-destructive">*</span></Label>
+                        <Input
+                          id="taskTitle"
+                          placeholder="New task…"
+                          value={taskTitle}
+                          onChange={(e) => setTaskTitle(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="taskDue">Due date</Label>
+                        <Input
+                          id="taskDue"
+                          type="date"
+                          value={taskDue}
+                          onChange={(e) => setTaskDue(e.target.value)}
+                          className="w-36"
+                        />
+                      </div>
+                    </div>
+                    <Button type="submit" size="sm" disabled={addingTask}>
+                      {addingTask ? "Adding…" : "Add task"}
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>
+            </div>
+          )}
 
           {/* Asks panel */}
-          <div hidden={activeTab !== "asks"}>
-            <Card>
-              <CardHeader className="border-b border-border pb-4">
-                <CardTitle className="text-base font-semibold">Asks</CardTitle>
-              </CardHeader>
-              <CardContent className="pt-4 space-y-4">
-                {asks.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
-                    <MessageSquare className="size-8 mb-2 opacity-40" />
-                    <p className="text-sm">No asks yet</p>
-                  </div>
-                ) : (
-                  <ul className="space-y-3">
-                    {asks.map((ask) => (
-                      <li key={ask.id} className="text-sm border border-border rounded-md p-3 space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex-1 min-w-0">
-                            <span className="font-medium text-foreground">{ask.title}</span>
-                            {ask.detail && <p className="text-muted-foreground text-xs mt-0.5">{ask.detail}</p>}
+          {canEdit && (
+            <div hidden={activeTab !== "asks"}>
+              <Card>
+                <CardHeader className="border-b border-border pb-4">
+                  <CardTitle className="text-base font-semibold">Asks</CardTitle>
+                </CardHeader>
+                <CardContent className="pt-4 space-y-4">
+                  {asks.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
+                      <MessageSquare className="size-8 mb-2 opacity-40" />
+                      <p className="text-sm">No asks yet</p>
+                    </div>
+                  ) : (
+                    <ul className="space-y-3">
+                      {asks.map((ask) => (
+                        <li key={ask.id} className="text-sm border border-border rounded-md p-3 space-y-2">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex-1 min-w-0">
+                              <span className="font-medium text-foreground">{ask.title}</span>
+                              {ask.detail && <p className="text-muted-foreground text-xs mt-0.5">{ask.detail}</p>}
+                            </div>
+                            <AskStatusBadge status={ask.status} />
                           </div>
-                          <AskStatusBadge status={ask.status} />
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {ask.status === "OPEN" ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() => handleAskAction(ask.id, "resolve")}
-                              className="h-6 px-2 text-xs"
-                            >
-                              Resolve
-                            </Button>
-                          ) : (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() => handleAskAction(ask.id, "reopen")}
-                              className="h-6 px-2 text-xs"
-                            >
-                              Reopen
-                            </Button>
-                          )}
-                          <span className="text-xs text-muted-foreground">
-                            {new Date(ask.createdAt).toLocaleDateString()}
-                          </span>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+                          <div className="flex items-center gap-2">
+                            {ask.status === "OPEN" ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleAskAction(ask.id, "resolve")}
+                                className="h-6 px-2 text-xs"
+                              >
+                                Resolve
+                              </Button>
+                            ) : (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleAskAction(ask.id, "reopen")}
+                                className="h-6 px-2 text-xs"
+                              >
+                                Reopen
+                              </Button>
+                            )}
+                            <span className="text-xs text-muted-foreground">
+                              {new Date(ask.createdAt).toLocaleDateString()}
+                            </span>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
 
-                <Separator />
+                  <Separator />
 
-                <form onSubmit={handleAddAsk} className="space-y-3">
-                  <p className="text-sm font-medium text-foreground">Add Ask</p>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="askTitle">Title <span className="text-destructive">*</span></Label>
-                    <Input
-                      id="askTitle"
-                      placeholder="What are you asking for…"
-                      value={askTitle}
-                      onChange={(e) => setAskTitle(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label htmlFor="askDetail">Detail (optional)</Label>
-                    <Textarea
-                      id="askDetail"
-                      rows={2}
-                      placeholder="More context…"
-                      value={askDetail}
-                      onChange={(e) => setAskDetail(e.target.value)}
-                    />
-                  </div>
-                  <Button type="submit" size="sm" disabled={addingAsk}>
-                    {addingAsk ? "Adding…" : "Add ask"}
-                  </Button>
-                </form>
-              </CardContent>
-            </Card>
-          </div>
+                  <form onSubmit={handleAddAsk} className="space-y-3">
+                    <p className="text-sm font-medium text-foreground">Add Ask</p>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="askTitle">Title <span className="text-destructive">*</span></Label>
+                      <Input
+                        id="askTitle"
+                        placeholder="What are you asking for…"
+                        value={askTitle}
+                        onChange={(e) => setAskTitle(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="askDetail">Detail (optional)</Label>
+                      <Textarea
+                        id="askDetail"
+                        rows={2}
+                        placeholder="More context…"
+                        value={askDetail}
+                        onChange={(e) => setAskDetail(e.target.value)}
+                      />
+                    </div>
+                    <Button type="submit" size="sm" disabled={addingAsk}>
+                      {addingAsk ? "Adding…" : "Add ask"}
+                    </Button>
+                  </form>
+                </CardContent>
+              </Card>
+            </div>
+          )}
 
           {/* Files panel */}
-          <div hidden={activeTab !== "files"}>
-            <Card>
-              <CardHeader className="border-b border-border pb-4">
-                <CardTitle className="text-base font-semibold">Files</CardTitle>
-              </CardHeader>
-              <CardContent className="pt-4 space-y-4">
-                {attachments.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
-                    <Paperclip className="size-8 mb-2 opacity-40" />
-                    <p className="text-sm">No files yet</p>
+          {canViewFinancials && (
+            <div hidden={activeTab !== "files"}>
+              <Card>
+                <CardHeader className="border-b border-border pb-4">
+                  <CardTitle className="text-base font-semibold">Files</CardTitle>
+                </CardHeader>
+                <CardContent className="pt-4 space-y-4">
+                  {attachments.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
+                      <Paperclip className="size-8 mb-2 opacity-40" />
+                      <p className="text-sm">No files yet</p>
+                    </div>
+                  ) : (
+                    <ul className="space-y-2">
+                      {attachments.map((att) => (
+                        <li key={att.id} className="flex items-center gap-3 text-sm">
+                          <Paperclip className="size-4 text-muted-foreground flex-none" />
+                          <a
+                            href={`/api/accounts/${account.id}/attachments/${att.id}`}
+                            className="text-sky-700 dark:text-sky-400 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded flex-1 min-w-0 truncate"
+                            download={att.filename}
+                          >
+                            {att.filename}
+                          </a>
+                          <span className="text-xs text-muted-foreground shrink-0">
+                            {(att.size / 1024).toFixed(1)} KB
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <Separator />
+
+                  <div className="space-y-2">
+                    <Label htmlFor="fileUpload" className="flex items-center gap-1.5 cursor-pointer">
+                      <Upload className="size-4" />
+                      Upload attachment
+                    </Label>
+                    <Input
+                      id="fileUpload"
+                      type="file"
+                      onChange={handleUpload}
+                      disabled={uploading}
+                      className="cursor-pointer"
+                    />
+                    {uploading && <p className="text-xs text-muted-foreground">Uploading…</p>}
                   </div>
-                ) : (
-                  <ul className="space-y-2">
-                    {attachments.map((att) => (
-                      <li key={att.id} className="flex items-center gap-3 text-sm">
-                        <Paperclip className="size-4 text-muted-foreground flex-none" />
-                        <a
-                          href={`/api/accounts/${account.id}/attachments/${att.id}`}
-                          className="text-sky-700 dark:text-sky-400 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded flex-1 min-w-0 truncate"
-                          download={att.filename}
-                        >
-                          {att.filename}
-                        </a>
-                        <span className="text-xs text-muted-foreground shrink-0">
-                          {(att.size / 1024).toFixed(1)} KB
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-
-                <Separator />
-
-                <div className="space-y-2">
-                  <Label htmlFor="fileUpload" className="flex items-center gap-1.5 cursor-pointer">
-                    <Upload className="size-4" />
-                    Upload attachment
-                  </Label>
-                  <Input
-                    id="fileUpload"
-                    type="file"
-                    onChange={handleUpload}
-                    disabled={uploading}
-                    className="cursor-pointer"
-                  />
-                  {uploading && <p className="text-xs text-muted-foreground">Uploading…</p>}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
+                </CardContent>
+              </Card>
+            </div>
+          )}
 
           {/* Settlement panel */}
           {canViewSettlements && (
@@ -779,10 +909,27 @@ export function AccountDetail({ account, members, activities, tasks, asks, attac
             </div>
           )}
 
-          {/* Service fees panel */}
-          <div hidden={activeTab !== "serviceFees"}>
-            <ServiceFees accountId={account.id} isAdmin={isAdmin} canPrice={canWriteSettlements} initialRate={account.monthlyServiceFee ?? null} />
-          </div>
+          {/* Onboarding panel — the ONLY server-rendered copy of checklist progress on this page.
+              `Onboarding` keeps its own state and does NOT call router.refresh() after a write, so
+              a second server-rendered progress figure elsewhere here would go stale after the
+              first tick. */}
+          {canManageOnboarding && onboarding && (
+            <div hidden={activeTab !== "onboarding"}>
+              <Onboarding
+                accountId={account.id}
+                initialSteps={onboarding.steps}
+                assignees={onboarding.assignees}
+                initialTakesOnlinePayments={onboarding.takesOnlinePayments}
+              />
+            </div>
+          )}
+
+          {/* Service fees panel — what Qonshu invoices this building. `view_financials`. */}
+          {canViewFinancials && (
+            <div hidden={activeTab !== "serviceFees"}>
+              <ServiceFees accountId={account.id} isAdmin={isAdmin} canPrice={canWriteSettlements} initialRate={account.monthlyServiceFee ?? null} />
+            </div>
+          )}
 
           {/* Objects panel */}
           <div hidden={activeTab !== "objects"}>

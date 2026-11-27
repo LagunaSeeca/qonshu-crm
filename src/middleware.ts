@@ -39,6 +39,13 @@ export const config = {
     "/profile/:path*",
     "/crm/:path*",
     "/accounts/:path*",
+    // REQUIRED, not optional. (app)/layout.tsx now redirects an ONBOARDING user to /onboarding for
+    // any route outside their allow-list, and that decision reads the `x-pathname` header set
+    // above. An unmatched /onboarding would arrive with no header, the layout would read "", no
+    // prefix would match, and it would redirect to /onboarding again — an infinite loop on every
+    // ONBOARDING login. (Exactly the /profile bug described below, in its worst form: there the
+    // route was merely unreachable, here the destination is the loop.)
+    "/onboarding/:path*",
     "/analytics/:path*",
     "/users/:path*",
     "/teams/:path*",

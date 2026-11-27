@@ -322,7 +322,7 @@ describe("trials from leads", () => {
   const steps = (accountId: string) =>
     testPrisma.onboardingStep.findMany({ where: { accountId }, orderBy: { position: "asc" } });
 
-  it("a Won conversion seeds exactly 6 steps, in template order, positions 1..6", async () => {
+  it("a Won conversion seeds the whole template, in order, positions 1..N", async () => {
     const { user, open, won } = await setup("lc-seed");
     const lead = await createLead(testPrisma, user, {
       title: "Deal", contactName: "C", companyName: "Seeded Tower", stageId: open.id,
@@ -332,9 +332,9 @@ describe("trials from leads", () => {
 
     const acc = await testPrisma.account.findFirstOrThrow({ where: { sourceLeadId: lead.id } });
     const rows = await steps(acc.id);
-    expect(rows.length).toBe(6);
+    expect(rows.length).toBe(ONBOARDING_TEMPLATE.length);
     expect(rows.map((r) => r.templateKey)).toEqual(ONBOARDING_TEMPLATE.map((s) => s.key));
-    expect(rows.map((r) => r.position)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(rows.map((r) => r.position)).toEqual(ONBOARDING_TEMPLATE.map((_, i) => i + 1));
   });
 
   it("startTrialFromLead creates a DEMO account and leaves the lead where it is", async () => {
@@ -425,7 +425,7 @@ describe("trials from leads", () => {
     expect(promoted.trialEndsAt?.toISOString()).toBe(endsAt.toISOString());
     // 6, NOT 12. The conditional `where: { status: "DEMO" }` makes the second promotion a no-op,
     // and seedOnboardingChecklist's claim makes the second seed one.
-    expect((await steps(account.id)).length).toBe(6);
+    expect((await steps(account.id)).length).toBe(ONBOARDING_TEMPLATE.length);
 
     // Out of Won and back in, plus the manual button: still 6.
     await moveLeadStage(testPrisma, user, lead.id, open.id);
@@ -433,7 +433,7 @@ describe("trials from leads", () => {
     const again = await convertLeadToAccount(testPrisma, user, lead.id);
     expect(again.created).toBe(false);
     expect(again.account.id).toBe(account.id);
-    expect((await steps(account.id)).length).toBe(6);
+    expect((await steps(account.id)).length).toBe(ONBOARDING_TEMPLATE.length);
   });
 
   it("the manual convert promotes a DEMO account WITHOUT moving its lead to Won", async () => {
@@ -451,7 +451,7 @@ describe("trials from leads", () => {
     expect(promoted.id).toBe(account.id);
     expect(promoted.status).toBe("ACTIVE");
     expect(promoted.onboardingSeededAt).not.toBeNull();
-    expect((await steps(account.id)).length).toBe(6);
+    expect((await steps(account.id)).length).toBe(ONBOARDING_TEMPLATE.length);
     const after = await testPrisma.lead.findUniqueOrThrow({ where: { id: lead.id } });
     expect(after.stageId).toBe(open.id);
     expect(after.wonAt).toBeNull();

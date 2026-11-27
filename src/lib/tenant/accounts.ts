@@ -790,9 +790,14 @@ export async function updateAccount(db: PrismaClient, user: SessionUser, id: str
     // write, so "is ACTIVE" and "has a checklist" commit together or not at all, and so the claim
     // inside seedOnboardingChecklist sees the ACTIVE row it requires.
     //
-    // A PRE-EXISTING account coming back from AT_RISK seeds NOTHING: the migration backfilled its
-    // `onboardingSeededAt`, so the claim matches zero rows. That is the regression the backfill
-    // exists to prevent.
+    // A PRE-EXISTING account coming back from AT_RISK seeds NOTHING HERE: the migration backfilled
+    // its `onboardingSeededAt`, so the claim matches zero rows. That is the regression the backfill
+    // exists to prevent, and it still holds for this automatic path.
+    //
+    // It is NOT, however, true any more that pre-existing accounts have no checklist. Existing
+    // ACTIVE buildings were deliberately given one out of band by syncOnboardingTemplate /
+    // prisma/scripts/backfill-onboarding.ts, on an explicit operator decision. So steps on an old
+    // account are expected state — do not "fix" that by making this path seed them too.
     if (becameActive) await seedOnboardingChecklist(tx, updated);
     return updated;
   });

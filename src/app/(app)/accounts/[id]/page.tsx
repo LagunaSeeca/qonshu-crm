@@ -7,9 +7,23 @@ import { listAccountActivities } from "@/lib/tenant/account-activities";
 import { listAccountTasks } from "@/lib/tenant/account-tasks";
 import { listAsks } from "@/lib/tenant/account-asks";
 import { listAccountAttachments } from "@/lib/tenant/account-attachments";
+import { listOnboardingSteps, listOnboardingAssignees } from "@/lib/tenant/onboarding";
+import { listAccountAssignees, listAssignmentCandidates } from "@/lib/tenant/account-assignments";
 import { loadOwnerOptions, loadTeams } from "../../_lib/pickers";
 import { AccountDetail } from "./AccountDetail";
 
+// ============================ WHAT IS *NOT* FETCHED IS THE ENFORCEMENT ===========================
+//
+// This is a server component, so everything awaited here is serialized into the RSC payload that
+// reaches the browser — whether or not any component renders it. Omitting a tab in the JSX hides
+// nothing: the rows would still be in the page source. So each read below is behind the capability
+// that owns the data, and a viewer without that capability gets `undefined`/`null`, never a value
+// the client is merely asked not to show.
+//
+// The role this exists for is ONBOARDING: teamless activation staff who reach a building only
+// through an AccountAssignment row. They hold `manage_onboarding` but NOT `edit_accounts` and NOT
+// `view_financials`, and they must not see sales notes (which discuss pricing and internal
+// opinions of the client), tasks, asks, attachments, settlements, service fees or analytics.
 export default async function AccountDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await getSessionUser();
   if (!user) redirect("/login");
@@ -20,16 +34,48 @@ export default async function AccountDetailPage({ params }: { params: Promise<{ 
   if (!account) notFound();
 
   const admin = isAdmin(user);
+  // The four capability gates, computed once and used both to decide what to read and to tell the
+  // client what it may render.
+  const canEdit = can(user, "edit_accounts");
+  const canViewFinancials = can(user, "view_financials");
+  const canManageOnboarding = can(user, "manage_onboarding");
+  const canManageAssignments = can(user, "manage_account_assignments");
+
   const teams = await loadTeams(user);
   const [activities, tasks, asks, attachments, owners, partnerLogins] = await Promise.all([
-    listAccountActivities(prisma, user, id),
-    listAccountTasks(prisma, user, id),
-    listAsks(prisma, user, id),
-    listAccountAttachments(prisma, user, id),
+    // The CRM sales record — notes, follow-ups and open requests. Gated on `edit_accounts`, which
+    // is exactly the sales side (MEMBER | COMPANY_ADMIN | SUPER_ADMIN) and excludes ONBOARDING.
+    canEdit ? listAccountActivities(prisma, user, id) : Promise.resolve([]),
+    canEdit ? listAccountTasks(prisma, user, id) : Promise.resolve([]),
+    canEdit ? listAsks(prisma, user, id) : Promise.resolve([]),
+    // Attachments are contracts and invoices — money documents, so `view_financials`.
+    canViewFinancials ? listAccountAttachments(prisma, user, id) : Promise.resolve([]),
     // Only an admin can reassign, so only an admin needs the picker list.
     admin ? loadOwnerOptions(user, teams) : Promise.resolve([]),
-    listPartnerLogins(prisma, user, id),
+    // Partner-login EMAIL ADDRESSES. Minting/revoking is admin-only, and so is reading the list:
+    // `listPartnerLogins` authorizes on scope alone, so without this gate anyone who could see the
+    // account received the building representatives' addresses in the payload.
+    admin ? listPartnerLogins(prisma, user, id) : Promise.resolve([]),
   ]);
+
+  // The activation checklist, and who staffs the building. `listOnboardingSteps` /
+  // `listAccountAssignees` both assert `manage_onboarding` themselves; the gate is repeated here so
+  // a viewer without it does not take a 403 on a page they are otherwise allowed to read.
+  const [onboardingSteps, onboardingAssignees, assignedStaff] = canManageOnboarding
+    ? await Promise.all([
+        listOnboardingSteps(prisma, user, id),
+        listOnboardingAssignees(prisma, user, id),
+        listAccountAssignees(prisma, user, id),
+      ])
+    : [undefined, undefined, undefined];
+
+  // `undefined`, NOT `[]`. The Assignments card reads this prop as the authorization signal:
+  // undefined => read-only, [] => "you may manage, but nobody is available". Collapsing them would
+  // hand management controls to a viewer who cannot use them.
+  const assignmentCandidates = canManageAssignments
+    ? await listAssignmentCandidates(prisma, user, id)
+    : undefined;
+
   // The manager (and activity authors) can be someone the viewer cannot assign to — a deactivated
   // user, say — so names are looked up directly rather than taken from the picker list.
   const nameIds = [...new Set([account.accountManagerId, ...activities.map((a) => a.authorId)].filter((x): x is string => !!x))];
@@ -49,7 +95,11 @@ export default async function AccountDetailPage({ params }: { params: Promise<{ 
         primaryContactName: account.primaryContactName ?? null,
         primaryContactEmail: account.primaryContactEmail ?? null,
         primaryContactPhone: account.primaryContactPhone ?? null,
-        monthlyServiceFee: account.monthlyServiceFee ? account.monthlyServiceFee.toFixed(2) : null,
+        // What Qonshu invoices this building. Never sent without `view_financials` — the Service
+        // fees tab is not rendered for such a viewer either, but it is the value in the payload,
+        // not the missing tab, that would have been the leak.
+        monthlyServiceFee:
+          canViewFinancials && account.monthlyServiceFee ? account.monthlyServiceFee.toFixed(2) : null,
         externalPartnerKey: account.partnerLinkConfirmedAt ? account.externalPartnerKey : null,
         partnerLinkPending:
           account.externalPartnerKey !== null && account.partnerLinkConfirmedAt === null,
@@ -86,7 +136,22 @@ export default async function AccountDetailPage({ params }: { params: Promise<{ 
         size: att.size,
         mime: att.mime,
       }))}
+      onboarding={
+        onboardingSteps && onboardingAssignees
+          ? {
+              steps: onboardingSteps,
+              assignees: onboardingAssignees,
+              takesOnlinePayments: account.takesOnlinePayments ?? null,
+            }
+          : undefined
+      }
+      assignedStaff={assignedStaff}
+      assignmentCandidates={assignmentCandidates}
       isAdmin={admin}
+      canEdit={canEdit}
+      canViewFinancials={canViewFinancials}
+      canManageOnboarding={canManageOnboarding}
+      canManageAssignments={canManageAssignments}
       canViewSettlements={can(user, "view_settlements")}
       canWriteSettlements={can(user, "write_settlements")}
       canSeePayments={can(user, "view_payment_detail")}

@@ -1,6 +1,6 @@
 import type { PrismaClient, AccountFieldDef, AccountFieldType } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
-import { ForbiddenError, NotFoundError } from "@/lib/auth/guards";
+import { ForbiddenError, NotFoundError, can } from "@/lib/auth/guards";
 import { getAccount, getWritableAccount } from "./accounts";
 
 // CUSTOM ACCOUNT FIELDS ARE PER TEAM.
@@ -183,12 +183,16 @@ export async function getAccountFields(db: PrismaClient, user: SessionUser, acco
     db.accountFieldValue.findMany({ where: { companyId: acc.companyId, accountId } }),
   ]);
   const valueMap = new Map(values.map((v) => [v.fieldDefId, v.value]));
+  // A CURRENCY column is money, and this read is open to roles (ONBOARDING) that every other
+  // surface keeps away from money. Blank the value rather than drop the row: the column stays
+  // visible, the figure does not.
+  const mayViewMoney = can(user, "view_financials");
   return defs.map((d) => ({
     fieldDefId: d.id,
     label: d.label,
     type: d.type,
     order: d.order,
-    value: valueMap.get(d.id) ?? "",
+    value: d.type === "CURRENCY" && !mayViewMoney ? "" : (valueMap.get(d.id) ?? ""),
   }));
 }
 

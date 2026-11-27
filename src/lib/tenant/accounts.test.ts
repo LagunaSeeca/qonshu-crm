@@ -877,15 +877,15 @@ describe("accounts: DEMO trials and onboarding seeding", () => {
     } });
   }
 
-  it("creating an ACTIVE account seeds exactly 6 steps, in template order, positions 1..6", async () => {
+  it("creating an ACTIVE account seeds the whole template, in order, positions 1..N", async () => {
     const t = await makeTeamWithUsers();
     const acc = await createAccount(testPrisma, t.suMember, { name: uniq("Signed Tower ") });
 
     const rows = await steps(acc.id);
-    expect(rows.length).toBe(6);
+    expect(rows.length).toBe(ONBOARDING_TEMPLATE.length);
     expect(rows.map((r) => r.templateKey)).toEqual(ONBOARDING_TEMPLATE.map((s) => s.key));
     expect(rows.map((r) => r.title)).toEqual(ONBOARDING_TEMPLATE.map((s) => s.title));
-    expect(rows.map((r) => r.position)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(rows.map((r) => r.position)).toEqual(ONBOARDING_TEMPLATE.map((_, i) => i + 1));
     expect(rows.every((r) => r.companyId === t.companyId)).toBe(true);
     expect(rows.every((r) => r.done === false)).toBe(true);
     // The claim is stamped, which is what makes every later activation a no-op.
@@ -940,10 +940,10 @@ describe("accounts: DEMO trials and onboarding seeding", () => {
 
     const activated = await updateAccount(testPrisma, t.suMember, signed.id, { status: "ACTIVE" });
     expect(activated.status).toBe("ACTIVE");
-    expect((await steps(signed.id)).length).toBe(6);
+    expect((await steps(signed.id)).length).toBe(ONBOARDING_TEMPLATE.length);
     // Re-posting ACTIVE is not a second activation.
     await updateAccount(testPrisma, t.suMember, signed.id, { status: "ACTIVE" });
-    expect((await steps(signed.id)).length).toBe(6);
+    expect((await steps(signed.id)).length).toBe(ONBOARDING_TEMPLATE.length);
 
     // A lost trial is written off by hand. CHURNED is allowed and seeds nothing — the building
     // never signed anything, so it has no onboarding to run.
@@ -1034,7 +1034,7 @@ describe("accounts: DEMO trials and onboarding seeding", () => {
     const results = await Promise.all([seed(), seed()]);
 
     expect(results.filter(Boolean).length).toBe(1);
-    expect((await steps(legacy.id)).length).toBe(6);
+    expect((await steps(legacy.id)).length).toBe(ONBOARDING_TEMPLATE.length);
   });
 
   it("seeding never touches AccountTask — the checklist is a separate table", async () => {
@@ -1048,7 +1048,7 @@ describe("accounts: DEMO trials and onboarding seeding", () => {
 
     await updateAccount(testPrisma, t.suMember, demo.id, { status: "ACTIVE" });
 
-    expect((await steps(demo.id)).length).toBe(6);
+    expect((await steps(demo.id)).length).toBe(ONBOARDING_TEMPLATE.length);
     // 1, not 7: the six steps are OnboardingStep rows and nothing else moved.
     expect(await testPrisma.accountTask.count({ where: { accountId: demo.id } })).toBe(1);
   });

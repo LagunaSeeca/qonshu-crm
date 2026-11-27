@@ -51,6 +51,7 @@ import { getReport } from "./reports";
 import { getMyWork } from "./work";
 import { listLeads } from "./leads";
 import { resolveStageScope } from "./stages";
+import { addOnboardingStep, listOnboardingAssignees } from "./onboarding";
 import { createUser, listAssignableUsers, InvalidUserRoleError } from "./users";
 import { listPendingPartnerLinks, confirmPartnerLink } from "./partner-link-approval";
 import { maskAccount } from "./account-dto";
@@ -379,7 +380,7 @@ describe("ONBOARDING: assignability and user creation", () => {
   beforeEach(prepare);
   afterAll(async () => { restore(); await testPrisma.$disconnect(); });
 
-  it("a task may be assigned to the manager, to anyone ASSIGNED to the account, and to the team's admins", async () => {
+  it("a task may be assigned to the manager, to an ASSIGNED teammate, and to the team's admins — but never to ONBOARDING", async () => {
     const t = await makeTeamWithUsers();
     const mate = await makeUser("MEMBER", t.team);
     const onboarder = await makeUser("ONBOARDING", t.team);
@@ -394,10 +395,17 @@ describe("ONBOARDING: assignability and user creation", () => {
     // The manager and the team's admin: allowed before this change and still allowed.
     await expect(addAccountTask(testPrisma, t.suMember, acc.id, { title: "a", assigneeId: t.member.id })).resolves.toBeTruthy();
     await expect(addAccountTask(testPrisma, t.suMember, acc.id, { title: "b", assigneeId: t.admin.id })).resolves.toBeTruthy();
-    // NEW: the assigned teammate and the assigned onboarding user. Assignment drives both
-    // visibility and who can be handed work, read off the same AccountAssignment row.
+    // The assigned teammate: assignment drives both visibility and who can be handed work, read
+    // off the same AccountAssignment row.
     await expect(addAccountTask(testPrisma, t.suMember, acc.id, { title: "c", assigneeId: mate.id })).resolves.toBeTruthy();
-    await expect(addAccountTask(testPrisma, t.suMember, acc.id, { title: "d", assigneeId: onboarder.id })).resolves.toBeTruthy();
+    // CHANGED (product decision): an ONBOARDING user is NOT an account-task assignee, even though
+    // the assignment row that would have qualified them is right there. Account tasks are the sales
+    // side's own list on the building, and `GET /api/accounts/[id]/tasks` refuses this role — so an
+    // assignable-but-unreadable task is precisely the dead link this file's own comment warns
+    // about. Their work channel is the onboarding checklist, asserted in the next test.
+    await expect(addAccountTask(testPrisma, t.suMember, acc.id, { title: "d", assigneeId: onboarder.id }))
+      .rejects.toThrow(ForbiddenError);
+    expect(await testPrisma.accountTask.count({ where: { assigneeId: onboarder.id } })).toBe(0);
     // A teammate with NO assignment is still refused: they could not open the account, so the task
     // would be a dead link in their list.
     await expect(addAccountTask(testPrisma, t.suMember, acc.id, { title: "e", assigneeId: stranger.id }))
@@ -455,5 +463,71 @@ describe("ONBOARDING: assignability and user creation", () => {
     expect(su(onboarder)).toEqual({
       id: onboarder.id, companyId: t.companyId, teamId: null, role: "ONBOARDING", accountId: null,
     });
+  });
+
+  it("the checklist IS their work channel: refused an account task, accepted as a step assignee", async () => {
+    const w = await world();
+    // Both halves of the decision side by side, because "not a task assignee" is only defensible
+    // while the other half holds.
+    expect(await caught(() => addAccountTask(testPrisma, w.suMember, w.mine.id, { title: "call the manager", assigneeId: w.onboarder.id })))
+      .toBeInstanceOf(ForbiddenError);
+    // The checklist step carries an assignee, a due date and a note of its own — everything the
+    // account task would have carried.
+    const step = await addOnboardingStep(testPrisma, w.suMember, w.mine.id, {
+      title: "SMS the residents", assigneeId: w.onboarder.id,
+    });
+    expect(step.assigneeId).toBe(w.onboarder.id);
+    // And they are offered in the step picker, so the UI and the service agree on one set.
+    expect((await listOnboardingAssignees(testPrisma, w.suMember, w.mine.id)).map((u) => u.id))
+      .toContain(w.onboarder.id);
+    // An onboarding user assigned to NO building is still refused there (the set is per-account).
+    const stranger = await makeUser("ONBOARDING", w.team);
+    expect(await caught(() => addOnboardingStep(testPrisma, w.suMember, w.mine.id, { title: "x", assigneeId: stranger.id })))
+      .toBeInstanceOf(ForbiddenError);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// THE CUSTOM FIELDS OF AN ASSIGNED BUILDING ARE READABLE — the activation job is filling them in.
+//
+// This is the decision the GET route's role gate used to contradict (it was
+// assertRole(["COMPANY_ADMIN","MEMBER"])). Asserted at the SERVICE because that is what the
+// /accounts/[id] server component calls directly; the route's own behaviour, including the
+// PARTNER_VIEWER refusal that gate was also providing as a side effect, is covered in
+// src/app/api/accounts/[id]/fields/route.test.ts.
+// ---------------------------------------------------------------------------------------------
+describe("ONBOARDING: a building's custom fields", () => {
+  beforeEach(prepare);
+  afterAll(async () => { restore(); await testPrisma.$disconnect(); });
+
+  it("reads the ASSIGNED building's values, keyed off the ACCOUNT's team and not the reader's", async () => {
+    const w = await world();
+    // The definition belongs to the account's team. The reader has NO team at all, so a
+    // reader-keyed lookup would hand back an empty list — which is why getAccountFields keys off
+    // account.teamId (and why defScopeWhere, the DEFINITION set, still refuses this role outright).
+    const def = await createFieldDef(testPrisma, w.suAdmin, { label: uniq("Block count "), type: "NUMBER" });
+    await setAccountFieldValue(testPrisma, w.suAdmin, w.mine.id, def.id, "4");
+
+    const rows = await getAccountFields(testPrisma, w.suOnboarder, w.mine.id);
+    expect(rows.map((r) => [r.fieldDefId, r.value])).toEqual([[def.id, "4"]]);
+    // A MEMBER on the same building reads exactly the same thing — the relaxation is additive.
+    expect(await getAccountFields(testPrisma, w.suMember, w.mine.id)).toEqual(rows);
+    // Read-only: the DEFINITION set stays closed, and so does the value write.
+    expect(() => defScopeWhere(w.suOnboarder)).toThrow(ForbiddenError);
+    expect(await caught(() => setAccountFieldValue(testPrisma, w.suOnboarder, w.mine.id, def.id, "99")))
+      .toBeInstanceOf(ForbiddenError);
+    expect((await testPrisma.accountFieldValue.findFirstOrThrow({ where: { accountId: w.mine.id, fieldDefId: def.id } })).value)
+      .toBe("4");
+  });
+
+  it("an UNASSIGNED building and an INVENTED id are the SAME refusal — existence does not leak", async () => {
+    const w = await world();
+    const unassigned = await caught(() => getAccountFields(testPrisma, w.suOnboarder, w.other.id));
+    const invented = await caught(() => getAccountFields(testPrisma, w.suOnboarder, "acc_does_not_exist"));
+    // Same class AND same message: a NotFound here and a Forbidden there would confirm which ids
+    // are real buildings, which is why the chokepoint answers null rather than throwing.
+    expect(unassigned).toBeInstanceOf(NotFoundError);
+    expect(invented).toBeInstanceOf(NotFoundError);
+    expect((unassigned as Error).message).toBe((invented as Error).message);
   });
 });

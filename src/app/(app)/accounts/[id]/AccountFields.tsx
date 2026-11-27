@@ -13,6 +13,16 @@ type FieldRow = { fieldDefId: string; label: string; type: FieldType; order: num
 type Props = {
   accountId: string;
   isAdmin?: boolean;
+  /**
+   * False renders the VALUES read-only. Separate from `isAdmin`, which only governs the
+   * "Manage fields" link (defining the company's columns).
+   *
+   * An ONBOARDING user is the case this exists for: they may READ an assigned building's custom
+   * fields but hold no `edit_accounts`, so the PUT behind these inputs returns 403. Without this,
+   * the inputs looked editable and a save failed on blur — the user typed into a field and got an
+   * error toast for work the UI had invited. Defaults true so every existing caller is unchanged.
+   */
+  canEdit?: boolean;
 };
 
 function inputType(type: FieldType): string {
@@ -27,7 +37,7 @@ function inputType(type: FieldType): string {
   }
 }
 
-export function AccountFields({ accountId, isAdmin = false }: Props) {
+export function AccountFields({ accountId, isAdmin = false, canEdit = true }: Props) {
   const [rows, setRows] = useState<FieldRow[] | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -114,7 +124,9 @@ export function AccountFields({ accountId, isAdmin = false }: Props) {
                   step={row.type === "CURRENCY" ? "0.01" : undefined}
                   value={drafts[row.fieldDefId] ?? ""}
                   onChange={(e) => setDrafts((prev) => ({ ...prev, [row.fieldDefId]: e.target.value }))}
-                  onBlur={() => void saveField(row.fieldDefId)}
+                  // No blur-save at all without canEdit, rather than letting it fire and 403.
+                  onBlur={canEdit ? () => void saveField(row.fieldDefId) : undefined}
+                  readOnly={!canEdit}
                   disabled={savingId === row.fieldDefId}
                   className={row.type === "NUMBER" || row.type === "CURRENCY" ? "text-right tabular-nums" : undefined}
                 />

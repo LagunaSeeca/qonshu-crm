@@ -58,4 +58,56 @@ describe("Sidebar", () => {
     render(<Sidebar role="PARTNER_VIEWER" companyName="Demo Co" />);
     expect(screen.getByText("Partner")).toBeInTheDocument();
   });
+
+  // ---------------------------------------------------------------------------------------------
+  // THE ONBOARDING ROLE. The nav is the only place the role's reach is visible to the person using
+  // it, and an entry the (app)/layout.tsx gate bounces is worse than a missing one: clicking it
+  // silently teleports them back to /onboarding. So these assert the nav against that allow-list.
+  // ---------------------------------------------------------------------------------------------
+
+  it("ONBOARDING sees ONLY Onboarding and Accounts", () => {
+    render(<Sidebar role="ONBOARDING" />);
+    // By role, not by text: "Onboarding" is also the footer badge, so a bare getByText matches two
+    // nodes and says nothing about whether the NAV offers the page.
+    expect(screen.getByRole("link", { name: "Onboarding" })).toHaveAttribute("href", "/onboarding");
+    expect(screen.getByRole("link", { name: "Accounts" })).toHaveAttribute("href", "/accounts");
+    expect(screen.getAllByRole("link")).toHaveLength(2);
+    // Every one of these would be an uncaught ForbiddenError — a 500, not a 403 — for this role:
+    // the first four resolve their scope through leadScopeWhere, /service-fees needs
+    // view_financials, /analytics and /settlements are partner/admin money pages.
+    for (const label of [
+      "Dashboard", "My Work", "Sales CRM", "Reports", "Service fees", "Analytics", "Settlements",
+      "Users", "Partner links", "Teams",
+    ]) {
+      expect(screen.queryByText(label)).toBeNull();
+    }
+  });
+
+  it("ONBOARDING footer shows an Onboarding badge, not Member", () => {
+    render(<Sidebar role="ONBOARDING" companyName="Acme Co" />);
+    expect(screen.getByText("Onboarding", { selector: "span" })).toBeInTheDocument();
+    expect(screen.queryByText("Member")).toBeNull();
+  });
+
+  it("MEMBER, COMPANY_ADMIN and SUPER_ADMIN all gain the Onboarding queue entry", () => {
+    // manage_onboarding = ONBOARDING | MEMBER | COMPANY_ADMIN | SUPER_ADMIN: the manager who closed
+    // the building chases its activation, and an admin has to see where it is stuck.
+    const { rerender } = render(<Sidebar role="MEMBER" />);
+    expect(screen.getByText("Onboarding")).toBeInTheDocument();
+    rerender(<Sidebar role="COMPANY_ADMIN" />);
+    expect(screen.getByText("Onboarding")).toBeInTheDocument();
+    rerender(<Sidebar role="SUPER_ADMIN" />);
+    expect(screen.getByText("Onboarding")).toBeInTheDocument();
+  });
+
+  it("PARTNER_VIEWER never sees the Onboarding queue — the checklist is internal", () => {
+    render(<Sidebar role="PARTNER_VIEWER" />);
+    expect(screen.queryByText("Onboarding")).toBeNull();
+  });
+
+  it("a MEMBER still gets no Settlements entry — adding Onboarding did not widen that filter", () => {
+    render(<Sidebar role="MEMBER" />);
+    expect(screen.queryByText("Settlements")).toBeNull();
+    expect(screen.getByText("Service fees")).toBeInTheDocument();
+  });
 });
