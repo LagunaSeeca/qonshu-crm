@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { ForbiddenError, NotFoundError } from "@/lib/auth/guards";
 import { BuildingClaimedError } from "@/lib/tenant/building-claim";
 import { SelfCollectingError } from "@/lib/tenant/settlements";
+import { NextActivityRequiredError } from "@/lib/tenant/leads";
 export { ForbiddenError, NotFoundError };
 
 export class UnauthorizedError extends Error {}
@@ -33,6 +34,10 @@ export function errorResponse(e: unknown): NextResponse {
   // instead of showing a bare "forbidden" the caller's role does not actually warrant.
   if (e instanceof SelfCollectingError)
     return NextResponse.json({ error: e.reason, message: e.message }, { status: 422 });
+  // A move into an OPEN stage with no next activity: a request the client can fix, so 400 rather
+  // than the 500 an unknown error class gets. Thrown by moveLeadStage before any write.
+  if (e instanceof NextActivityRequiredError)
+    return NextResponse.json({ error: "next_activity_required", message: e.message }, { status: 400 });
   if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
     return NextResponse.json({ error: "conflict" }, { status: 409 });
   }

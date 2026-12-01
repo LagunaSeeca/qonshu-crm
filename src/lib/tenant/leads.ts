@@ -1,4 +1,4 @@
-import type { PrismaClient, Lead, Priority, Prisma, Stage } from "@prisma/client";
+import type { PrismaClient, Lead, Priority, Prisma, Stage, TaskKind } from "@prisma/client";
 import { ForbiddenError, NotFoundError, isAdmin, type SessionUser } from "@/lib/auth/guards";
 import { leadScopeWhere, resolveLeadOwner } from "./scope";
 import { assertBuildingUnclaimed, BuildingClaimedError, normalizeBuildingName } from "./building-claim";
@@ -40,47 +40,62 @@ export type CreateLeadInput = {
 // owner, the owner's team, the company, the stage — is resolved inside that same transaction,
 // so none of it can be stale by the time the row is written.
 export async function createLead(db: PrismaClient, user: SessionUser, data: CreateLeadInput): Promise<Lead> {
+  return db.$transaction((tx) => createLeadInTx(tx, user, data));
+}
+
+// THE WHOLE OF createLead, minus the transaction — so a caller that ALREADY holds one can create a
+// lead inside it.
+//
+// WHY THE SPLIT. The planner's find-or-link path (work-plan.ts planLeadMeeting) must take the
+// advisory lock, learn who holds the building, and then — if nobody does — create the lead and its
+// meeting, all in ONE transaction. With only the wrapper available it would have to call
+// `createLead`, which opens a SECOND transaction: the lock taken by the outer one is held by the
+// same session, so it would not deadlock, but the holder check and the insert would sit in
+// different transactions and the planner's own earlier reads could no longer be trusted.
+//
+// The claim guard below is called again by the planner before it gets here. That is deliberate and
+// free: pg_advisory_xact_lock is re-entrant within a session, so the second acquisition is a
+// counter bump, and the holder re-read is what makes this function safe to call on its own too.
+export async function createLeadInTx(tx: Tx, user: SessionUser, data: CreateLeadInput): Promise<Lead> {
   const buildingKey = normalizeBuildingName(data.companyName);
   // Defensive: the route rejects a blank name with a 400 before reaching here (zod
   // `.trim().min(1)`). A name that normalizes to "" would claim the empty key — one shared
   // claim for every unnamed building in the company.
   if (!buildingKey) throw new Error("companyName (building name) is required");
 
-  return db.$transaction(async (tx) => {
-    // The owner decides the team, the team decides the company. Never read a teamId from the
-    // request: scope.ts validates the owner against the database and returns the pair.
-    const { ownerId, teamId } = await resolveLeadOwner(tx, user, data.ownerId, data.teamId);
-    const team = await tx.team.findUnique({ where: { id: teamId }, select: { companyId: true } });
-    if (!team) throw new NotFoundError("team not found");
-    const companyId = team.companyId;
-    // Cross-company fail-safe for a corrupt session (a teamId belonging to another company than
-    // the session's companyId): deriving companyId from the team would otherwise write the row
-    // into that other company. A SUPER_ADMIN has no companyId of its own, so it is exempt.
-    if (user.companyId && user.role !== "SUPER_ADMIN" && companyId !== user.companyId) {
-      throw new ForbiddenError("team is not in your company");
-    }
+  // The owner decides the team, the team decides the company. Never read a teamId from the
+  // request: scope.ts validates the owner against the database and returns the pair.
+  const { ownerId, teamId } = await resolveLeadOwner(tx, user, data.ownerId, data.teamId);
+  const team = await tx.team.findUnique({ where: { id: teamId }, select: { companyId: true } });
+  if (!team) throw new NotFoundError("team not found");
+  const companyId = team.companyId;
+  // Cross-company fail-safe for a corrupt session (a teamId belonging to another company than
+  // the session's companyId): deriving companyId from the team would otherwise write the row
+  // into that other company. A SUPER_ADMIN has no companyId of its own, so it is exempt.
+  if (user.companyId && user.role !== "SUPER_ADMIN" && companyId !== user.companyId) {
+    throw new ForbiddenError("team is not in your company");
+  }
 
-    // The stage must be the OWNER'S TEAM'S own stage. `teamId` in the WHERE is what rejects both
-    // a sibling team's stage and an org-template row (teamId null) — template stages are never
-    // attached to leads.
-    const stage = await tx.stage.findFirst({ where: { id: data.stageId, companyId, teamId } });
-    if (!stage) throw new NotFoundError("stage not in this team");
+  // The stage must be the OWNER'S TEAM'S own stage. `teamId` in the WHERE is what rejects both
+  // a sibling team's stage and an org-template row (teamId null) — template stages are never
+  // attached to leads.
+  const stage = await tx.stage.findFirst({ where: { id: data.stageId, companyId, teamId } });
+  if (!stage) throw new NotFoundError("stage not in this team");
 
-    await assertBuildingUnclaimed(tx, { companyId, key: buildingKey, user, name: data.companyName });
+  await assertBuildingUnclaimed(tx, { companyId, key: buildingKey, user, name: data.companyName });
 
-    return tx.lead.create({
-      data: {
-        companyId, teamId, buildingKey, ownerId,
-        title: data.title, contactName: data.contactName, stageId: data.stageId,
-        companyName: data.companyName,
-        email: data.email, phone: data.phone, source: data.source,
-        priority: data.priority ?? "MEDIUM",
-        expectedCloseDate: data.expectedCloseDate ?? null,
-        // A lead created straight into a Won stage is won as of now. Left null, it would be a
-        // won lead that no wonAt-based report ever counts.
-        wonAt: stage.type === "WON" ? new Date() : null,
-      },
-    });
+  return tx.lead.create({
+    data: {
+      companyId, teamId, buildingKey, ownerId,
+      title: data.title, contactName: data.contactName, stageId: data.stageId,
+      companyName: data.companyName,
+      email: data.email, phone: data.phone, source: data.source,
+      priority: data.priority ?? "MEDIUM",
+      expectedCloseDate: data.expectedCloseDate ?? null,
+      // A lead created straight into a Won stage is won as of now. Left null, it would be a
+      // won lead that no wonAt-based report ever counts.
+      wonAt: stage.type === "WON" ? new Date() : null,
+    },
   });
 }
 
@@ -125,6 +140,15 @@ export async function listLeads(db: PrismaClient, user: SessionUser, opts?: {
 export type LeadCard = {
   id: string; title: string; stageId: string; contactName: string; phone: string | null;
   priority: Priority; ownerName: string; lastActivityAt: string | null; nextDate: string | null;
+  // Open tasks on THIS lead whose due date has passed (computed at read time, never stored).
+  overdueTasks: number;
+  // ISO due date of this lead's earliest open task; null when it has none. Lead tasks only --
+  // a PlanEntry has no lead and never feeds either figure.
+  nextActivityAt: string | null;
+  // What that earliest open task IS, so a board card can read "Call · Dec 3" instead of a bare
+  // date. Always null exactly when `nextActivityAt` is null -- both come off the same single row,
+  // which is why this costs no extra query (the `tasks` select below just carries one more column).
+  nextActivityKind: TaskKind | null;
 };
 export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: {
   stageId?: string; q?: string;
@@ -139,6 +163,11 @@ export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: 
     include: {
       owner: { select: { name: true, email: true } },
       activities: { orderBy: { occurredAt: "desc" }, take: 1, select: { occurredAt: true } },
+      tasks: {
+        where: { done: false, dueDate: { not: null } },
+        orderBy: { dueDate: "asc" }, take: 1, select: { dueDate: true, kind: true },
+      },
+      _count: { select: { tasks: { where: { done: false, dueDate: { lt: new Date() } } } } },
     },
   });
   return leads.map((l) => ({
@@ -147,6 +176,9 @@ export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: 
     ownerName: l.owner?.name ?? l.owner?.email ?? "—",
     lastActivityAt: l.activities[0]?.occurredAt.toISOString() ?? null,
     nextDate: l.expectedCloseDate?.toISOString() ?? null,
+    overdueTasks: l._count.tasks,
+    nextActivityAt: l.tasks[0]?.dueDate?.toISOString() ?? null,
+    nextActivityKind: l.tasks[0]?.kind ?? null,
   }));
 }
 
@@ -329,8 +361,30 @@ export async function deleteLead(db: PrismaClient, user: SessionUser, id: string
 export type MoveLeadStageReason = "building_claimed" | "error";
 export type MoveLeadStageResult = { lead: Lead; autoConverted: boolean; reason?: MoveLeadStageReason };
 
+// WHAT HAPPENS NEXT, and it is NOT OPTIONAL when the lead stays in play.
+//
+// A deal that moved column and has nothing on the calendar is the single way a pipeline goes
+// stale: nobody forgets to move a card, everybody forgets to book the follow-up. So a move into an
+// OPEN stage must name the next activity, and the service — not the route — is where that is
+// enforced, because the requirement depends on the TARGET STAGE'S TYPE, which only a database read
+// knows.
+export type NextActivityInput = { kind: TaskKind; title: string; dueAt: Date; startAt?: Date | null };
+
+// Thrown BEFORE any write when a move into an OPEN stage names no next activity.
+//
+// Its own class rather than a bare Error so errorResponse() (src/lib/http.ts) can answer 400
+// instead of the 500 an unknown class gets: "you forgot the follow-up" is a request the client
+// can fix.
+export class NextActivityRequiredError extends Error {
+  constructor(message = "a next activity is required when a lead stays open") {
+    super(message);
+    this.name = "NextActivityRequiredError";
+  }
+}
+
 export async function moveLeadStage(
   db: PrismaClient, user: SessionUser, leadId: string, toStageId: string, lostReason?: string,
+  nextActivity?: NextActivityInput,
 ): Promise<MoveLeadStageResult> {
   const lead = await getLead(db, user, leadId);
   if (!lead) throw new NotFoundError("lead not in scope");
@@ -343,6 +397,11 @@ export async function moveLeadStage(
     where: { id: toStageId, companyId: lead.companyId, teamId: lead.teamId },
   });
   if (!to) throw new NotFoundError("target stage not in this team");
+
+  // BEFORE ANY WRITE, and ignored for WON/LOST: a closed deal has no next step by definition, and
+  // demanding one there would make the Won button impossible to press.
+  const needsActivity = to.type === "OPEN";
+  if (needsActivity && !nextActivity) throw new NextActivityRequiredError();
 
   const enteringWon = to.type === "WON";
   const [updated] = await db.$transaction([
@@ -364,6 +423,23 @@ export async function moveLeadStage(
         body: `Moved from ${from?.name ?? "?"} to ${to.name}`,
       },
     }),
+    // IN THE SAME TRANSACTION ARRAY as the move and its activity, so there is no state where the
+    // lead has advanced but the follow-up it was conditional on is missing.
+    //
+    // `assigneeId: null` DELIBERATELY. An unassigned task on a lead surfaces for that lead's OWNER
+    // through work.ts's "unassigned on a lead I own" branch, which is exactly who owes the next
+    // step — and naming an assignee here would need the assignability check tasks.ts does, for no
+    // gain when the answer is always the owner.
+    ...(needsActivity && nextActivity
+      ? [db.task.create({
+          data: {
+            companyId: lead.companyId, leadId,
+            kind: nextActivity.kind, title: nextActivity.title,
+            dueDate: nextActivity.dueAt, startAt: nextActivity.startAt ?? null,
+            assigneeId: null,
+          },
+        })]
+      : []),
   ]);
 
   // Landing in Won auto-creates the account, so nobody has to remember the button. Deliberately

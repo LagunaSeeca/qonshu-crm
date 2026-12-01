@@ -83,7 +83,7 @@ describe("auto-convert on WON", () => {
     await moveLeadStage(testPrisma, user, lead.id, won.id);
     const first = await testPrisma.account.findFirstOrThrow({ where: { sourceLeadId: lead.id } });
 
-    await moveLeadStage(testPrisma, user, lead.id, open.id);
+    await moveLeadStage(testPrisma, user, lead.id, open.id, undefined, { kind: "TASK", title: "Follow up", dueAt: new Date("2031-01-01T09:00:00Z") });
     await moveLeadStage(testPrisma, user, lead.id, won.id);
 
     const accounts = await testPrisma.account.findMany({ where: { sourceLeadId: lead.id } });
@@ -428,7 +428,7 @@ describe("trials from leads", () => {
     expect((await steps(account.id)).length).toBe(ONBOARDING_TEMPLATE.length);
 
     // Out of Won and back in, plus the manual button: still 6.
-    await moveLeadStage(testPrisma, user, lead.id, open.id);
+    await moveLeadStage(testPrisma, user, lead.id, open.id, undefined, { kind: "TASK", title: "Follow up", dueAt: new Date("2031-01-01T09:00:00Z") });
     await moveLeadStage(testPrisma, user, lead.id, won.id);
     const again = await convertLeadToAccount(testPrisma, user, lead.id);
     expect(again.created).toBe(false);

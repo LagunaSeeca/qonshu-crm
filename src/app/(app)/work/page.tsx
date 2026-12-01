@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ListTodo, CalendarCheck, MessageSquare, Calendar as CalendarIcon, CheckCircle2 } from "lucide-react";
 import { getSessionUser } from "@/lib/auth/session";
 import { prisma } from "@/db/client";
-import { getMyWork } from "@/lib/tenant/work";
+import { getMyWork, getMyPlanned } from "@/lib/tenant/work";
 import { listLeads } from "@/lib/tenant/leads";
 import { listAccounts } from "@/lib/tenant/accounts";
 import { loadOwnerOptions, loadTeams } from "../_lib/pickers";
@@ -19,45 +19,78 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { AddTask } from "./AddTask";
+import { PlanEntry } from "./PlanEntry";
+import { PlannedCard } from "./PlannedCard";
+import { fmtBaku, isOverdue } from "@/lib/baku-time";
 
-function isOverdue(dueDate: Date | null) {
-  if (!dueDate) return false;
-  return dueDate < new Date();
-}
-
+// `"LEAD" | "ACCOUNT"` ON PURPOSE, not WorkTaskParentType: a "NONE" row has no parent and no
+// `/crm/null` to point at, so the type refuses to build a link for it and each caller has to
+// decide what to render instead.
 function parentHref(parentType: "LEAD" | "ACCOUNT", parentId: string) {
   return parentType === "LEAD" ? `/crm/${parentId}` : `/accounts/${parentId}`;
 }
 
-export default async function WorkPage() {
+export default async function WorkPage({
+  // `?plan=1` opens the Plan dialog on arrival — the Dashboard's empty state links here with it.
+  searchParams,
+}: {
+  searchParams: Promise<{ plan?: string }>;
+}) {
   const user = await getSessionUser();
   if (!user) redirect("/login");
 
+  const sp = await searchParams;
   const teams = await loadTeams(user);
-  const [{ tasks, meetings }, leads, accounts, assignable] = await Promise.all([
+  const [{ tasks, meetings }, planned, leads, accounts, assignable] = await Promise.all([
     getMyWork(prisma, user),
+    getMyPlanned(prisma, user),
     listLeads(prisma, user),
     listAccounts(prisma, user),
     loadOwnerOptions(user, teams),
   ]);
 
+  // ONE "now" FOR THE WHOLE RENDER, resolved here and passed down. See PlannedCard: a `new Date()`
+  // inside a component that both server-renders and hydrates produces two different answers and
+  // the overdue treatment flashes.
+  const now = new Date();
+  const nowIso = now.toISOString();
+  // THE SAME ROW IS NOT TWO COMMITMENTS. getMyPlanned returns the open rows that have a `startAt`;
+  // getMyWork returns ALL open rows, `startAt` or not. So a time-boxed item was rendered under
+  // Planned → Today AND again as a Tasks row immediately below it, reading as two separate things
+  // to do. Planned owns anything with a time box (it is the card that can show the box and close
+  // it off); Tasks keeps everything else.
+  const plannedIds = new Set(planned.map((p) => p.id));
+  const untimedTasks = tasks.filter((t) => !plannedIds.has(t.id));
+  const leadOptions = leads.map((l) => ({ id: l.id, title: l.title }));
+  const accountOptions = accounts.map((a) => ({ id: a.id, name: a.name }));
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="My Work"
-        subtitle="Open tasks and recent meetings across your leads and accounts"
+        subtitle="Planned time, open tasks and recent meetings across your leads and accounts"
         action={
-          <AddTask
-            leads={leads.map((l) => ({ id: l.id, title: l.title }))}
-            accounts={accounts.map((a) => ({ id: a.id, name: a.name }))}
-            members={assignable.map((m) => ({
-              id: m.id,
-              // The owner sees several teams, so a bare name can be ambiguous: add the team.
-              name: user.role === "SUPER_ADMIN" && m.teamName ? `${m.name} (${m.teamName})` : m.name,
-              email: m.name,
-            }))}
-          />
+          <div className="flex items-center gap-2">
+            <PlanEntry leads={leadOptions} accounts={accountOptions} openOnMount={sp.plan === "1"} />
+            <AddTask
+              leads={leadOptions}
+              accounts={accountOptions}
+              members={assignable.map((m) => ({
+                id: m.id,
+                // The owner sees several teams, so a bare name can be ambiguous: add the team.
+                name: user.role === "SUPER_ADMIN" && m.teamName ? `${m.name} (${m.teamName})` : m.name,
+                email: m.name,
+              }))}
+            />
+          </div>
         }
+      />
+
+      {/* Planned */}
+      <PlannedCard
+        items={planned}
+        nowIso={nowIso}
+        planButton={<PlanEntry leads={leadOptions} accounts={accountOptions} />}
       />
 
       {/* Tasks */}
@@ -69,7 +102,7 @@ export default async function WorkPage() {
           </div>
         </CardHeader>
         <CardContent className="pt-4">
-          {tasks.length === 0 ? (
+          {untimedTasks.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
               <CheckCircle2 className="size-8 mb-2 opacity-40" />
               <p className="text-sm">No open tasks</p>
@@ -86,21 +119,26 @@ export default async function WorkPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {tasks.map((t) => {
-                    const overdue = isOverdue(t.dueDate);
+                  {untimedTasks.map((t) => {
+                    const overdue = isOverdue(t.dueDate, now);
                     return (
                       <TableRow key={`${t.parentType}-${t.id}`} className="hover:bg-muted/40 transition-colors duration-150">
                         <TableCell className="font-medium text-foreground">{t.title}</TableCell>
                         <TableCell>
-                          <Link
-                            href={parentHref(t.parentType, t.parentId)}
-                            className="text-sky-700 dark:text-sky-400 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 rounded"
-                          >
-                            {t.parentTitle}
-                          </Link>
+                          {t.parentType !== "NONE" && t.parentId ? (
+                            <Link
+                              href={parentHref(t.parentType, t.parentId)}
+                              className="text-sky-700 dark:text-sky-400 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 rounded"
+                            >
+                              {t.parentTitle}
+                            </Link>
+                          ) : (
+                            /* A free-standing planned entry has no parent to link to. */
+                            <span className="text-muted-foreground">—</span>
+                          )}
                         </TableCell>
                         <TableCell className="text-muted-foreground">
-                          {t.dueDate ? new Date(t.dueDate).toLocaleDateString() : "—"}
+                          {t.dueDate ? fmtBaku(t.dueDate, "date") : "—"}
                         </TableCell>
                         <TableCell>
                           {overdue && (
@@ -142,7 +180,7 @@ export default async function WorkPage() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 text-xs text-muted-foreground mb-0.5">
-                      <span>{new Date(m.occurredAt).toLocaleDateString()}</span>
+                      <span>{fmtBaku(m.occurredAt, "date")}</span>
                       <span>·</span>
                       <Link
                         href={parentHref(m.parentType, m.parentId)}

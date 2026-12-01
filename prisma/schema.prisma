@@ -56,6 +56,7 @@ model Company {
   installSnapshots   PlatformInstallSnapshot[]
   accountAssignments AccountAssignment[]
   onboardingSteps    OnboardingStep[]
+  planEntries        PlanEntry[]
 }
 
 // A sales team inside the one org (Qonshu). Each team has one COMPANY_ADMIN ("Team Admin" in the
@@ -63,16 +64,17 @@ model Company {
 // AccountFieldDef set. Teams are the isolation boundary that Company used to be: a MEMBER sees
 // only their OWN rows, a team admin sees their whole team, a SUPER_ADMIN sees everything.
 model Team {
-  id        String            @id @default(cuid())
-  companyId String
-  company   Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  name      String
-  createdAt DateTime          @default(now())
-  users     User[]
-  stages    Stage[]
-  leads     Lead[]
-  accounts  Account[]
-  fieldDefs AccountFieldDef[]
+  id          String            @id @default(cuid())
+  companyId   String
+  company     Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name        String
+  createdAt   DateTime          @default(now())
+  users       User[]
+  stages      Stage[]
+  leads       Lead[]
+  accounts    Account[]
+  fieldDefs   AccountFieldDef[]
+  planEntries PlanEntry[]
 
   @@unique([companyId, name])
   @@index([companyId])
@@ -99,6 +101,7 @@ model User {
   account                 Account?                  @relation(fields: [accountId], references: [id])
   createdInstallSnapshots PlatformInstallSnapshot[]
   accountAssignments      AccountAssignment[]
+  planEntries             PlanEntry[]               @relation("PlanEntryOwner")
 
   @@index([companyId])
   @@index([accountId])
@@ -140,6 +143,22 @@ enum ActivityKind {
   MEETING
   EMAIL
   STAGE_CHANGE
+}
+
+// WHAT A PLANNED ITEM IS. Shared by Task, AccountTask and PlanEntry so "a planned meeting" is ONE
+// value across all three tables and a consumer can switch on it without a per-table mapping.
+//
+// Deliberately NOT ActivityKind: that enum carries NOTE and STAGE_CHANGE, which are log-only
+// facts -- nobody plans a stage change for Tuesday at 10:00 -- and reusing it would make those two
+// values legal on a to-do. The four here are the ones that can be scheduled.
+//
+// TASK is the default, which is what every pre-existing row is: the planner feature did not exist
+// when they were written, so they are plain to-dos.
+enum TaskKind {
+  TASK
+  CALL
+  MEETING
+  EMAIL
 }
 
 model Stage {
@@ -222,6 +241,11 @@ model Activity {
   @@index([companyId, leadId])
 }
 
+// A to-do on a lead, and now also a TIME-BOXED PLANNED ITEM on one. `leadId` stays NOT NULL:
+// the parent lead IS this row's authorization (tasks.ts toggleTask resolves it through getLead,
+// and every aggregate filters `lead: leadScopeWhere(user)`), and a nullable parent would mean one
+// table where some rows are authorized by their parent and some by their own columns. Entries with
+// no parent at all live in PlanEntry instead.
 model Task {
   id         String    @id @default(cuid())
   companyId  String
@@ -229,13 +253,26 @@ model Task {
   leadId     String
   lead       Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
   title      String
+  // What was planned. MEETING is the value that lets ticking this row done ALSO write a MEETING
+  // Activity against `leadId`, so the dashboard's meetingsDone counts it -- the kind and the parent
+  // are both on the row precisely so that write needs no extra lookup.
+  kind       TaskKind  @default(TASK)
+  // The start of the time box. `dueDate` is the END (and the only column "overdue" is computed
+  // from -- see tasks.ts isOverdue; nothing about the passing of a deadline is ever STORED).
+  // Nullable: a plain to-do has a due date and no start time, exactly as before.
+  startAt    DateTime?
   dueDate    DateTime?
+  // Optional free-text note from the plan form (capped at 2000 chars by the API, not the column).
+  notes      String?
   done       Boolean   @default(false)
   assigneeId String?
   createdAt  DateTime  @default(now())
 
   @@index([companyId, leadId])
   @@index([companyId, assigneeId])
+  // For the dashboard's open/overdue counts (dashboard.ts: companyId + done=false + dueDate < to)
+  // and for the due-date-ordered My Work read.
+  @@index([companyId, done, dueDate])
 }
 
 model Attachment {
@@ -426,6 +463,9 @@ model AccountActivity {
   @@index([companyId, accountId])
 }
 
+// The account-side mirror of Task. `accountId` stays NOT NULL for the same reason: the parent
+// account is the authorization (account-tasks.ts toggleAccountTask resolves it through
+// getWritableAccount). See TaskKind and Task.startAt for what the two new columns mean.
 model AccountTask {
   id         String    @id @default(cuid())
   companyId  String
@@ -433,12 +473,16 @@ model AccountTask {
   accountId  String
   account    Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
   title      String
+  kind       TaskKind  @default(TASK)
+  startAt    DateTime?
   dueDate    DateTime?
+  notes      String?
   done       Boolean   @default(false)
   assigneeId String?
   createdAt  DateTime  @default(now())
 
   @@index([companyId, accountId])
+  @@index([companyId, done, dueDate])
 }
 
 model AccountAsk {
@@ -693,4 +737,59 @@ model OnboardingStep {
   @@unique([accountId, templateKey])
   @@index([accountId, position])
   @@index([companyId, assigneeId, done])
+}
+
+// A FREE-STANDING planned entry: time-boxed work with NO lead and NO account -- "office day
+// 10:00-12:00", "prepare the quarterly report". Entries that DO have a parent are Task (lead) and
+// AccountTask (account); this table exists only for the ones that have neither.
+//
+// WHY A THIRD TABLE RATHER THAN A NULLABLE Task.leadId. In Task/AccountTask the PARENT ROW IS THE
+// AUTHORIZATION -- every read filters through the relation (`lead: leadScopeWhere(user)` in work.ts
+// and dashboard.ts) and every write re-resolves the parent through getLead/getWritableAccount. A
+// parentless row cannot be authorized that way, so it has to be authorized by its OWN columns. Put
+// both kinds in one table and that table has two authorization models at once, every existing
+// relation filter needs an `OR` arm bolted on, and each of those arms is a chance to widen a filter
+// that today returns a MEMBER only their own leads' tasks. Here the self-authorizing rows are
+// physically separate: a query that forgets this table shows too FEW rows (a visible gap in new
+// code), never another team's.
+//
+// SCOPE: companyId + teamId, plus ownerId for a MEMBER -- identical to leadScopeWhere's three keys,
+// with identical meanings, so `leadScopeWhere(user)` can be used DIRECTLY as a flat where on this
+// table and there is no second scope rule to keep in step. (It must be used as a flat where or
+// nested under AND, never spread next to a caller's own AND/OR -- see the composition rule in
+// scope.ts.) Visibility is therefore the same "team admin and above, member sees own" as the rest
+// of the app; nothing here is private to a person.
+//
+// NOT STORED, BY DESIGN: anything about the deadline having passed. Overdue is `!done && dueDate <
+// now`, computed at read time (tasks.ts isOverdue). There is no status column and no cron job.
+//
+// `kind` can be MEETING, and such a row ticked done logs NO Activity -- correct, because an
+// Activity needs a lead or an account to hang off and this row has neither. Only Task/AccountTask
+// can produce one.
+//
+// ownerId/teamId carry real foreign keys (RESTRICT, matching Lead.owner/Lead.team) because they are
+// what makes the row visible at all; a dangling owner would be a row in nobody's scope. assigneeId
+// is a bare id with no relation, the same convention as Task.assigneeId and OnboardingStep.
+model PlanEntry {
+  id         String    @id @default(cuid())
+  companyId  String
+  company    Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  teamId     String
+  team       Team      @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  ownerId    String
+  owner      User      @relation("PlanEntryOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  title      String
+  kind       TaskKind  @default(TASK)
+  startAt    DateTime?
+  dueDate    DateTime?
+  notes      String?
+  done       Boolean   @default(false)
+  assigneeId String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([companyId, teamId])
+  @@index([companyId, ownerId])
+  @@index([companyId, assigneeId])
+  @@index([companyId, done, dueDate])
 }

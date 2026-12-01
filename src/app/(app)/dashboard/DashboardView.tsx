@@ -24,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { formatMoney } from "@/lib/money";
+import { UpcomingMeetings, type UpcomingMeetingsData } from "./UpcomingMeetings";
 
 export type PeriodType = "WEEKLY" | "BIWEEKLY" | "MONTHLY" | "YEARLY" | "CUSTOM";
 
@@ -51,7 +52,12 @@ export type DashboardStats = {
   finance: { collected?: number; selfCollected?: number; transferred?: number; owed?: number; serviceFeesOutstanding: number };
 };
 
-type Props = { initialStats: DashboardStats; initialPeriod: PeriodType };
+type Props = {
+  initialStats: DashboardStats;
+  initialPeriod: PeriodType;
+  /** Independent of the period selector; omitted for PARTNER_VIEWER, which gets no panel. */
+  upcoming?: UpcomingMeetingsData | null;
+};
 
 export const PERIODS: { key: Exclude<PeriodType, "CUSTOM">; label: string }[] = [
   { key: "WEEKLY", label: "Weekly" },
@@ -118,7 +124,7 @@ function KpiGroup({ title, children }: { title: string; children: React.ReactNod
   );
 }
 
-export function DashboardView({ initialStats, initialPeriod }: Props) {
+export function DashboardView({ initialStats, initialPeriod, upcoming }: Props) {
   const [stats, setStats] = useState<DashboardStats>(initialStats);
   const [period, setPeriod] = useState<PeriodType>(initialPeriod);
   const [customFrom, setCustomFrom] = useState("");
@@ -283,6 +289,8 @@ export function DashboardView({ initialStats, initialPeriod }: Props) {
           />
         </KpiGroup>
       </div>
+
+      {upcoming && <UpcomingMeetings data={upcoming} />}
     </div>
   );
 }

@@ -1,0 +1,86 @@
+import { describe, it, expect, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { bakuToInstant, bakuToday } from "@/lib/baku-time";
+
+// The page is an async server component, so it is AWAITED for its element tree and that tree is
+// rendered. Everything it reaches for is mocked: the point of this test is the composition — which
+// row lands on which card — not the reads, which have their own tests in src/lib/tenant.
+//
+// The fixtures live INSIDE the mock factory on purpose: vitest hoists `vi.mock` above the imports,
+// and the page's import is what runs these factories, so a module-level `const` would still be in
+// its TDZ by the time they are called. Imported bindings (bakuToday) are safe.
+vi.mock("next/navigation", () => ({
+  redirect: () => {
+    throw new Error("unexpected redirect");
+  },
+  useRouter: () => ({ push: () => {}, refresh: () => {} }),
+}));
+vi.mock("@/db/client", () => ({ prisma: {} }));
+vi.mock("@/lib/auth/session", () => ({
+  getSessionUser: async () => ({ id: "u1", name: "Aysel", role: "MEMBER", companyId: "c1", teamId: "t1" }),
+}));
+vi.mock("@/lib/tenant/leads", () => ({ listLeads: async () => [] }));
+vi.mock("@/lib/tenant/accounts", () => ({ listAccounts: async () => [] }));
+vi.mock("../_lib/pickers", () => ({ loadTeams: async () => [], loadOwnerOptions: async () => [] }));
+// The two dialogs are client components with their own tests; they contribute nothing to what is
+// being asserted here and both would open portals.
+vi.mock("./PlanEntry", () => ({ PlanEntry: () => null }));
+vi.mock("./AddTask", () => ({ AddTask: () => null }));
+
+vi.mock("@/lib/tenant/work", () => {
+  // TOMORROW, so the row can never drift into the overdue group depending on the hour the suite
+  // runs. The page reads the real clock, which is also why the day is derived rather than pinned.
+  const tomorrow = bakuToday(new Date(Date.now() + 86400000));
+  const timeboxed = {
+    id: "task-1",
+    title: "Meeting — Park Azure",
+    startAt: new Date(bakuToInstant(tomorrow, "10:00")),
+    dueDate: new Date(bakuToInstant(tomorrow, "11:00")),
+    parentType: "LEAD" as const,
+    parentId: "lead-1",
+    parentTitle: "Park Azure",
+  };
+  // A plain to-do with no start time: Planned cannot render it (there is no box), so it belongs on
+  // the Tasks card and must still be there.
+  const untimed = {
+    id: "task-2",
+    title: "Send the draft contract",
+    dueDate: new Date(bakuToInstant(tomorrow, "09:00")),
+    parentType: "LEAD" as const,
+    parentId: "lead-1",
+    parentTitle: "Park Azure",
+  };
+  return {
+    // getMyWork has no `startAt` filter, so it returns the planned row too — that is the bug.
+    getMyWork: async () => ({ tasks: [timeboxed, untimed], meetings: [] }),
+    getMyPlanned: async () => [timeboxed],
+  };
+});
+
+import WorkPage from "./page";
+
+describe("My Work page", () => {
+  it("renders a time-boxed item EXACTLY ONCE, under Planned and not again under Tasks", async () => {
+    render(await WorkPage({ searchParams: Promise.resolve({}) }));
+
+    // Not "it is somewhere": exactly one. The same row used to appear under Planned → Tomorrow AND
+    // as a Tasks table row below it, reading as two separate commitments.
+    expect(screen.getAllByText("Meeting — Park Azure")).toHaveLength(1);
+    expect(screen.getByText("Tomorrow")).toBeInTheDocument();
+    // The time box is proof of which card rendered it: the Tasks table shows a date, never a range.
+    expect(screen.getByText("10:00–11:00")).toBeInTheDocument();
+  });
+
+  it("keeps an untimed task on the Tasks card, which is the only card that can show it", async () => {
+    render(await WorkPage({ searchParams: Promise.resolve({}) }));
+    expect(screen.getAllByText("Send the draft contract")).toHaveLength(1);
+    expect(screen.queryByText("No open tasks")).not.toBeInTheDocument();
+  });
+
+  it("offers a done checkbox on a planned row, so a booking can be closed off", async () => {
+    render(await WorkPage({ searchParams: Promise.resolve({}) }));
+    expect(
+      screen.getByRole("checkbox", { name: "Mark done: Meeting — Park Azure" }),
+    ).toBeInTheDocument();
+  });
+});

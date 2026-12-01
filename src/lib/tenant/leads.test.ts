@@ -6,7 +6,7 @@ import { buildingKey, makeTeam, makeTeamWithUsers, makeUser, su, uniq } from "@/
 import { BuildingClaimedError } from "./building-claim";
 import { listStages, seedTeamStages } from "./stages";
 import { addTask } from "./tasks";
-import { createLead, getLead, listLeads, moveLeadStage, updateLead, type CreateLeadInput } from "./leads";
+import { createLead, getLead, listLeadCards, listLeads, moveLeadStage, updateLead, type CreateLeadInput } from "./leads";
 import { createAccount, updateAccount } from "./accounts";
 
 async function teamFixture(companyId?: string) {
@@ -488,5 +488,61 @@ describe("a SUPER_ADMIN owning a lead", () => {
       .rejects.toThrow("a SUPER_ADMIN cannot own records");
     expect((await testPrisma.account.findUniqueOrThrow({ where: { id: acc.id } })).accountManagerId)
       .toBe(t.admin.id);
+  });
+});
+
+describe("listLeadCards overdueTasks / nextActivityAt", () => {
+  beforeEach(resetDb);
+  afterAll(() => testPrisma.$disconnect());
+
+  const DAY = 86_400_000;
+  const past = (d: number) => new Date(Date.now() - d * DAY);
+  const future = (d: number) => new Date(Date.now() + d * DAY);
+  const card = async (t: Awaited<ReturnType<typeof teamFixture>>, id: string) =>
+    (await listLeadCards(testPrisma, t.suAdmin)).find((c) => c.id === id)!;
+
+  it("counts an overdue open task; a lead with only future tasks reports 0", async () => {
+    const t = await teamFixture();
+    const late = await createLead(testPrisma, t.suMember, input(t));
+    const fine = await createLead(testPrisma, t.suMember, input(t));
+    await addTask(testPrisma, t.suMember, late.id, { title: "late", dueDate: past(2) });
+    await addTask(testPrisma, t.suMember, fine.id, { title: "soon", dueDate: future(2) });
+    expect((await card(t, late.id)).overdueTasks).toBe(1);
+    expect((await card(t, fine.id)).overdueTasks).toBe(0);
+  });
+
+  it("nextActivityAt is the earliest OPEN task and ignores done ones; null with none", async () => {
+    const t = await teamFixture();
+    const lead = await createLead(testPrisma, t.suMember, input(t));
+    const empty = await createLead(testPrisma, t.suMember, input(t));
+    const earliestDone = await addTask(testPrisma, t.suMember, lead.id, { title: "done", dueDate: past(5) });
+    await testPrisma.task.update({ where: { id: earliestDone.id }, data: { done: true } });
+    const wanted = future(1);
+    await addTask(testPrisma, t.suMember, lead.id, { title: "later", dueDate: future(9) });
+    await addTask(testPrisma, t.suMember, lead.id, { title: "next", dueDate: wanted });
+    await addTask(testPrisma, t.suMember, lead.id, { title: "undated" });
+    const c = await card(t, lead.id);
+    expect(c.nextActivityAt).toBe(wanted.toISOString());
+    expect(c.overdueTasks).toBe(0); // the done overdue task does not count
+    expect((await card(t, empty.id)).nextActivityAt).toBeNull();
+  });
+
+  it("other leads, another company's tasks and PlanEntries never leak into either figure", async () => {
+    const t = await teamFixture();
+    const other = await teamFixture();
+    const mine = await createLead(testPrisma, t.suMember, input(t));
+    const sibling = await createLead(testPrisma, t.suMember, input(t));
+    const foreign = await createLead(testPrisma, other.suMember, input(other));
+    await addTask(testPrisma, t.suMember, sibling.id, { title: "sibling late", dueDate: past(3) });
+    await addTask(testPrisma, other.suMember, foreign.id, { title: "foreign late", dueDate: past(3) });
+    await testPrisma.planEntry.create({
+      data: { companyId: t.companyId, teamId: t.team.id, ownerId: t.member.id, title: "plan", dueDate: past(4) },
+    });
+    const cards = await listLeadCards(testPrisma, t.suAdmin);
+    expect(cards.map((c) => c.id).sort()).toEqual([mine.id, sibling.id].sort());
+    const m = cards.find((c) => c.id === mine.id)!;
+    expect(m.overdueTasks).toBe(0);
+    expect(m.nextActivityAt).toBeNull();
+    expect(cards.find((c) => c.id === sibling.id)!.overdueTasks).toBe(1);
   });
 });

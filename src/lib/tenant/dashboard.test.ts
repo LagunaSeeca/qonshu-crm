@@ -92,6 +92,53 @@ describe("dashboard stats", () => {
     expect(fetchPartnerStats).not.toHaveBeenCalled();
   });
 
+  // PLAN ENTRIES ARE UNIONED INTO open/overdue, and deliberately NOT into meetingsDone. If they
+  // were omitted from open/overdue, My Work (work.ts getMyWork, which DOES list them) would show
+  // open items the dashboard refuses to count and the two screens could never be reconciled.
+  it("unions plan entries into openTasks/overdueTasks, scoped, and leaves meetingsDone alone", async () => {
+    const { team, admin, user } = await adminSetup();
+    const { open } = await makeStages(team);
+    const lead = await makeLead(team, admin, open.id, "D");
+    const base = { companyId: team.companyId, teamId: team.id, ownerId: admin.id };
+    await testPrisma.task.create({ data: { companyId: team.companyId, leadId: lead.id, title: "lead task", dueDate: new Date("2026-07-02T00:00:00Z") } });
+    // Due BEFORE range.to -> open AND overdue. (`dueDate: { lt: range.to }` is the dashboard's
+    // overdue test; it already excludes nulls.)
+    await testPrisma.planEntry.create({ data: { ...base, title: "overdue plan", dueDate: new Date("2026-07-03T00:00:00Z") } });
+    // Open but not overdue: no due date at all.
+    await testPrisma.planEntry.create({ data: { ...base, title: "undated plan" } });
+    // Ticked: neither.
+    await testPrisma.planEntry.create({ data: { ...base, title: "done plan", done: true, dueDate: new Date("2026-07-03T00:00:00Z") } });
+    // A MEETING-kind entry that is ticked done writes NO Activity (it has no parent to hang one
+    // off), so meetingsDone must stay 0 — that asymmetry is deliberate.
+    await testPrisma.planEntry.create({ data: { ...base, title: "done meeting plan", kind: "MEETING", done: true, dueDate: new Date("2026-07-04T00:00:00Z") } });
+
+    const s1 = await getDashboardStats(testPrisma, user, range);
+    expect(s1.activity.openTasks).toBe(3);      // 1 lead task + 2 open plan entries
+    expect(s1.activity.overdueTasks).toBe(2);   // 1 lead task + 1 dated open plan entry
+    expect(s1.activity.meetingsDone).toBe(0);
+
+    // Another tenant counts none of it.
+    const other = await adminSetup();
+    const s2 = await getDashboardStats(testPrisma, other.user, range);
+    expect(s2.activity.openTasks).toBe(0);
+    expect(s2.activity.overdueTasks).toBe(0);
+  });
+
+  it("a MEMBER's plan entries are counted for them and not for a teammate", async () => {
+    const { team, admin, user } = await adminSetup();
+    const m1 = await makeUser("MEMBER", team);
+    const m2 = await makeUser("MEMBER", team);
+    const base = { companyId: team.companyId, teamId: team.id };
+    await testPrisma.planEntry.create({ data: { ...base, ownerId: m1.id, title: "m1 plan" } });
+    await testPrisma.planEntry.create({ data: { ...base, ownerId: m2.id, title: "m2 plan" } });
+
+    expect((await getDashboardStats(testPrisma, su(m1), range)).activity.openTasks).toBe(1);
+    expect((await getDashboardStats(testPrisma, su(m2), range)).activity.openTasks).toBe(1);
+    // The team admin sees the team: both. (admin is unused otherwise; the helper creates it.)
+    expect(admin.teamId).toBe(team.id);
+    expect((await getDashboardStats(testPrisma, user, range)).activity.openTasks).toBe(2);
+  });
+
   it("wonInPeriod counts on wonAt, not updatedAt: editing an old won lead does not re-count it", async () => {
     const { team, admin, user } = await adminSetup();
     const { won } = await makeStages(team);

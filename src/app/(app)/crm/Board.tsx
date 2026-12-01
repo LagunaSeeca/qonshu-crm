@@ -17,7 +17,18 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { LayoutGrid, List, Plus, Settings2, Phone, Clock, CalendarClock, User as UserIcon } from "lucide-react";
+import {
+  LayoutGrid, List, Plus, Settings2, Phone, Clock, CalendarClock, CircleDashed,
+  AlertTriangle, User as UserIcon,
+} from "lucide-react";
+import { fmtBaku } from "@/lib/baku-time";
+import {
+  MOVE_FAILED_MESSAGE,
+  moveSuccessMessage,
+  NEXT_ACTIVITY_KINDS,
+  NextActivityDialog,
+  type NextActivityPayload,
+} from "./NextActivityDialog";
 
 type Stage = { id: string; name: string; probability: number; type: string };
 type Lead = {
@@ -30,18 +41,33 @@ type Lead = {
   ownerName?: string;
   lastActivityAt?: string | null;
   nextDate?: string | null;
+  // Both come from listLeadCards and are computed ON THE SERVER at read time, which is why the
+  // card's overdue state needs neither a clock read during render nor a post-mount effect: there
+  // is nothing for hydration to disagree about.
+  overdueTasks?: number;
+  nextActivityAt?: string | null;
+  // The KIND of that activity ("CALL", "MEETING", …), so the card can say what is coming up and
+  // not just that something is. Optional and loosely typed because it comes off a DB enum: an
+  // unrecognised value degrades to "Next" rather than mislabelling the row.
+  nextActivityKind?: string | null;
 };
 
-// "Jun 8" — adds the year only when it isn't the current one, so recent dates stay compact.
+// "CALL" -> "Call". Unknown or missing kinds fall back to "Next", which is what the card said
+// before the kind was available.
+const KIND_LABELS: Record<string, string> = Object.fromEntries(
+  NEXT_ACTIVITY_KINDS.map((k) => [k.kind, k.label]),
+);
+function nextStepLabel(kind?: string | null): string {
+  return (kind && KIND_LABELS[kind]) || "Next";
+}
+
+// Baku-local "01 Dec 2026".
+//
+// This used to pass `timeZone: "UTC"`, a deliberate pin to the wrong zone: Baku is four hours
+// ahead, so between 00:00 and 04:00 Baku every date on the board rendered as the day before.
 function fmtDate(iso?: string | null): string | null {
   if (!iso) return null;
-  const d = new Date(iso);
-  const now = new Date();
-  return d.toLocaleDateString("en-US", {
-    month: "short", day: "numeric",
-    ...(d.getUTCFullYear() !== now.getUTCFullYear() ? { year: "numeric" } : {}),
-    timeZone: "UTC",
-  });
+  return fmtBaku(iso, "date");
 }
 
 function priorityBadge(priority?: string) {
@@ -55,7 +81,40 @@ function priorityBadge(priority?: string) {
   }
 }
 
-function LeadCard({ lead }: { lead: Lead }) {
+// The amber treatment, lifted verbatim from priorityBadge's HIGH case so the board has exactly one
+// alert colour. The WORD "Overdue" always ships with it: colour is never the only signal.
+const OVERDUE_CLASSES = "text-amber-700 dark:text-amber-400";
+
+// The one line that answers "what happens next on this lead?".
+//
+// Three states, and the muted one matters: a lead with nothing scheduled is a gap to fill, not an
+// error, so it gets no alert colour — otherwise a fresh board would be a wall of amber and the
+// colour would stop meaning anything.
+function NextStep({ lead }: { lead: Lead }) {
+  const overdue = (lead.overdueTasks ?? 0) > 0;
+  if (!lead.nextActivityAt) {
+    return (
+      <span className="inline-flex items-center gap-1 text-muted-foreground" title="No next activity scheduled">
+        <CircleDashed className="size-3 shrink-0" />
+        No next step
+      </span>
+    );
+  }
+  const label = nextStepLabel(lead.nextActivityKind);
+  return (
+    <span
+      className={cn("inline-flex items-center gap-1", overdue ? OVERDUE_CLASSES : "text-foreground/80")}
+      title={overdue ? `${label} is overdue` : `Next activity: ${label}`}
+    >
+      <CalendarClock className="size-3 shrink-0" />
+      {/* The WORD "overdue" still ships with the amber: colour is never the only signal. */}
+      {overdue ? `${label} overdue · ` : `${label} · `}
+      {fmtBaku(lead.nextActivityAt, "dateTime")}
+    </span>
+  );
+}
+
+function LeadCard({ lead, ghost = false }: { lead: Lead; ghost?: boolean }) {
   // Drag only starts after a few px of pointer movement (see Board's PointerSensor
   // activationConstraint), so a plain click still reaches the nested <Link> below and
   // opens the lead — press-and-drag still moves the card between stages.
@@ -70,7 +129,15 @@ function LeadCard({ lead }: { lead: Lead }) {
       className="cursor-grab active:cursor-grabbing"
     >
       <Link href={`/crm/${lead.id}`} className="block">
-        <Card className="mb-2 shadow-sm hover:shadow transition-shadow duration-150 border border-border">
+        <Card
+          data-ghost={ghost || undefined}
+          className={cn(
+            "mb-2 shadow-sm hover:shadow transition-shadow duration-150 border border-border",
+            // The pending-move preview: the card is already drawn in the target column, but
+            // dashed and faded says "not committed". No request has been sent at this point.
+            ghost && "opacity-50 border-dashed shadow-none",
+          )}
+        >
           <CardContent className="p-3">
             <div className="font-medium text-sm text-foreground leading-snug mb-1">{lead.title}</div>
             {/* Contact + phone on one line — phone only when present. */}
@@ -92,23 +159,25 @@ function LeadCard({ lead }: { lead: Lead }) {
                 <span className="text-[11px] text-muted-foreground truncate max-w-[55%] text-right">{lead.ownerName}</span>
               )}
             </div>
-            {/* Last activity + next date — the two dates worth seeing before opening the lead. */}
-            {(lead.lastActivityAt || lead.nextDate) && (
-              <div className="flex items-center gap-x-3 gap-y-1 flex-wrap mt-2 pt-2 border-t border-border/60 text-[11px] text-muted-foreground">
-                {lead.lastActivityAt && (
-                  <span className="inline-flex items-center gap-1" title="Last activity">
-                    <Clock className="size-3 shrink-0" />
-                    {fmtDate(lead.lastActivityAt)}
-                  </span>
-                )}
-                {lead.nextDate && (
-                  <span className="inline-flex items-center gap-1 text-foreground/80" title="Next / expected close date">
-                    <CalendarClock className="size-3 shrink-0" />
-                    {fmtDate(lead.nextDate)}
-                  </span>
-                )}
-              </div>
-            )}
+            {/* Footer: what already happened, and what happens next. The next step is always
+                rendered — "No next step" is information too, and the row would otherwise vanish
+                exactly on the leads that need attention. */}
+            <div className="flex items-center gap-x-3 gap-y-1 flex-wrap mt-2 pt-2 border-t border-border/60 text-[11px] text-muted-foreground">
+              {lead.lastActivityAt && (
+                <span className="inline-flex items-center gap-1" title="Last activity">
+                  <Clock className="size-3 shrink-0" />
+                  {fmtDate(lead.lastActivityAt)}
+                </span>
+              )}
+              <NextStep lead={lead} />
+              {/* The expected CLOSE date, which is a different thing from the next activity — kept,
+                  and now prefixed, because side by side the two were indistinguishable. */}
+              {lead.nextDate && (
+                <span className="inline-flex items-center gap-1" title="Expected close date">
+                  Close {fmtDate(lead.nextDate)}
+                </span>
+              )}
+            </div>
           </CardContent>
         </Card>
       </Link>
@@ -116,8 +185,19 @@ function LeadCard({ lead }: { lead: Lead }) {
   );
 }
 
-function Column({ stage, leads }: { stage: Stage; leads: Lead[] }) {
+function Column({
+  stage,
+  leads,
+  ghostLeadId,
+}: {
+  stage: Stage;
+  leads: Lead[];
+  /** The lead being previewed into this column by an unconfirmed move, if any. */
+  ghostLeadId?: string | null;
+}) {
   const { setNodeRef, isOver } = useDroppable({ id: stage.id });
+  // Server-computed per lead, so summing here stays hydration-safe.
+  const overdue = leads.reduce((n, l) => n + (l.overdueTasks ?? 0), 0);
   return (
     <div
       ref={setNodeRef}
@@ -126,12 +206,26 @@ function Column({ stage, leads }: { stage: Stage; leads: Lead[] }) {
       <div className="p-3 border-b border-border">
         <div className="flex items-center justify-between gap-2">
           <span className="font-semibold text-sm text-foreground">{stage.name}</span>
-          <Badge variant="secondary" className="text-xs tabular-nums font-medium">{leads.length}</Badge>
+          <span className="flex items-center gap-1.5">
+            {overdue > 0 && (
+              <span
+                className={cn("inline-flex items-center gap-0.5 text-xs tabular-nums font-medium", OVERDUE_CLASSES)}
+                title={`${overdue} overdue`}
+                // title is not reliably announced on a <span>, and the bare number next to the
+                // lead count would be meaningless without it.
+                aria-label={`${overdue} overdue`}
+              >
+                <AlertTriangle className="size-3 shrink-0" aria-hidden />
+                {overdue}
+              </span>
+            )}
+            <Badge variant="secondary" className="text-xs tabular-nums font-medium">{leads.length}</Badge>
+          </span>
         </div>
       </div>
       <div className="p-3 min-h-[60px]">
         {leads.map((l) => (
-          <LeadCard key={l.id} lead={l} />
+          <LeadCard key={l.id} lead={l} ghost={l.id === ghostLeadId} />
         ))}
         {leads.length === 0 && (
           <p className="text-xs text-muted-foreground text-center py-4">No leads yet</p>
@@ -190,33 +284,94 @@ export function Board({ stages, leads, isAdmin, stagesHref = "/crm/stages", sear
       )
     : leads;
 
+  // A drop into an OPEN stage that is waiting on its next activity. Holding it in state instead of
+  // firing the request is the whole design: nothing is written until the dialog is confirmed, so
+  // Cancel/Esc needs no undo — there is no server state to undo.
+  const [pendingMove, setPendingMove] = React.useState<{ leadId: string; stage: Stage } | null>(null);
+  const [submitting, setSubmitting] = React.useState(false);
+  const [moveError, setMoveError] = React.useState<string | null>(null);
+
+  // Posts the move and reports the outcome. `nextActivity` rides along in the SAME request as the
+  // stage change: the server writes both in one transaction, so there is no window in which the
+  // lead is in its new stage with nothing scheduled.
+  //
+  // Returns the error to show inline, or null on success.
+  async function postMove(
+    leadId: string,
+    toStageId: string,
+    nextActivity?: NextActivityPayload,
+  ): Promise<string | null> {
+    const res = await fetch(`/api/leads/${leadId}/move`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ toStageId, ...(nextActivity ? { nextActivity } : {}) }),
+    });
+    if (!res.ok) {
+      // 409 building_claimed carries a message only the server can write (it names who holds the
+      // building), so it is surfaced verbatim rather than flattened into the generic retry text.
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      return res.status === 409 && body?.message ? body.message : MOVE_FAILED_MESSAGE;
+    }
+    // Body is `{ lead, autoConverted }` — see moveResultToast above for why this matters for
+    // Won moves specifically.
+    const { autoConverted, reason } = (await res.json()) as { autoConverted: boolean; reason?: string };
+    const targetStage = stages.find((s) => s.id === toStageId);
+    const outcome = moveResultToast(targetStage, autoConverted, reason);
+    if (outcome?.variant === "success") toast.success(outcome.message);
+    else if (outcome?.variant === "warning") toast.warning(outcome.message);
+    // moveResultToast stays silent for every non-Won move; an OPEN move now has something worth
+    // confirming, namely what got scheduled.
+    else if (nextActivity && targetStage) toast.success(moveSuccessMessage(targetStage.name, nextActivity));
+    return null;
+  }
+
   async function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
     const leadId = String(active.id);
     const toStageId = String(over.id);
-    const res = await fetch(`/api/leads/${leadId}/move`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ toStageId }),
-    });
-    if (!res.ok) {
-      toast.error("Failed to move lead. Please try again.");
-      router.refresh();
+    // DROPPED BACK WHERE IT CAME FROM. The guard above compares the LEAD id to the COLUMN id, so
+    // it can never be equal and never catches this. Without this check, picking a card up and
+    // changing your mind opened the un-skippable next-activity dialog, and confirming wrote a
+    // "Moved from New to New" activity plus a task nobody asked for.
+    const current = leads.find((l) => l.id === leadId);
+    if (current?.stageId === toStageId) return;
+    const targetStage = stages.find((s) => s.id === toStageId);
+    // Won and Lost are terminal: the server ignores `nextActivity` for them, and there is nothing
+    // left to follow up. They keep the original fire-and-refresh path untouched.
+    if (targetStage && targetStage.type !== "WON" && targetStage.type !== "LOST") {
+      setMoveError(null);
+      setPendingMove({ leadId, stage: targetStage });
       return;
     }
-    // Body is `{ lead, autoConverted }` — see moveResultToast above for why this matters for
-    // Won moves specifically.
-    const { autoConverted, reason } = (await res.json()) as { autoConverted: boolean; reason?: string };
-    const outcome = moveResultToast(
-      stages.find((s) => s.id === toStageId),
-      autoConverted,
-      reason,
-    );
-    if (outcome?.variant === "success") toast.success(outcome.message);
-    else if (outcome?.variant === "warning") toast.warning(outcome.message);
+    const error = await postMove(leadId, toStageId);
+    if (error) toast.error(error);
     router.refresh();
   }
+
+  async function handleConfirmPendingMove(activity: NextActivityPayload) {
+    if (!pendingMove) return;
+    setSubmitting(true);
+    const error = await postMove(pendingMove.leadId, pendingMove.stage.id, activity);
+    setSubmitting(false);
+    if (error) {
+      // The dialog stays open with the typed values, and the ghost card stays in the target column
+      // until the user cancels or retries — the lead has NOT moved.
+      setMoveError(error);
+      return;
+    }
+    setPendingMove(null);
+    setMoveError(null);
+    router.refresh();
+  }
+
+  // Where the board thinks each lead sits right now. Exactly one lead can be overridden, and only
+  // while its dialog is open; `pendingMove` is cleared on cancel, so this collapses back by itself.
+  const displayedLeads = pendingMove
+    ? filteredLeads.map((l) =>
+        l.id === pendingMove.leadId ? { ...l, stageId: pendingMove.stage.id } : l,
+      )
+    : filteredLeads;
 
   return (
     <div className="space-y-4">
@@ -275,7 +430,8 @@ export function Board({ stages, leads, isAdmin, stagesHref = "/crm/stages", sear
             <Column
               key={stage.id}
               stage={stage}
-              leads={filteredLeads.filter((l) => l.stageId === stage.id)}
+              leads={displayedLeads.filter((l) => l.stageId === stage.id)}
+              ghostLeadId={pendingMove?.stage.id === stage.id ? pendingMove.leadId : null}
             />
           ))}
           {stages.length === 0 && (
@@ -290,6 +446,24 @@ export function Board({ stages, leads, isAdmin, stagesHref = "/crm/stages", sear
           )}
         </div>
       </DndContext>
+
+      {/* Mounted only while a move is pending, which is also what keeps the dialog's clock reads
+          (today, the default date) out of the server render. */}
+      {pendingMove && (
+        <NextActivityDialog
+          open
+          stageName={pendingMove.stage.name}
+          submitting={submitting}
+          error={moveError}
+          onCancel={() => {
+            if (submitting) return;
+            // No request was ever sent, so the card simply snaps back to its original column.
+            setPendingMove(null);
+            setMoveError(null);
+          }}
+          onConfirm={handleConfirmPendingMove}
+        />
+      )}
     </div>
   );
 }

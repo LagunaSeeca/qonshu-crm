@@ -16,6 +16,7 @@ import {
 } from "./accounts";
 import { addTask, toggleTask } from "./tasks";
 import { toggleAccountTask } from "./account-tasks";
+import { togglePlanEntry, updatePlanEntry, deletePlanEntry } from "./plan-entries";
 import { resolveAsk, reopenAsk } from "./account-asks";
 import { deleteSettlementEntry, listCompanySettlements, getAccountSettlement } from "./settlements";
 import {
@@ -172,9 +173,19 @@ async function world() {
   const asks = {} as typeof tasks;
   const entries = {} as typeof tasks;
   const fees = {} as typeof tasks;
+  // FREE-STANDING PLAN ENTRIES, one per child owner. This world built NONE, so the whole PlanEntry
+  // table sat outside the isolation matrix even though it is the one table whose own
+  // (companyId, teamId, ownerId) columns ARE its authorization -- there is no parent record to
+  // resolve through, so a mis-composed scope on it fails OPEN rather than closed. Deliberately
+  // UNDATED (no dueDate), so they add to the dashboard's openTasks and never to overdueTasks, and
+  // UNASSIGNED, so "mine" is decided purely by ownership.
+  const planEntries = {} as typeof tasks;
   for (const k of CHILD_OWNERS) {
     const a = accounts[k];
     tasks[k] = await testPrisma.task.create({ data: { companyId, leadId: leads[k][0].id, title: `task ${k}` } });
+    planEntries[k] = await testPrisma.planEntry.create({ data: {
+      companyId, teamId: k === "m3" ? teamB.id : teamA.id, ownerId: U[k].id, title: `plan ${k}`,
+    } });
     acctTasks[k] = await testPrisma.accountTask.create({ data: { companyId, accountId: a.id, title: `acct task ${k}` } });
     asks[k] = await testPrisma.accountAsk.create({ data: { companyId, accountId: a.id, title: `ask ${k}`, authorId: U[k].id } });
     entries[k] = await testPrisma.settlementEntry.create({ data: {
@@ -199,7 +210,7 @@ async function world() {
 
   return {
     company, companyId, teamA, teamB, stages: { A, B }, open, U, S, leads, accounts,
-    tasks, acctTasks, asks, entries, fees, adminTask,
+    tasks, acctTasks, asks, entries, fees, adminTask, planEntries,
   };
 }
 type World = Awaited<ReturnType<typeof world>>;
@@ -424,7 +435,7 @@ describe("team isolation", () => {
       // true when the row was changed (or, for deletes, removed)
       mutated: (w: World, k: (typeof CHILD_OWNERS)[number], x: Extras) => Promise<boolean>;
     };
-    type Extras = Record<(typeof CHILD_OWNERS)[number], { resolvedAsk: string; paidFee: string; editFee: string; delFee: string }>;
+    type Extras = Record<(typeof CHILD_OWNERS)[number], { resolvedAsk: string; paidFee: string; editFee: string; delFee: string; editPlan: string; delPlan: string }>;
 
     // Extra rows so every op has a row whose "before" state makes the mutation observable.
     async function extras(w: World): Promise<Extras> {
@@ -440,7 +451,18 @@ describe("team isolation", () => {
         } });
         const editFee = await testPrisma.serviceFee.create({ data: { ...base, periodMonth: new Date(Date.UTC(2026, 2, 1)) } });
         const delFee = await testPrisma.serviceFee.create({ data: { ...base, periodMonth: new Date(Date.UTC(2026, 3, 1)) } });
-        out[k] = { resolvedAsk: resolvedAsk.id, paidFee: paidFee.id, editFee: editFee.id, delFee: delFee.id };
+        // One plan entry per op, because the ops run back to back on the same owner and a delete
+        // would otherwise take the row the edit needs. Same team as the owner, which is what makes
+        // them visible to that owner's team admin and to nobody else.
+        const planData = {
+          companyId: w.companyId, teamId: k === "m3" ? w.teamB.id : w.teamA.id, ownerId: w.U[k].id,
+        };
+        const editPlan = await testPrisma.planEntry.create({ data: { ...planData, title: `edit plan ${k}` } });
+        const delPlan = await testPrisma.planEntry.create({ data: { ...planData, title: `del plan ${k}` } });
+        out[k] = {
+          resolvedAsk: resolvedAsk.id, paidFee: paidFee.id, editFee: editFee.id, delFee: delFee.id,
+          editPlan: editPlan.id, delPlan: delPlan.id,
+        };
       }
       return out;
     }
@@ -455,6 +477,24 @@ describe("team isolation", () => {
         name: "toggleAccountTask",
         run: (w, a, k) => toggleAccountTask(testPrisma, a, w.acctTasks[k].id, true),
         mutated: async (w, k) => (await testPrisma.accountTask.findUniqueOrThrow({ where: { id: w.acctTasks[k].id } })).done,
+      },
+      // THE PLANNER'S THREE BY-ID WRITES, now reachable over HTTP (PATCH / DELETE
+      // /api/work/plan/[id]). A PlanEntry has NO PARENT, so unlike every other op here the scope is
+      // read straight off the row's own columns -- which is exactly why it belongs in this matrix.
+      {
+        name: "togglePlanEntry",
+        run: (w, a, k) => togglePlanEntry(testPrisma, a, w.planEntries[k].id, true),
+        mutated: async (w, k) => (await testPrisma.planEntry.findUniqueOrThrow({ where: { id: w.planEntries[k].id } })).done,
+      },
+      {
+        name: "updatePlanEntry",
+        run: (_w, a, k, x) => updatePlanEntry(testPrisma, a, x[k].editPlan, { title: "HIJACKED" }),
+        mutated: async (_w, k, x) => (await testPrisma.planEntry.findUniqueOrThrow({ where: { id: x[k].editPlan } })).title === "HIJACKED",
+      },
+      {
+        name: "deletePlanEntry",
+        run: (_w, a, k, x) => deletePlanEntry(testPrisma, a, x[k].delPlan),
+        mutated: async (_w, k, x) => (await testPrisma.planEntry.findUnique({ where: { id: x[k].delPlan } })) === null,
       },
       {
         name: "resolveAsk",
@@ -515,6 +555,12 @@ describe("team isolation", () => {
       const pairs: [string, () => Promise<unknown>, () => Promise<unknown>][] = [
         ["toggleTask", () => toggleTask(testPrisma, w.S.m1, ghost, true), () => toggleTask(testPrisma, w.S.m1, w.tasks.m2.id, true)],
         ["toggleAccountTask", () => toggleAccountTask(testPrisma, w.S.m1, ghost, true), () => toggleAccountTask(testPrisma, w.S.m1, w.acctTasks.m2.id, true)],
+        // The planner's refusal must be identical for an invented id and for a REAL entry that
+        // belongs to someone else -- one scoped findFirst, so neither can be told from the other.
+        // This is the property the new HTTP route depends on for not being an id-probing oracle.
+        ["togglePlanEntry", () => togglePlanEntry(testPrisma, w.S.m1, ghost, true), () => togglePlanEntry(testPrisma, w.S.m1, w.planEntries.m2.id, true)],
+        ["updatePlanEntry", () => updatePlanEntry(testPrisma, w.S.m1, ghost, { title: "x" }), () => updatePlanEntry(testPrisma, w.S.m1, x.m2.editPlan, { title: "x" })],
+        ["deletePlanEntry", () => deletePlanEntry(testPrisma, w.S.m1, ghost), () => deletePlanEntry(testPrisma, w.S.m1, x.m2.delPlan)],
         ["resolveAsk", () => resolveAsk(testPrisma, w.S.m1, ghost), () => resolveAsk(testPrisma, w.S.m1, w.asks.m2.id)],
         ["reopenAsk", () => reopenAsk(testPrisma, w.S.m1, ghost), () => reopenAsk(testPrisma, w.S.m1, x.m2.resolvedAsk)],
         ["markFeePaid", () => markFeePaid(testPrisma, w.S.m1, ghost, {}), () => markFeePaid(testPrisma, w.S.m1, w.fees.m2.id, {})],
@@ -567,8 +613,15 @@ describe("team isolation", () => {
         const work = await getMyWork(testPrisma, w.S[actorKey]);
         const own = WORK_PARENTS[actorKey];
         const expectedParents = sorted(own.flatMap((k) => [w.leads[k][0].id, w.accounts[k].id]));
-        const expectedTaskParents = actorKey === "adminA" ? [w.leads.m1[0].id] : expectedParents;
-        expect(sorted(work.tasks.map((t) => t.parentId)), "task parents").toEqual(expectedTaskParents);
+        // `parentId` is nullable because free-standing PlanEntry rows joined My Work (work.ts
+        // WorkTask), and the world now builds one per child owner -- so the sentinel standing in
+        // for a null parent appears exactly once for an actor who owns one, and never for an actor
+        // who owns none. An extra sentinel would mean a teammate's planner had leaked in.
+        const expectedTaskParents = sorted(
+          (actorKey === "adminA" ? [w.leads.m1[0].id] : expectedParents)
+            .concat(own.length > 0 ? ["NO-PARENT"] : []),
+        );
+        expect(sorted(work.tasks.map((t) => t.parentId ?? "NO-PARENT")), "task parents").toEqual(expectedTaskParents);
         expect(sorted(work.meetings.map((m) => m.parentId)), "meeting parents").toEqual(expectedParents);
       });
 
@@ -580,9 +633,13 @@ describe("team isolation", () => {
         const childSees = sees.filter((k): k is (typeof CHILD_OWNERS)[number] => k !== "adminA");
         const cash = childSees.reduce((n, k) => n + { m1: 100, m2: 200, m3: 400 }[k], 0);
         const outstanding = childSees.reduce((n, k) => n + { m1: 10, m2: 20, m3: 40 }[k], 0);
-        // Two open tasks per child owner (lead task + account task), plus the one handed to adminA
-        // on m1's lead, which belongs to m1's book.
-        const openTasks = childSees.length * 2 + (sees.includes("m1") ? 1 : 0);
+        // THREE open rows per child owner now: a lead task, an account task and a free-standing
+        // PlanEntry (dashboard.ts counts all three into activity.openTasks), plus the one task
+        // handed to adminA on m1's lead, which belongs to m1's book. The plan entries are undated,
+        // so they move openTasks and leave overdueTasks alone. A plan entry's visibility is its own
+        // (companyId, teamId, ownerId), read through the same lead scope -- so it is visible to
+        // exactly the owners this actor already sees.
+        const openTasks = childSees.length * 3 + (sees.includes("m1") ? 1 : 0);
         expect(stats.sales.openLeads).toBe(leadCount);
         expect(stats.partners.accounts).toBe(sees.length);
         expect(stats.activity.meetingsDone).toBe(childSees.length * 2);
@@ -1114,7 +1171,7 @@ describe("team isolation", () => {
       await updateLead(testPrisma, w.S.m2, lead.id, { title: "edit after win" });
       expect((await testPrisma.lead.findUniqueOrThrow({ where: { id: lead.id } })).wonAt?.getTime()).toBe(stamped!.getTime());
 
-      await moveLeadStage(testPrisma, w.S.m2, lead.id, w.open.A.id);
+      await moveLeadStage(testPrisma, w.S.m2, lead.id, w.open.A.id, undefined, { kind: "TASK", title: "Follow up", dueAt: new Date("2031-01-01T09:00:00Z") });
       expect((await testPrisma.lead.findUniqueOrThrow({ where: { id: lead.id } })).wonAt).toBeNull();
       expect((await getDashboardStats(testPrisma, w.S.m2, current)).sales.wonInPeriod).toBe(0);
     });

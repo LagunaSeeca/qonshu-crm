@@ -76,7 +76,12 @@ export class BuildingClaimedError extends Error {
 }
 
 // Who holds the claim, flattened from whichever of the three sources matched.
-type Holder = {
+//
+// EXPORTED because a caller can now need the holder rather than just a throw: the planner's
+// find-or-link path (work-plan.ts) has to decide whether the holder is a record IT may attach to,
+// and only then fall back to the 409. `assertBuildingUnclaimed` is still the right call for every
+// writer that just wants the building to be free.
+export type Holder = {
   recordKind: ClaimRecordKind;
   recordId: string;
   holderName: string;
@@ -105,8 +110,18 @@ export type ClaimArgs = {
   exceptAccountId?: string;
 };
 
-// Throws BuildingClaimedError if this building is already claimed in this company, otherwise
-// returns and lets the caller write.
+// What `findBuildingHolder` needs: everything in ClaimArgs except the bits that only shape the
+// MESSAGE (the caller and the raw name).
+export type BuildingHolderArgs = Pick<ClaimArgs, "companyId" | "key" | "exceptLeadId" | "exceptAccountId">;
+
+// TAKE THE LOCK, THEN SAY WHO HOLDS THE BUILDING — the whole of the claim read, with no opinion
+// about what the caller should do next.
+//
+// This is the half `assertBuildingUnclaimed` used to keep private, and splitting it out is what
+// makes find-or-link possible: the planner has to lock the key, learn the holder, and then either
+// attach to that holder or create a new lead, ALL INSIDE ONE TRANSACTION. Calling
+// `assertBuildingUnclaimed` first and then looking the holder up afterwards would be two reads
+// with the answer thrown away in between, and (if the second read ran outside the lock) a race.
 //
 // MUST BE CALLED INSIDE THE CALLER'S $transaction, immediately before the insert/update:
 // pg_advisory_xact_lock is held until that transaction ends, and that is the whole mechanism.
@@ -115,8 +130,12 @@ export type ClaimArgs = {
 // "Sabah City" into an account — both read "free" and both commit. No single-table unique
 // index can catch that. The advisory lock serialises them on (companyId, key) so the second
 // one reads the first one's committed row.
-export async function assertBuildingUnclaimed(tx: ClaimTx, args: ClaimArgs): Promise<void> {
-  const { companyId, key, user, exceptLeadId, exceptAccountId } = args;
+//
+// The lock is RE-ENTRANT within a session (Postgres advisory locks are held per session and
+// counted), so a caller that takes it here and then calls `assertBuildingUnclaimed` — or
+// createLeadInTx, which does — inside the same transaction simply takes it again at no cost.
+export async function findBuildingHolder(tx: ClaimTx, args: BuildingHolderArgs): Promise<Holder | null> {
+  const { companyId, key, exceptLeadId, exceptAccountId } = args;
 
   // Passing a full PrismaClient would put the lock in its own implicit transaction, which
   // commits at the end of that one statement and releases the lock before the caller ever
@@ -129,7 +148,7 @@ export async function assertBuildingUnclaimed(tx: ClaimTx, args: ClaimArgs): Pro
   // for every caller without exception. `$connect`/`$extends` are the properties the itx client
   // genuinely lacks (ITXClientDenyList), so `$connect` is the discriminator that holds.
   if ("$connect" in tx) {
-    throw new Error("assertBuildingUnclaimed must be called with a transaction client");
+    throw new Error("the building claim must be read with a transaction client");
   }
 
   // Lock FIRST, then read. hashtext() maps the key to the int4 the advisory-lock API wants;
@@ -144,21 +163,38 @@ export async function assertBuildingUnclaimed(tx: ClaimTx, args: ClaimArgs): Pro
   // transaction) because the subquery is evaluated.
   await tx.$queryRaw`SELECT 1 AS locked FROM (SELECT pg_advisory_xact_lock(hashtext(${`${companyId}:${key}`}))) AS lock_taken`;
 
-  const holder =
+  return (
     (await findLeadHolder(tx, companyId, key, exceptLeadId)) ??
     (await findAccountHolder(tx, companyId, key, exceptAccountId)) ??
-    (await findPartnerKeyHolder(tx, companyId, key, exceptAccountId));
-  if (!holder) return;
+    (await findPartnerKeyHolder(tx, companyId, key, exceptAccountId))
+  );
+}
 
+// THE ONE PLACE A BuildingClaimedError IS BUILT. Exported so a caller that found the holder
+// itself (work-plan.ts, which has to inspect it before giving up) throws the SAME error, with the
+// same per-caller message rules, rather than hand-rolling a second wording that might leak a
+// record id or a link the caller is not allowed to have.
+export function buildingClaimedError(
+  holder: Holder, user: SessionUser, display?: string,
+): BuildingClaimedError {
   const isSelf = holder.holderUserId === user.id;
-  throw new BuildingClaimedError({
-    message: claimMessage(holder, user, args.name?.trim() || key, isSelf),
+  return new BuildingClaimedError({
+    message: claimMessage(holder, user, display?.trim() || "This building", isSelf),
     holderName: holder.holderName,
     holderTeamName: holder.holderTeamName,
     isSelf,
     recordKind: holder.recordKind,
     recordId: holder.recordId,
   });
+}
+
+// Throws BuildingClaimedError if this building is already claimed in this company, otherwise
+// returns and lets the caller write. See findBuildingHolder above for the locking contract — it
+// applies unchanged to every caller of this function.
+export async function assertBuildingUnclaimed(tx: ClaimTx, args: ClaimArgs): Promise<void> {
+  const holder = await findBuildingHolder(tx, args);
+  if (!holder) return;
+  throw buildingClaimedError(holder, args.user, args.name?.trim() || args.key);
 }
 
 // What the caller is allowed to be told.

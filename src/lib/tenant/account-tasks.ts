@@ -1,6 +1,7 @@
-import type { Account, PrismaClient, AccountTask } from "@prisma/client";
+import type { Account, PrismaClient, AccountTask, TaskKind } from "@prisma/client";
 import { assertCan, ForbiddenError, NotFoundError, type SessionUser } from "@/lib/auth/guards";
 import { getAccount, getWritableAccount } from "./accounts";
+import { startOfBakuDay } from "./tasks";
 
 // Who may be handed a task on this account: the people who can actually OPEN it. Mirrors
 // tasks.ts assertAssignable. The old check was "any user in the company", which under the teams
@@ -53,13 +54,24 @@ async function assertAssignable(db: PrismaClient, account: Account, assigneeId: 
   throw new ForbiddenError("assignee cannot see this account");
 }
 
-export async function addAccountTask(db: PrismaClient, user: SessionUser, accountId: string, args: { title: string; dueDate?: Date | null; assigneeId?: string | null }): Promise<AccountTask> {
+// Same shape as tasks.ts TaskArgs, and for the same reason: `kind`/`startAt` default to a plain
+// TASK with no start time, so every existing caller writes the row it always wrote.
+export type AccountTaskArgs = {
+  title: string;
+  dueDate?: Date | null;
+  assigneeId?: string | null;
+  kind?: TaskKind;
+  startAt?: Date | null;
+  notes?: string | null;
+};
+
+export async function addAccountTask(db: PrismaClient, user: SessionUser, accountId: string, args: AccountTaskArgs): Promise<AccountTask> {
   const account = await getWritableAccount(db, user, accountId);
   if (!account) throw new NotFoundError("account not in scope");
   if (args.assigneeId != null) {
     await assertAssignable(db, account, args.assigneeId);
   }
-  return db.accountTask.create({ data: { companyId: account.companyId, accountId, title: args.title, dueDate: args.dueDate ?? null, assigneeId: args.assigneeId ?? null } });
+  return db.accountTask.create({ data: { companyId: account.companyId, accountId, title: args.title, dueDate: args.dueDate ?? null, assigneeId: args.assigneeId ?? null, kind: args.kind ?? "TASK", startAt: args.startAt ?? null, notes: args.notes ?? null } });
 }
 
 // THE PARENT ACCOUNT IS THE AUTHORIZATION, not the companyId.
@@ -79,11 +91,76 @@ export async function toggleAccountTask(db: PrismaClient, user: SessionUser, tas
   // the org for exactly the roles we are trying to keep out. Hoisted, the refusal is identical for
   // every id, because `edit_accounts` never looks at one.
   assertCan(user, "edit_accounts");
-  const found = await db.accountTask.findUnique({ where: { id: taskId }, select: { accountId: true } });
+  const found = await db.accountTask.findUnique({ where: { id: taskId }, select: { accountId: true, companyId: true, title: true, kind: true } });
   // One NotFoundError for both arms: "no such task" and "not your account" must be the same
   // answer, or the difference between them is an id-probing oracle over the whole org.
   if (!found || !(await getWritableAccount(db, user, found.accountId))) throw new NotFoundError("task not in scope");
-  return db.accountTask.update({ where: { id: taskId }, data: { done } });
+
+  // The account-side mirror of tasks.ts toggleTask: ticking a planned MEETING done ALSO logs an
+  // AccountActivity, in the SAME transaction, because the dashboard's `meetingsDone` counts
+  // activity rows and not tasks. Un-ticking leaves the logged meeting alone (it happened), and the
+  // transition guard plus the existence check together mean a tick / un-tick / re-tick cycle never
+  // logs it twice. See the longer rationale on toggleTask.
+  if (!(done && found.kind === "MEETING")) {
+    return db.accountTask.update({ where: { id: taskId }, data: { done } });
+  }
+  return db.$transaction(async (tx) => {
+    const flipped = await tx.accountTask.updateMany({ where: { id: taskId, done: false }, data: { done: true } });
+    if (flipped.count === 1) {
+      // BOUNDED TO THE CURRENT BAKU DAY, exactly as in tasks.ts toggleTask -- see the long note
+      // there. Unbounded, this tuple matched forever, and since the planner pre-fills the same
+      // default title for every meeting the second real meeting on a building was silently never
+      // logged. The guard only has to make tick / un-tick / re-tick idempotent, which is a same-day
+      // action.
+      const already = await tx.accountActivity.findFirst({
+        where: {
+          companyId: found.companyId, accountId: found.accountId, kind: "MEETING", body: found.title,
+          occurredAt: { gte: startOfBakuDay() },
+        },
+        select: { id: true },
+      });
+      if (!already) {
+        await tx.accountActivity.create({
+          data: {
+            companyId: found.companyId, accountId: found.accountId, authorId: user.id,
+            // THE COMPLETION MOMENT, not `startAt` -- the dashboard's period filter reads
+            // occurredAt, and a meeting ticked off today is work done today.
+            kind: "MEETING", body: found.title, occurredAt: new Date(),
+          },
+        });
+      }
+    }
+    return tx.accountTask.findUniqueOrThrow({ where: { id: taskId } });
+  });
+}
+
+// EDITING A TIME BOX on an account task. Same parent-first authorization as toggleAccountTask: the
+// capability is hoisted above the child lookup (so the refusal cannot be used as an id oracle), the
+// parent account is resolved through getWritableAccount, and `done` is deliberately not writable
+// here -- ticking carries the AccountActivity side effect and stays in one place.
+export async function updateAccountTask(
+  db: PrismaClient, user: SessionUser, taskId: string,
+  args: { title?: string; dueDate?: Date | null; startAt?: Date | null; kind?: TaskKind; assigneeId?: string | null; notes?: string | null },
+): Promise<AccountTask> {
+  assertCan(user, "edit_accounts");
+  const found = await db.accountTask.findUnique({ where: { id: taskId }, select: { accountId: true } });
+  if (!found) throw new NotFoundError("task not in scope");
+  const account = await getWritableAccount(db, user, found.accountId);
+  if (!account) throw new NotFoundError("task not in scope");
+  if (args.assigneeId != null) await assertAssignable(db, account, args.assigneeId);
+  return db.accountTask.update({
+    where: { id: taskId },
+    data: {
+      // Present-key-only, so a partial edit cannot blank a column it never mentioned, while an
+      // explicit `null` still clears one.
+      ...(args.title !== undefined ? { title: args.title } : {}),
+      ...(args.dueDate !== undefined ? { dueDate: args.dueDate } : {}),
+      ...(args.startAt !== undefined ? { startAt: args.startAt } : {}),
+      ...(args.kind !== undefined ? { kind: args.kind } : {}),
+      ...(args.assigneeId !== undefined ? { assigneeId: args.assigneeId } : {}),
+      ...(args.notes !== undefined ? { notes: args.notes } : {}),
+    },
+  });
 }
 
 export async function listAccountTasks(db: PrismaClient, user: SessionUser, accountId: string): Promise<AccountTask[]> {
@@ -92,6 +169,10 @@ export async function listAccountTasks(db: PrismaClient, user: SessionUser, acco
   return db.accountTask.findMany({ where: { companyId: account.companyId, accountId }, orderBy: [{ done: "asc" }, { dueDate: { sort: "asc", nulls: "last" } }] });
 }
 
-export function isOverdue(task: AccountTask): boolean {
-  return !task.done && !!task.dueDate && task.dueDate < new Date();
-}
+// ONE implementation of "overdue" for all three tables. This used to be a second copy of the
+// expression; it is now a re-export of tasks.ts isOverdue, whose parameter is structural
+// ({ done, dueDate }) so AccountTask and PlanEntry satisfy it as readily as Task. Re-exported
+// rather than deleted because `import { isOverdue } from "./account-tasks"` is the natural import
+// at an account call site, and because "computed at read time" only stays true while the
+// expression lives in a single place.
+export { isOverdue } from "./tasks";

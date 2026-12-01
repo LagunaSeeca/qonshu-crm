@@ -101,21 +101,39 @@ export async function getDashboardStats(
   // — tens of thousands of ids approaches Postgres' 65535 ceiling — and it is work the database
   // can do itself. Open/overdue are counted rather than fetched; `dueDate: { lt }` already
   // excludes nulls, exactly as the old `t.dueDate && t.dueDate < range.to` filter did.
-  const [leadMeetings, acctMeetings, openLeadTasks, overdueLeadTasks, openAcctTasks, overdueAcctTasks] =
-    await Promise.all([
+  const [
+    leadMeetings, acctMeetings, openLeadTasks, overdueLeadTasks, openAcctTasks, overdueAcctTasks,
+    openPlanEntries, overduePlanEntries,
+  ] = await Promise.all([
       db.activity.count({ where: { companyId, lead: leadWhere, kind: "MEETING", occurredAt: { gte: range.from, lte: range.to } } }),
       db.accountActivity.count({ where: { companyId, account: accountWhere, kind: "MEETING", occurredAt: { gte: range.from, lte: range.to } } }),
       db.task.count({ where: { companyId, lead: leadWhere, done: false } }),
       db.task.count({ where: { companyId, lead: leadWhere, done: false, dueDate: { lt: range.to } } }),
       db.accountTask.count({ where: { companyId, account: accountWhere, done: false } }),
       db.accountTask.count({ where: { companyId, account: accountWhere, done: false, dueDate: { lt: range.to } } }),
+      // FREE-STANDING PLANNED WORK. PlanEntry carries companyId + teamId + ownerId -- the three keys
+      // leadScopeWhere returns -- so the lead scope is usable DIRECTLY as a flat where here, and it
+      // is NESTED UNDER `AND` rather than spread (`{ ...leadWhere, ... }` is one careless edit away
+      // from clobbering a scope key and failing open; see scope.ts:127-146).
+      db.planEntry.count({ where: { AND: [leadWhere, { done: false }] } }),
+      db.planEntry.count({ where: { AND: [leadWhere, { done: false, dueDate: { lt: range.to } }] } }),
     ]);
   return {
     sales: { openLeads: openLeads.length, wonInPeriod },
     activity: {
+      // MEETINGS DONE DOES NOT INCLUDE PLAN ENTRIES, AND THAT ASYMMETRY IS DELIBERATE -- do not
+      // "fix" it by adding a planEntry count here. This figure counts Activity/AccountActivity
+      // rows, i.e. meetings LOGGED AGAINST A RECORD. Ticking a MEETING-kind Task or AccountTask
+      // done writes exactly such a row (tasks.ts / account-tasks.ts toggle*), so those DO land
+      // here. A free-standing PlanEntry has no lead and no account, so there is nothing for an
+      // Activity to hang off and none is written; counting the entry itself would mix "meetings we
+      // have a record of" with "planner rows somebody ticked" in one number.
       meetingsDone: leadMeetings + acctMeetings,
-      openTasks: openLeadTasks + openAcctTasks,
-      overdueTasks: overdueLeadTasks + overdueAcctTasks,
+      // UNION, NOT OMISSION, for open/overdue: My Work lists plan entries (work.ts getMyWork), so
+      // leaving them out here would show open items that the dashboard's "open tasks" refuses to
+      // count, and the two numbers could never be reconciled.
+      openTasks: openLeadTasks + openAcctTasks + openPlanEntries,
+      overdueTasks: overdueLeadTasks + overdueAcctTasks + overduePlanEntries,
     },
     partners: {
       accounts: accounts.length,

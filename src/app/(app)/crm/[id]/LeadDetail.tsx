@@ -30,6 +30,12 @@ import {
 } from "@/components/ui/select";
 import { OwnerSelectItems } from "@/components/OwnerSelectItems";
 import { PageHeader } from "@/components/PageHeader";
+import {
+  MOVE_FAILED_MESSAGE,
+  moveSuccessMessage,
+  NextActivityDialog,
+  type NextActivityPayload,
+} from "../NextActivityDialog";
 
 type Stage = { id: string; name: string; type: string };
 type Activity = { id: string; kind: string; body: string; outcome: string | null; occurredAt: string; authorId: string | null };
@@ -169,30 +175,86 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
     router.refresh();
   }
 
-  async function handleMove(toStageId: string) {
-    setStageId(toStageId);
-    const targetStage = stages.find((s) => s.id === toStageId);
-    let lostReason: string | null = null;
-    if (targetStage?.type === "LOST") {
-      lostReason = window.prompt("Reason for losing this lead?") ?? null;
-    }
+  // A stage change that is waiting on its next activity. Same rule as the board: a move into an
+  // OPEN stage is REFUSED server-side without a follow-up, so the dialog opens BEFORE the request.
+  const [pendingStage, setPendingStage] = useState<{ id: string; name: string } | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [moveError, setMoveError] = useState<string | null>(null);
+
+  // Posts the move. `nextActivity` rides in the SAME request as the stage change — the server
+  // writes both in one transaction. Returns the error to show, or null on success.
+  async function postMove(
+    toStageId: string,
+    lostReason: string | null,
+    nextActivity?: NextActivityPayload,
+  ): Promise<string | null> {
     const res = await fetch(`/api/leads/${lead.id}/move`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ toStageId, lostReason }),
+      body: JSON.stringify({ toStageId, lostReason, ...(nextActivity ? { nextActivity } : {}) }),
     });
     if (!res.ok) {
-      toast.error("Failed to move stage. Please try again.");
-      setStageId(lead.stageId);
-      return;
+      // 409 building_claimed names the salesperson who already holds the building; only the server
+      // knows that, so its message is shown verbatim instead of the generic retry text.
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      return res.status === 409 && body?.message ? body.message : MOVE_FAILED_MESSAGE;
     }
     // Body is `{ lead, autoConverted }` — see moveResultToast above for why this matters for
     // Won moves specifically.
     const { autoConverted, reason } = (await res.json()) as { autoConverted: boolean; reason?: string };
+    const targetStage = stages.find((s) => s.id === toStageId);
     const outcome = moveResultToast(targetStage, autoConverted, reason);
     if (outcome?.variant === "success") toast.success(outcome.message);
     else if (outcome?.variant === "warning") toast.warning(outcome.message);
+    else if (nextActivity && targetStage) toast.success(moveSuccessMessage(targetStage.name, nextActivity));
+    return null;
+  }
+
+  async function handleMove(toStageId: string) {
+    setStageId(toStageId);
+    const targetStage = stages.find((s) => s.id === toStageId);
+    // Won and Lost are terminal and carry no follow-up; they keep the existing path, lost-reason
+    // prompt included.
+    if (targetStage && targetStage.type !== "WON" && targetStage.type !== "LOST") {
+      setMoveError(null);
+      setPendingStage({ id: targetStage.id, name: targetStage.name });
+      return;
+    }
+    let lostReason: string | null = null;
+    if (targetStage?.type === "LOST") {
+      lostReason = window.prompt("Reason for losing this lead?") ?? null;
+    }
+    const error = await postMove(toStageId, lostReason);
+    if (error) {
+      toast.error(error);
+      setStageId(lead.stageId);
+      return;
+    }
     router.refresh();
+  }
+
+  async function handleConfirmMove(activity: NextActivityPayload) {
+    if (!pendingStage) return;
+    setMoving(true);
+    const error = await postMove(pendingStage.id, null, activity);
+    setMoving(false);
+    if (error) {
+      // Dialog stays open with the values kept; the Select keeps showing the target stage because
+      // the lead has not moved yet and retrying is the expected next action.
+      setMoveError(error);
+      return;
+    }
+    setPendingStage(null);
+    setMoveError(null);
+    router.refresh();
+  }
+
+  function handleCancelMove() {
+    if (moving) return;
+    setPendingStage(null);
+    setMoveError(null);
+    // The same revert the failure path uses. Nothing was sent, so there is nothing to undo.
+    setStageId(lead.stageId);
   }
 
   // Activities
@@ -680,6 +742,19 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
           </div>
         </div>
       </div>
+
+      {/* Mounted only while a move is pending, so its clock reads (today, the default date) never
+          happen during the server render and cannot flash on hydration. */}
+      {pendingStage && (
+        <NextActivityDialog
+          open
+          stageName={pendingStage.name}
+          submitting={moving}
+          error={moveError}
+          onCancel={handleCancelMove}
+          onConfirm={handleConfirmMove}
+        />
+      )}
     </div>
   );
 }

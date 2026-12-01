@@ -34,6 +34,11 @@ export async function resetDb() {
   // surviving account blocks the deletion of the user who manages it.
   await testPrisma.account.deleteMany();
   await testPrisma.attachment.deleteMany();
+  // Must precede User and Team: PlanEntry.ownerId and PlanEntry.teamId are RESTRICT (they are the
+  // row's whole visibility, so a dangling one would be work in nobody's scope), which means a
+  // surviving plan entry blocks the deletion of its owner and of its team. Nothing cascades it in
+  // except Company, which is deleted last.
+  await testPrisma.planEntry.deleteMany();
   await testPrisma.task.deleteMany();
   await testPrisma.activity.deleteMany();
   await testPrisma.lead.deleteMany();

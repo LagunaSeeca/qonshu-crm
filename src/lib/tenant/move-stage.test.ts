@@ -3,7 +3,7 @@ import { NotFoundError } from "@/lib/auth/guards";
 import { testPrisma, resetDb } from "@/test/db";
 import { buildingKey, makeTeamWithUsers, uniq } from "@/test/fixtures";
 import { listStages, seedTeamStages } from "./stages";
-import { createLead, moveLeadStage } from "./leads";
+import { createLead, moveLeadStage, NextActivityRequiredError } from "./leads";
 import { startTrialFromLead } from "./lead-conversion";
 // Asserted against the template's own length, never a literal: the checklist grew from 6 steps to
 // 10 when the five per-category data-entry steps replaced one combined step, and a hardcoded count
@@ -21,6 +21,17 @@ async function fixture(companyId?: string) {
     lost: stages.find((s) => s.type === "LOST")!,
   };
 }
+
+// A MOVE INTO AN OPEN STAGE MUST NAME WHAT HAPPENS NEXT. Every existing move-to-OPEN test below
+// therefore grows this argument — not because the assertions were weakened, but because the call
+// is genuinely incomplete without it now: a deal that advanced a column with nothing on the
+// calendar is the one way a pipeline goes stale.
+const NEXT = {
+  kind: "CALL" as const,
+  title: "Follow up",
+  startAt: new Date(Date.UTC(2031, 0, 6, 10, 0)),
+  dueAt: new Date(Date.UTC(2031, 0, 6, 11, 0)),
+};
 
 describe("moveLeadStage", () => {
   beforeEach(resetDb);
@@ -69,7 +80,8 @@ describe("moveLeadStage", () => {
 
       // Replaces the old updatedAt-based "won in period" metric, which re-counted an old win
       // into the current period every time anyone edited the lead.
-      const back = await moveLeadStage(testPrisma, t.suMember, lead.id, t.open.id);
+      // Back into OPEN, so the next step is required again — the deal is live once more.
+      const back = await moveLeadStage(testPrisma, t.suMember, lead.id, t.open.id, undefined, NEXT);
       expect(back.lead.wonAt).toBeNull();
     });
 
@@ -176,5 +188,103 @@ describe("moveLeadStage: a building already on trial", () => {
     expect(moved.autoConverted).toBe(false);
     expect((await testPrisma.account.findUniqueOrThrow({ where: { id: account.id } })).status).toBe("DEMO");
     expect(await testPrisma.onboardingStep.count({ where: { accountId: account.id } })).toBe(0);
+  });
+});
+
+// THE REQUIRED NEXT ACTIVITY. The rule the planner feature adds to the board: a lead that stays in
+// play must leave the move with something on the calendar, and a closed one must not be asked for
+// anything. Enforced in the service rather than the route, because it depends on the TARGET
+// STAGE'S TYPE — a fact only a database read knows.
+describe("moveLeadStage: the next activity", () => {
+  beforeEach(resetDb);
+  afterAll(() => testPrisma.$disconnect());
+
+  async function openLead(t: Awaited<ReturnType<typeof fixture>>) {
+    return createLead(testPrisma, t.suMember, {
+      title: "D", contactName: "C", stageId: t.open.id, companyName: uniq("Building "),
+    });
+  }
+
+  it("is REQUIRED for an OPEN target, and refused BEFORE any write", async () => {
+    const t = await fixture();
+    const lead = await openLead(t);
+    const second = await testPrisma.stage.create({
+      data: { companyId: t.companyId, teamId: t.team.id, name: "Qualified", type: "OPEN", order: 2 },
+    });
+
+    await expect(moveLeadStage(testPrisma, t.suMember, lead.id, second.id))
+      .rejects.toThrow(NextActivityRequiredError);
+
+    // NOTHING MOVED. The throw is above the transaction, so there is no half-done state: no stage
+    // change, no STAGE_CHANGE activity, no task.
+    expect((await testPrisma.lead.findUniqueOrThrow({ where: { id: lead.id } })).stageId).toBe(t.open.id);
+    expect(await testPrisma.activity.count({ where: { leadId: lead.id, kind: "STAGE_CHANGE" } })).toBe(0);
+    expect(await testPrisma.task.count({ where: { leadId: lead.id } })).toBe(0);
+  });
+
+  it("writes the task ATOMICALLY with the move and its activity", async () => {
+    const t = await fixture();
+    const lead = await openLead(t);
+    const second = await testPrisma.stage.create({
+      data: { companyId: t.companyId, teamId: t.team.id, name: "Qualified", type: "OPEN", order: 2 },
+    });
+
+    const moved = await moveLeadStage(testPrisma, t.suMember, lead.id, second.id, undefined, NEXT);
+
+    expect(moved.lead.stageId).toBe(second.id);
+    // All three rows, from one $transaction array: the move, its history entry, and the follow-up
+    // the move was conditional on. There is no ordering in which the lead advances and the
+    // activity is missing.
+    expect(await testPrisma.activity.count({ where: { leadId: lead.id, kind: "STAGE_CHANGE" } })).toBe(1);
+    const task = await testPrisma.task.findFirstOrThrow({ where: { leadId: lead.id } });
+    expect(task.kind).toBe("CALL");
+    expect(task.title).toBe("Follow up");
+    expect(task.startAt).toEqual(NEXT.startAt);
+    expect(task.dueDate).toEqual(NEXT.dueAt);
+    expect(task.done).toBe(false);
+    // UNASSIGNED ON PURPOSE: an unassigned task on a lead surfaces for that lead's OWNER through
+    // work.ts's "unassigned on a lead I own" branch, which is exactly who owes the next step.
+    expect(task.assigneeId).toBeNull();
+    expect(task.companyId).toBe(lead.companyId);
+  });
+
+  it("is SKIPPED for WON and for LOST", async () => {
+    const t = await fixture();
+    const wonLead = await openLead(t);
+    const lostLead = await openLead(t);
+
+    // No argument, and no refusal: a closed deal has no next step by definition, and demanding one
+    // would make the Won button impossible to press.
+    const won = await moveLeadStage(testPrisma, t.suMember, wonLead.id, t.won.id);
+    const lost = await moveLeadStage(testPrisma, t.suMember, lostLead.id, t.lost.id, "budget");
+
+    expect(won.lead.stageId).toBe(t.won.id);
+    expect(lost.lead.stageId).toBe(t.lost.id);
+    expect(await testPrisma.task.count({ where: { leadId: wonLead.id } })).toBe(0);
+    expect(await testPrisma.task.count({ where: { leadId: lostLead.id } })).toBe(0);
+  });
+
+  it("IGNORES a next activity passed with a WON or LOST target", async () => {
+    const t = await fixture();
+    const lead = await openLead(t);
+
+    // A client that posts the field anyway (the form keeps its state when the user switches
+    // column) must not plant a follow-up on a deal that is over.
+    await moveLeadStage(testPrisma, t.suMember, lead.id, t.lost.id, "budget", NEXT);
+
+    expect(await testPrisma.task.count({ where: { leadId: lead.id } })).toBe(0);
+  });
+
+  it("keeps the gate on the lead's own scope, ahead of the activity rule", async () => {
+    const a = await fixture();
+    const b = await fixture(a.companyId);
+    const lead = await createLead(testPrisma, a.suMember, {
+      title: "D", contactName: "C", stageId: a.open.id, companyName: uniq("Building "),
+    });
+
+    // Another team's admin naming a real lead id gets the unchanged 404 — the missing activity
+    // never becomes a 400 that confirms the lead exists.
+    await expect(moveLeadStage(testPrisma, b.suAdmin, lead.id, b.open.id))
+      .rejects.toThrow(NotFoundError);
   });
 });
