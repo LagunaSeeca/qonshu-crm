@@ -29,7 +29,7 @@ import { BuildingsTab } from "./buildings/BuildingsTab";
 import { parseFilters } from "./buildings/filters";
 import { PlanBuildings } from "./buildings/PlanBuildings";
 import { WorkTabs } from "./buildings/WorkTabs";
-import { dueSoonRows, isRowOverdue, overdueCount } from "./buildings/types";
+import { areaOptions, dueSoonRows, isRowOverdue, overdueCount } from "./buildings/types";
 
 // `"LEAD" | "ACCOUNT"` ON PURPOSE, not WorkTaskParentType: a "NONE" row has no parent and no
 // `/crm/null` to point at, so the type refuses to build a link for it and each caller has to
@@ -103,7 +103,20 @@ export default async function WorkPage({
         subtitle="Planned time, open tasks, meetings and the buildings you plan to approach"
         action={
           view === "buildings" ? (
-            <PlanBuildings />
+            // Every one of these is load-bearing. Rendered bare, the dialog has no plans to pick,
+            // no area suggestions, and — the one that breaks it outright — no owners, which a
+            // SUPER_ADMIN must choose because resolveAssignableOwner refuses them otherwise.
+            <PlanBuildings
+              plans={plans.map((p) => ({
+                id: p.id,
+                name: p.name,
+                areaName: p.areaName ?? undefined,
+                endDate: p.endDate ? p.endDate.toISOString() : undefined,
+              }))}
+              areaOptions={areaOptions(buildingRows)}
+              owners={assignable.map((o) => ({ id: o.id, name: o.name }))}
+              role={user.role}
+            />
           ) : (
           <div className="flex items-center gap-2">
             <PlanEntry leads={leadOptions} accounts={accountOptions} openOnMount={sp.plan === "1"} />
