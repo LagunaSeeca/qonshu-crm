@@ -16,6 +16,7 @@ import {
   ListTodo,
   ReceiptText,
   ClipboardCheck,
+  MapPinned,
 } from "lucide-react";
 import { isAdmin, can } from "@/lib/auth/guards";
 import { Badge } from "@/components/ui/badge";
@@ -25,6 +26,7 @@ const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/work", label: "My Work", icon: ListTodo },
   { href: "/crm", label: "Sales CRM", icon: Briefcase },
+  { href: "/prospects", label: "Prospects", icon: MapPinned },
   { href: "/accounts", label: "Accounts", icon: Building2 },
   { href: "/onboarding", label: "Onboarding", icon: ClipboardCheck },
   { href: "/settlements", label: "Settlements", icon: Landmark },

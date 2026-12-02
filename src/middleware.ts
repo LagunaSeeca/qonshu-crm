@@ -38,6 +38,9 @@ export const config = {
     "/dashboard/:path*",
     "/profile/:path*",
     "/crm/:path*",
+    // Needed for the layout role gate (it reads x-pathname) — PARTNER_VIEWER and ONBOARDING are
+    // redirected away from /prospects, and without this entry that gate never sees the path.
+    "/prospects/:path*",
     "/accounts/:path*",
     // REQUIRED, not optional. (app)/layout.tsx now redirects an ONBOARDING user to /onboarding for
     // any route outside their allow-list, and that decision reads the `x-pathname` header set

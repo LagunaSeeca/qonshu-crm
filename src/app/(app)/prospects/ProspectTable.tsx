@@ -1,0 +1,181 @@
+"use client";
+
+// THE REGISTER, as a table from `sm` up and a card list below it. A horizontally scrolling table
+// on a phone hides exactly the columns somebody walking a district needs (phone, last outreach),
+// so below 640px every row becomes a card instead. Both are rendered and CSS picks one, so there is
+// no JS breakpoint to disagree between server and client.
+
+import Link from "next/link";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { fmtBaku } from "@/lib/baku-time";
+import { cn } from "@/lib/utils";
+import { phoneHref } from "./contact";
+import { WarningChips } from "./Warnings";
+import { channelLabel, hasStrongWarning, outcomeLabel, type ProspectRow } from "./types";
+
+const DAY_MS = 86_400_000;
+
+/** "Today" / "Yesterday" / "N days ago", measured against the render's `nowIso`, never the clock. */
+function relative(iso: string, nowIso: string): string {
+  const days = Math.floor((new Date(nowIso).getTime() - new Date(iso).getTime()) / DAY_MS);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  return `${days} days ago`;
+}
+
+function LastOutreach({ row, nowIso }: { row: ProspectRow; nowIso: string }) {
+  if (!row.lastAttempt) return <span className="text-muted-foreground">No outreach yet</span>;
+  const a = row.lastAttempt;
+  return (
+    <span className="block">
+      <span className="block">
+        {fmtBaku(a.occurredAt, "date")} <span className="text-muted-foreground">· {relative(a.occurredAt, nowIso)}</span>
+      </span>
+      <span className="block text-xs text-muted-foreground">
+        {channelLabel(a.channel)} · {outcomeLabel(a.outcome)}
+      </span>
+    </span>
+  );
+}
+
+function PhoneLink({ phone }: { phone?: string | null }) {
+  if (!phone) return <span className="text-muted-foreground">—</span>;
+  return (
+    <a href={phoneHref(phone)} className="text-sky-700 hover:underline dark:text-sky-400">
+      {phone}
+    </a>
+  );
+}
+
+function ContactCell({ row }: { row: ProspectRow }) {
+  if (!row.contactName && !row.email) return <span className="text-muted-foreground">—</span>;
+  return (
+    <span className="block">
+      {row.contactName && <span className="block">{row.contactName}</span>}
+      {row.email && (
+        <a href={`mailto:${row.email}`} className="block text-xs text-sky-700 hover:underline dark:text-sky-400">
+          {row.email}
+        </a>
+      )}
+    </span>
+  );
+}
+
+function PromotedMark({ row }: { row: ProspectRow }) {
+  if (!row.promotedLeadId) return null;
+  return (
+    <span className="text-xs text-muted-foreground">
+      Promoted →{" "}
+      <Link href={`/crm/${row.promotedLeadId}`} className="underline underline-offset-2 hover:text-foreground">
+        Open lead
+      </Link>
+    </span>
+  );
+}
+
+function NameButton({ row, onOpen }: { row: ProspectRow; onOpen(id: string): void }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen(row.id)}
+      className="rounded text-left font-medium text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      {row.buildingName}
+    </button>
+  );
+}
+
+// Amber left border for the two kinds that mean the building is already somebody's.
+const strongBorder = (row: ProspectRow) =>
+  hasStrongWarning(row.warnings) ? "border-l-2 border-l-amber-500" : "";
+
+export function ProspectTable({
+  rows,
+  nowIso,
+  onOpen,
+}: {
+  rows: ProspectRow[];
+  nowIso: string;
+  onOpen(id: string): void;
+}) {
+  return (
+    <>
+      <div className="hidden overflow-hidden rounded-lg border border-border sm:block">
+        <Table>
+          <TableHeader>
+            <TableRow className="bg-muted/40 hover:bg-muted/40">
+              <TableHead className="font-semibold text-foreground">Building</TableHead>
+              <TableHead className="font-semibold text-foreground">Address</TableHead>
+              <TableHead className="font-semibold text-foreground">Contact</TableHead>
+              <TableHead className="font-semibold text-foreground">Phone</TableHead>
+              <TableHead className="font-semibold text-foreground">Last outreach</TableHead>
+              <TableHead className="font-semibold text-foreground">Flags</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((row) => (
+              <TableRow
+                key={row.id}
+                className={cn("align-top transition-colors duration-150", strongBorder(row), row.promotedLeadId && "opacity-60")}
+              >
+                <TableCell className="whitespace-normal">
+                  <NameButton row={row} onOpen={onOpen} />
+                  <div>
+                    <PromotedMark row={row} />
+                  </div>
+                </TableCell>
+                <TableCell className="max-w-[14rem] whitespace-normal text-muted-foreground">
+                  {row.address || "—"}
+                </TableCell>
+                <TableCell className="whitespace-normal">
+                  <ContactCell row={row} />
+                </TableCell>
+                <TableCell>
+                  <PhoneLink phone={row.phone} />
+                </TableCell>
+                <TableCell className="whitespace-normal">
+                  <LastOutreach row={row} nowIso={nowIso} />
+                </TableCell>
+                <TableCell className="whitespace-normal">
+                  <WarningChips warnings={row.warnings} />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+
+      <ul className="space-y-2 sm:hidden" aria-label="Buildings">
+        {rows.map((row) => (
+          <li
+            key={row.id}
+            className={cn(
+              "space-y-1.5 rounded-lg border border-border p-3 text-sm",
+              strongBorder(row),
+              row.promotedLeadId && "opacity-60",
+            )}
+          >
+            <NameButton row={row} onOpen={onOpen} />
+            <PromotedMark row={row} />
+            {row.address && <p className="text-muted-foreground">{row.address}</p>}
+            {(row.contactName || row.phone || row.email) && (
+              <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                {row.contactName && <span>{row.contactName}</span>}
+                {row.phone && <PhoneLink phone={row.phone} />}
+                {row.email && (
+                  <a href={`mailto:${row.email}`} className="text-sky-700 hover:underline dark:text-sky-400">
+                    {row.email}
+                  </a>
+                )}
+              </p>
+            )}
+            <div className="text-xs">
+              <LastOutreach row={row} nowIso={nowIso} />
+            </div>
+            <WarningChips warnings={row.warnings} />
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
