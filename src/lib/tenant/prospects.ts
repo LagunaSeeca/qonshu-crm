@@ -1,10 +1,11 @@
 import { Prisma } from "@prisma/client";
 import type {
-  PrismaClient, Prospect, ProspectAttempt, ProspectChannel, ProspectOutcome,
+  PrismaClient, Prospect, ProspectAttempt, ProspectBuildingType, ProspectChannel, ProspectOutcome,
 } from "@prisma/client";
 import { ForbiddenError, NotFoundError, isAdmin, type SessionUser } from "@/lib/auth/guards";
 import { leadScopeWhere, resolveAssignableOwner } from "./scope";
 import { normalizeBuildingName } from "./building-claim";
+import { bakuToInstant } from "@/lib/baku-time";
 import { ContactRequiredError, createLeadInTx, type ContactField, type NextActivityInput } from "./leads";
 
 // THE BUILDING PLANNING REGISTER — what a salesperson works through BEFORE anything is a lead.
@@ -89,6 +90,17 @@ export type ProspectRow = {
   phone: string | null;
   email: string | null;
   notes: string | null;
+  buildingType: ProspectBuildingType | null;
+  street: string | null;
+  floors: number | null;
+  units: number | null;
+  sourceUrl: string | null;
+  // The contact/visit-by date, stored as the END of the chosen Baku day.
+  dueDate: Date | null;
+  // OVERDUE IS COMPUTED here at read time (not promoted and dueDate < now), never stored.
+  overdue: boolean;
+  planId: string | null;
+  planName: string | null;
   ownerId: string;
   ownerName: string;
   teamId: string;
@@ -161,6 +173,8 @@ function computeStatus(
 const ROW_SELECT = {
   id: true, area: true, areaKey: true, buildingName: true, buildingKey: true,
   address: true, contactName: true, phone: true, email: true, notes: true,
+  buildingType: true, street: true, floors: true, units: true, sourceUrl: true, dueDate: true,
+  planId: true, plan: { select: { name: true } },
   ownerId: true, teamId: true, companyId: true,
   promotedLeadId: true, promotedAt: true, createdAt: true, updatedAt: true,
   owner: { select: { name: true } },
@@ -181,6 +195,10 @@ function toRow(row: SelectedRow, warnings: DuplicateWarning[]): ProspectRow {
     buildingName: row.buildingName, buildingKey: row.buildingKey,
     address: row.address, contactName: row.contactName, phone: row.phone,
     email: row.email, notes: row.notes,
+    buildingType: row.buildingType, street: row.street, floors: row.floors, units: row.units,
+    sourceUrl: row.sourceUrl, dueDate: row.dueDate,
+    overdue: !row.promotedLeadId && row.dueDate !== null && row.dueDate.getTime() < Date.now(),
+    planId: row.planId, planName: row.plan?.name ?? null,
     ownerId: row.ownerId, ownerName: row.owner.name, teamId: row.teamId,
     status, statusLabel: prospectStatusLabel(status),
     attemptCount: row._count.attempts,
@@ -360,27 +378,57 @@ export async function listAttempts(
   });
 }
 
+// Only the building name is required: buildings are added from whatever the internet offers.
 export type CreateProspectInput = {
-  area: string;
+  area?: string | null;
   buildingName: string;
   address?: string | null;
   contactName?: string | null;
   phone?: string | null;
   email?: string | null;
   notes?: string | null;
+  buildingType?: ProspectBuildingType | null;
+  street?: string | null;
+  floors?: number | null;
+  units?: number | null;
+  sourceUrl?: string | null;
+  // A Baku calendar date "YYYY-MM-DD" (or null).
+  dueDate?: string | null;
+  planId?: string | null;
   ownerId?: string;
 };
+
+// dueDate is the contact-by DAY, stored as the END of that Baku day (23:59) so a date-only input
+// is not already overdue the moment it is saved. baku-time.ts is client-safe (no Node/Prisma
+// imports), so it is safe to use here and keeps the +4 offset in one place.
+function dueInstant(v: string | null | undefined): Date | null {
+  if (v === null || v === undefined || v === "") return null;
+  try {
+    return new Date(bakuToInstant(v, "23:59"));
+  } catch {
+    throw new ForbiddenError("dueDate must be a valid date (YYYY-MM-DD)");
+  }
+}
+
+// NEVER TRUST A CLIENT PLAN ID. A scoped findFirst, so a plan in another tenant (or another
+// owner's, for a member) is indistinguishable from an invented id.
+async function assertPlanInScope(db: PrismaClient, user: SessionUser, planId: string): Promise<void> {
+  const plan = await db.prospectPlan.findFirst({
+    where: { AND: [leadScopeWhere(user), { id: planId }] }, select: { id: true },
+  });
+  if (!plan) throw new NotFoundError("plan not in scope");
+}
 
 // AREA AND BUILDING KEYS ARE RECOMPUTED ON EVERY WRITE, never trusted from the client and never
 // left stale. `areaKey` is what makes "Bayil" / "bayil" / "Bayıl" ONE area rather than three
 // one-building groups, and `buildingKey` is what every duplicate warning and the eventual claim
 // are matched on.
-function keysFor(area: string, buildingName: string): { areaKey: string; buildingKey: string } {
-  const areaKey = normalizeBuildingName(area);
+function keysFor(area: string | null | undefined, buildingName: string): { areaKey: string; buildingKey: string } {
+  // AN EMPTY AREA IS VALID: areaKey "" is the "No area" group.
+  const areaKey = isBlank(area) ? "" : normalizeBuildingName(area as string);
   const buildingKey = normalizeBuildingName(buildingName);
   // Defensive; the routes reject blanks with a 400 first. A name that normalizes to "" would group
   // every unnamed building in the company together and, at promotion, claim the empty key.
-  if (!areaKey) throw new ForbiddenError("area is required");
   if (!buildingKey) throw new ForbiddenError("building name is required");
   return { areaKey, buildingKey };
 }
@@ -403,31 +451,46 @@ export async function createProspect(
     throw new ForbiddenError("team is not in your company");
   }
   const { areaKey, buildingKey } = keysFor(input.area, input.buildingName);
+  if (input.planId) await assertPlanInScope(db, user, input.planId);
   // NO CLAIM GUARD HERE, and that is the design: two colleagues may plan the same building. The
   // only uniqueness is @@unique([companyId, ownerId, buildingKey]) — you cannot duplicate
   // YOURSELF — and its P2002 surfaces as a 409 through errorResponse.
   return db.prospect.create({
     data: {
       companyId, teamId, ownerId,
-      area: input.area.trim(), areaKey,
+      area: (input.area ?? "").trim(), areaKey,
       buildingName: input.buildingName.trim(), buildingKey,
       address: blankToNull(input.address),
       contactName: blankToNull(input.contactName),
       phone: blankToNull(input.phone),
       email: blankToNull(input.email),
       notes: blankToNull(input.notes),
+      buildingType: input.buildingType ?? null,
+      street: blankToNull(input.street),
+      floors: input.floors ?? null,
+      units: input.units ?? null,
+      sourceUrl: blankToNull(input.sourceUrl),
+      dueDate: dueInstant(input.dueDate),
+      planId: input.planId || null,
     },
   });
 }
 
 export type UpdateProspectInput = Partial<{
-  area: string;
+  area: string | null;
   buildingName: string;
   address: string | null;
   contactName: string | null;
   phone: string | null;
   email: string | null;
   notes: string | null;
+  buildingType: ProspectBuildingType | null;
+  street: string | null;
+  floors: number | null;
+  units: number | null;
+  sourceUrl: string | null;
+  dueDate: string | null;
+  planId: string | null;
 }>;
 
 export async function updateProspect(
@@ -436,7 +499,7 @@ export async function updateProspect(
   const prospect = await db.prospect.findFirst({ where: scopedWhere(user, [{ id }]) });
   if (!prospect) throw new NotFoundError("prospect not in scope");
 
-  const area = input.area ?? prospect.area;
+  const area = input.area !== undefined ? input.area : prospect.area;
   const buildingName = input.buildingName ?? prospect.buildingName;
   const { areaKey, buildingKey } = keysFor(area, buildingName);
 
@@ -449,15 +512,24 @@ export async function updateProspect(
     throw new ForbiddenError("a promoted prospect's building cannot be renamed");
   }
 
+  if (input.planId) await assertPlanInScope(db, user, input.planId);
+
   return db.prospect.update({
     where: { id: prospect.id },
     data: {
-      area: area.trim(), areaKey, buildingName: buildingName.trim(), buildingKey,
+      area: (area ?? "").trim(), areaKey, buildingName: buildingName.trim(), buildingKey,
       ...(input.address !== undefined ? { address: blankToNull(input.address) } : {}),
       ...(input.contactName !== undefined ? { contactName: blankToNull(input.contactName) } : {}),
       ...(input.phone !== undefined ? { phone: blankToNull(input.phone) } : {}),
       ...(input.email !== undefined ? { email: blankToNull(input.email) } : {}),
       ...(input.notes !== undefined ? { notes: blankToNull(input.notes) } : {}),
+      ...(input.buildingType !== undefined ? { buildingType: input.buildingType } : {}),
+      ...(input.street !== undefined ? { street: blankToNull(input.street) } : {}),
+      ...(input.floors !== undefined ? { floors: input.floors } : {}),
+      ...(input.units !== undefined ? { units: input.units } : {}),
+      ...(input.sourceUrl !== undefined ? { sourceUrl: blankToNull(input.sourceUrl) } : {}),
+      ...(input.dueDate !== undefined ? { dueDate: dueInstant(input.dueDate) } : {}),
+      ...(input.planId !== undefined ? { planId: input.planId || null } : {}),
     },
   });
 }

@@ -10,6 +10,10 @@ const nextConfig: NextConfig = {
   turbopack: {
     root: __dirname,
   },
+  // The prospects register moved into My Work; keep old bookmarks alive.
+  async redirects() {
+    return [{ source: "/prospects", destination: "/work?view=buildings", permanent: true }];
+  },
 };
 
 export default nextConfig;

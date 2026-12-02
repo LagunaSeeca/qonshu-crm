@@ -38,7 +38,7 @@ import {
   type NextActivityErrors,
   type NextActivityFields,
   type NextActivityPayload,
-} from "../crm/NextActivityDialog";
+} from "../../crm/NextActivityDialog";
 import { PromoteNextActivityFields } from "./PromoteNextActivityFields";
 import { WarningCallout } from "./Warnings";
 import { hasStrongWarning, type ProspectRow } from "./types";
@@ -51,7 +51,7 @@ export type PromotePayload = {
    * empty value.
    */
   details: { contactName: string; phone: string; email: string | null };
-  /** The lead's title. See the note on the POST in ProspectsView: additive to the contract. */
+  /** The lead's title. See the note on the POST in BuildingsTab: additive to the contract. */
   title: string;
   nextActivity: NextActivityPayload;
 };
@@ -146,7 +146,7 @@ export function PromoteDialog({
             messages above never appear. */}
         <form onSubmit={handleSubmit} noValidate className="grid gap-4">
           <DialogHeader>
-            <DialogTitle>Promote to a lead</DialogTitle>
+            <DialogTitle>Make qualified</DialogTitle>
             <DialogDescription>
               {row.buildingName} leaves the register and enters the pipeline.
             </DialogDescription>
@@ -263,7 +263,7 @@ export function PromoteDialog({
             <Button type="button" variant="outline" disabled={submitting} onClick={onCancel}>
               Cancel
             </Button>
-            <Button type="submit">{submitting ? "Promoting…" : "Promote to lead"}</Button>
+            <Button type="submit">{submitting ? "Saving…" : "Make qualified"}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

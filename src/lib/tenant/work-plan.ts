@@ -1,8 +1,7 @@
 import type { AccountTask, PlanEntry, PrismaClient, Prisma, Task, TaskKind } from "@prisma/client";
 import { assertCan, can, NotFoundError, type SessionUser } from "@/lib/auth/guards";
-import { accountScopeWhere, leadScopeWhere, resolveAssignableOwner } from "./scope";
+import { accountScopeWhere, leadScopeWhere } from "./scope";
 import { buildingClaimedError, findBuildingHolder, normalizeBuildingName } from "./building-claim";
-import { createLeadInTx } from "./leads";
 import { createPlanEntry } from "./plan-entries";
 
 // THE WRITE SIDE OF THE PLANNER: "book me a meeting at this building on Tuesday at 10:00".
@@ -11,7 +10,9 @@ import { createPlanEntry } from "./plan-entries";
 // at a time (building-claim.ts), so a planner who types a building name is doing one of four
 // things, and which one depends entirely on who already holds it:
 //
-//   nobody holds it           -> claim it: a new lead in the planner's team, then the meeting
+//   nobody holds it           -> 404. Planning NEVER creates a lead: a building becomes a lead only
+//                                when it is qualified. (Planning an unknown building makes a PROSPECT,
+//                                which is a different service.)
 //   a lead the planner sees   -> LINK: the meeting goes on that lead, no second building
 //   an account they can write -> the building is a customer now; the meeting is an AccountTask
 //   anything else             -> 409. Name the holder, and nothing else.
@@ -41,10 +42,9 @@ export type PlanActivityInput = {
 export type NewBuildingInput = { name: string; contactName: string; phone?: string };
 
 // `attachedTo` is what the UI reads to say WHERE the thing landed — "added to the lead", "added to
-// the account", or a free-standing entry — and `createdLeadId` is set only on the branch that
-// actually claimed a new building, so the client can offer to open it.
+// the account", or a free-standing entry.
 export type PlanResult =
-  | { attachedTo: "LEAD"; entry: Task; targetName: string; createdLeadId?: string }
+  | { attachedTo: "LEAD"; entry: Task; targetName: string }
   | { attachedTo: "ACCOUNT"; entry: AccountTask; targetName: string }
   | { attachedTo: "NONE"; entry: PlanEntry; targetName: string };
 
@@ -121,37 +121,9 @@ export async function planLeadMeeting(db: PrismaClient, user: SessionUser, args:
     // whole decision table lives inside one transaction.
     const holder = await findBuildingHolder(tx, { companyId: scope.companyId, key });
 
-    // ---- NOBODY HOLDS IT: claim the building ------------------------------------------------
-    if (!holder) {
-      // The planner's own team and the planner as owner. resolveAssignableOwner returns the
-      // validated pair and refuses a SUPER_ADMIN that did not name an owner — which is correct
-      // here: a super admin has no team for a new lead to land in, so planning a brand-new
-      // building is not an operation it has.
-      const { ownerId, teamId } = await resolveAssignableOwner(tx, user, undefined);
-      // THE FIRST OPEN STAGE BY `order`, and OPEN specifically: a planned first meeting is the
-      // start of a deal, so a team whose lowest-ordered stage happened to be Won must not swallow
-      // it. `teamId` in the WHERE rejects both a sibling team's stage and an org-template row
-      // (teamId null), which are never attached to leads.
-      const stage = await tx.stage.findFirst({
-        where: { companyId: scope.companyId, teamId, type: "OPEN" },
-        orderBy: { order: "asc" },
-        select: { id: true },
-      });
-      if (!stage) throw new NotFoundError("your team has no open stage to put a new building in");
-
-      // createLeadInTx re-reads the claim under the lock we already hold (re-entrant, so free) and
-      // resolves the owner itself, so the lead lands under exactly the same rules as one created
-      // from the CRM form — including the cross-company fail-safe.
-      const lead = await createLeadInTx(tx, user, {
-        title: nb.name, companyName: nb.name, contactName: nb.contactName,
-        phone: nb.phone, stageId: stage.id, ownerId,
-      });
-      const entry = await attachToLead(tx, user, lead, args.activity);
-      return {
-        attachedTo: "LEAD" as const, entry,
-        targetName: lead.companyName ?? lead.title, createdLeadId: lead.id,
-      };
-    }
+    // ---- NOBODY HOLDS IT: nothing to attach to --------------------------------------------
+    // Planning no longer claims a building. The caller plans against a prospect instead.
+    if (!holder) throw new NotFoundError("no lead holds that building");
 
     // ---- A LEAD HOLDS IT: link, if the caller can see that lead ------------------------------
     if (holder.recordKind === "lead") {

@@ -11,7 +11,8 @@ import { fmtBaku } from "@/lib/baku-time";
 import { cn } from "@/lib/utils";
 import { phoneHref } from "./contact";
 import { WarningChips } from "./Warnings";
-import { channelLabel, hasStrongWarning, outcomeLabel, type ProspectRow } from "./types";
+import { Button } from "@/components/ui/button";
+import { channelLabel, dueBucket, hasStrongWarning, isRowOverdue, outcomeLabel, type ProspectRow } from "./types";
 
 const DAY_MS = 86_400_000;
 
@@ -85,6 +86,28 @@ function NameButton({ row, onOpen }: { row: ProspectRow; onOpen(id: string): voi
   );
 }
 
+function DueCell({ row, nowIso }: { row: ProspectRow; nowIso: string }) {
+  if (!row.dueDate) return <span className="text-muted-foreground">—</span>;
+  const overdue = isRowOverdue(row, nowIso);
+  const today = dueBucket(row, nowIso) === "today";
+  return (
+    <span className={cn("block", overdue && "font-medium text-amber-700 dark:text-amber-400")}>
+      {fmtBaku(row.dueDate, "date")}
+      {overdue && <span className="block text-xs">Overdue</span>}
+      {today && <span className="block text-xs text-muted-foreground">Today</span>}
+    </span>
+  );
+}
+
+function QualifyButton({ row, onPromote }: { row: ProspectRow; onPromote?: (id: string) => void }) {
+  if (row.promotedLeadId || !onPromote) return null;
+  return (
+    <Button type="button" variant="outline" size="sm" onClick={() => onPromote(row.id)}>
+      Make qualified
+    </Button>
+  );
+}
+
 // Amber left border for the two kinds that mean the building is already somebody's.
 const strongBorder = (row: ProspectRow) =>
   hasStrongWarning(row.warnings) ? "border-l-2 border-l-amber-500" : "";
@@ -93,10 +116,12 @@ export function ProspectTable({
   rows,
   nowIso,
   onOpen,
+  onPromote,
 }: {
   rows: ProspectRow[];
   nowIso: string;
   onOpen(id: string): void;
+  onPromote?(id: string): void;
 }) {
   return (
     <>
@@ -109,7 +134,11 @@ export function ProspectTable({
               <TableHead className="font-semibold text-foreground">Contact</TableHead>
               <TableHead className="font-semibold text-foreground">Phone</TableHead>
               <TableHead className="font-semibold text-foreground">Last outreach</TableHead>
+              <TableHead className="font-semibold text-foreground">Due</TableHead>
               <TableHead className="font-semibold text-foreground">Flags</TableHead>
+              <TableHead className="w-0">
+                <span className="sr-only">Actions</span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -137,7 +166,13 @@ export function ProspectTable({
                   <LastOutreach row={row} nowIso={nowIso} />
                 </TableCell>
                 <TableCell className="whitespace-normal">
+                  <DueCell row={row} nowIso={nowIso} />
+                </TableCell>
+                <TableCell className="whitespace-normal">
                   <WarningChips warnings={row.warnings} />
+                </TableCell>
+                <TableCell>
+                  <QualifyButton row={row} onPromote={onPromote} />
                 </TableCell>
               </TableRow>
             ))}
@@ -172,7 +207,13 @@ export function ProspectTable({
             <div className="text-xs">
               <LastOutreach row={row} nowIso={nowIso} />
             </div>
+            {row.dueDate && (
+              <div className="text-xs">
+                Due: <DueCell row={row} nowIso={nowIso} />
+              </div>
+            )}
             <WarningChips warnings={row.warnings} />
+            <QualifyButton row={row} onPromote={onPromote} />
           </li>
         ))}
       </ul>

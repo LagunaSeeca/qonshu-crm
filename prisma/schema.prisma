@@ -59,6 +59,7 @@ model Company {
   planEntries        PlanEntry[]
   prospects          Prospect[]
   prospectAttempts   ProspectAttempt[]
+  prospectPlans      ProspectPlan[]
 }
 
 // A sales team inside the one org (Qonshu). Each team has one COMPANY_ADMIN ("Team Admin" in the
@@ -66,18 +67,19 @@ model Company {
 // AccountFieldDef set. Teams are the isolation boundary that Company used to be: a MEMBER sees
 // only their OWN rows, a team admin sees their whole team, a SUPER_ADMIN sees everything.
 model Team {
-  id          String            @id @default(cuid())
-  companyId   String
-  company     Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  name        String
-  createdAt   DateTime          @default(now())
-  users       User[]
-  stages      Stage[]
-  leads       Lead[]
-  accounts    Account[]
-  fieldDefs   AccountFieldDef[]
-  planEntries PlanEntry[]
-  prospects   Prospect[]
+  id            String            @id @default(cuid())
+  companyId     String
+  company       Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name          String
+  createdAt     DateTime          @default(now())
+  users         User[]
+  stages        Stage[]
+  leads         Lead[]
+  accounts      Account[]
+  fieldDefs     AccountFieldDef[]
+  planEntries   PlanEntry[]
+  prospects     Prospect[]
+  prospectPlans ProspectPlan[]
 
   @@unique([companyId, name])
   @@index([companyId])
@@ -106,6 +108,7 @@ model User {
   accountAssignments      AccountAssignment[]
   planEntries             PlanEntry[]               @relation("PlanEntryOwner")
   prospects               Prospect[]                @relation("ProspectOwner")
+  prospectPlans           ProspectPlan[]            @relation("ProspectPlanOwner")
 
   @@index([companyId])
   @@index([accountId])
@@ -828,16 +831,44 @@ enum ProspectOutcome {
   WRONG_CONTACT
 }
 
+enum ProspectBuildingType {
+  BUSINESS
+  RESIDENTIAL
+}
+
+// A named plan ("Bayil, 1-14 Dec") that groups Prospects. Same three NOT NULL visibility columns as
+// Prospect. startDate/endDate are REQUIRED by the application (zod) but nullable here so the
+// migration stays additive and a dateless plan later needs no migration.
+model ProspectPlan {
+  id        String     @id @default(cuid())
+  companyId String
+  company   Company    @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  teamId    String
+  team      Team       @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  ownerId   String
+  owner     User       @relation("ProspectPlanOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  name      String
+  areaName  String?
+  startDate DateTime?
+  endDate   DateTime?
+  notes     String?
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  prospects Prospect[]
+
+  @@index([companyId, ownerId])
+}
+
 model Prospect {
-  id             String            @id @default(cuid())
+  id             String                @id @default(cuid())
   companyId      String
-  company        Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  company        Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
   // The same three visibility columns as Lead / PlanEntry, all NOT NULL, RESTRICT: they ARE the
   // row's visibility, so a dangling value would be work in nobody's scope.
   teamId         String
-  team           Team              @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  team           Team                  @relation(fields: [teamId], references: [id], onDelete: Restrict)
   ownerId        String
-  owner          User              @relation("ProspectOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  owner          User                  @relation("ProspectOwner", fields: [ownerId], references: [id], onDelete: Restrict)
   // Free text ("Bayil") and its normalizeBuildingName() key, recomputed by the app on every write.
   area           String
   areaKey        String
@@ -848,13 +879,22 @@ model Prospect {
   phone          String?
   email          String?
   notes          String?
+  // Building-planning fields, all nullable. dueDate = contact/visit-by date.
+  buildingType   ProspectBuildingType?
+  street         String?
+  floors         Int?
+  units          Int?
+  sourceUrl      String?
+  dueDate        DateTime?
+  planId         String?
+  plan           ProspectPlan?         @relation(fields: [planId], references: [id], onDelete: SetNull)
   // Set when promoted. There is deliberately NO status column: status is computed at read time
   // from promotion state plus the latest attempt.
-  promotedLeadId String?           @unique
-  promotedLead   Lead?             @relation(fields: [promotedLeadId], references: [id], onDelete: SetNull)
+  promotedLeadId String?               @unique
+  promotedLead   Lead?                 @relation(fields: [promotedLeadId], references: [id], onDelete: SetNull)
   promotedAt     DateTime?
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
   attempts       ProspectAttempt[]
 
   // No self-duplicates; two colleagues MAY work the same building.
@@ -862,6 +902,7 @@ model Prospect {
   // "A colleague is also working this."
   @@index([companyId, buildingKey])
   @@index([companyId, ownerId, areaKey])
+  @@index([companyId, planId])
 }
 
 model ProspectAttempt {

@@ -7,10 +7,7 @@ import { listStages, seedTeamStages } from "./stages";
 import { createLead } from "./leads";
 import { planAccountMeeting, planFreeEntry, planLeadMeeting, type PlanResult } from "./work-plan";
 
-// PlanResult is a DISCRIMINATED UNION — `createdLeadId` exists only on the LEAD branch, because
-// only that branch can have claimed a building. So a test reading it has to narrow first, which is
-// the type system enforcing the same thing the UI needs: you cannot ask "which lead did this
-// create" of a result that attached to an account.
+// PlanResult is a DISCRIMINATED UNION; a test reading the LEAD branch has to narrow first.
 function expectLead(r: PlanResult): Extract<PlanResult, { attachedTo: "LEAD" }> {
   expect(r.attachedTo).toBe("LEAD");
   if (r.attachedTo !== "LEAD") throw new Error(`expected a LEAD result, got ${r.attachedTo}`);
@@ -41,45 +38,14 @@ describe("planLeadMeeting: nobody holds the building", () => {
   beforeEach(resetDb);
   afterAll(() => testPrisma.$disconnect());
 
-  it("claims it — a new lead in the planner's team, in its first OPEN stage, plus the meeting", async () => {
+  it("creates nothing — planning never makes a lead", async () => {
     const t = await fixture();
-    const name = uniq("Sabah City ");
-
-    const r = expectLead(await planLeadMeeting(testPrisma, t.suMember, {
-      newBuilding: { name, contactName: "Rashad", phone: "+99450" }, activity: MEETING,
-    }));
-
-    expect(r.createdLeadId).toBeTruthy();
-    expect(r.targetName).toBe(name);
-
-    const lead = await testPrisma.lead.findUniqueOrThrow({ where: { id: r.createdLeadId! } });
-    expect(lead.teamId).toBe(t.team.id);
-    expect(lead.ownerId).toBe(t.member.id);
-    expect(lead.companyName).toBe(name);
-    expect(lead.contactName).toBe("Rashad");
-    // The claim is staked, under the same normalization every other writer uses.
-    expect(lead.buildingKey).toBe(buildingKey(name));
-    // FIRST OPEN STAGE BY `order`, never merely the first stage: a team whose lowest-ordered
-    // column happened to be Won must not swallow a brand-new building.
-    expect(lead.stageId).toBe(t.open.id);
-    expect(lead.wonAt).toBeNull();
-
-    const task = await testPrisma.task.findFirstOrThrow({ where: { leadId: lead.id } });
-    expect(task.kind).toBe("MEETING");
-    expect(task.title).toBe("Site visit");
-    expect(task.startAt).toEqual(AT_TEN);
-    expect(task.dueDate).toEqual(AT_NOON);
-    // The planner owns the lead, so they can be assigned it.
-    expect(task.assigneeId).toBe(t.member.id);
-  });
-
-  it("books a team admin's plan on the admin, who can open any lead in their own team", async () => {
-    const t = await fixture();
-    const r = expectLead(await planLeadMeeting(testPrisma, t.suAdmin, {
-      newBuilding: { name: uniq("Admin Tower "), contactName: "C" }, activity: MEETING,
-    }));
-    const task = await testPrisma.task.findFirstOrThrow({ where: { leadId: r.createdLeadId! } });
-    expect(task.assigneeId).toBe(t.admin.id);
+    const err = await planLeadMeeting(testPrisma, t.suMember, {
+      newBuilding: { name: uniq("Free Tower "), contactName: "C" }, activity: MEETING,
+    }).catch((e) => e);
+    expect(err).toBeInstanceOf(NotFoundError);
+    expect(await testPrisma.lead.count()).toBe(0);
+    expect(await testPrisma.task.count()).toBe(0);
   });
 
   it("refuses a PARTNER_VIEWER and an ONBOARDING user before any id is read", async () => {
@@ -108,9 +74,7 @@ describe("planLeadMeeting: a lead already holds the building", () => {
       newBuilding: { name, contactName: "Someone Else" }, activity: MEETING,
     }));
 
-    // THE WHOLE POINT: no second record for one building, and the client is told nothing was
-    // created so it can say "added to your existing lead".
-    expect(r.createdLeadId).toBeUndefined();
+    // THE WHOLE POINT: no second record for one building.
     expect(await testPrisma.lead.count({ where: { buildingKey: buildingKey(name) } })).toBe(1);
     const tasks = await testPrisma.task.findMany({ where: { leadId: existing.id } });
     expect(tasks.length).toBe(1);
@@ -127,7 +91,6 @@ describe("planLeadMeeting: a lead already holds the building", () => {
       await planLeadMeeting(testPrisma, t.suMember, { leadId: lead.id, activity: MEETING }),
     );
 
-    expect(r.createdLeadId).toBeUndefined();
     expect(await testPrisma.task.count({ where: { leadId: lead.id } })).toBe(1);
   });
 
@@ -265,47 +228,6 @@ describe("planLeadMeeting: an account holds the building", () => {
 
     expect(r.attachedTo).toBe("ACCOUNT");
     expect(await testPrisma.accountTask.count({ where: { accountId: account.id } })).toBe(1);
-  });
-});
-
-describe("planLeadMeeting: two planners, one new building", () => {
-  beforeEach(resetDb);
-  afterAll(() => testPrisma.$disconnect());
-
-  it("produces EXACTLY ONE lead, and the loser gets a 409 rather than a raw P2002", async () => {
-    const t = await fixture();
-    const name = uniq("Race Tower ");
-    const plan = (user: typeof t.suAdmin) =>
-      planLeadMeeting(testPrisma, user, {
-        newBuilding: { name, contactName: "C" }, activity: MEETING,
-      });
-
-    // THE WHOLE REASON THE ADVISORY LOCK EXISTS. Both planners read the claim at the same moment;
-    // the lock serialises them on (companyId, key), so the second one reads the first one's
-    // COMMITTED lead instead of inserting a second claim on the same building.
-    const results = await Promise.allSettled([plan(t.suMember), plan(t.suOther)]);
-
-    expect(await testPrisma.lead.count({ where: { buildingKey: buildingKey(name) } })).toBe(1);
-
-    // "Who claimed the building" is exactly "whose result carries a createdLeadId", and only the
-    // LEAD branch can.
-    const claimed = (r: PromiseSettledResult<PlanResult>) =>
-      r.status === "fulfilled" && r.value.attachedTo === "LEAD" && !!r.value.createdLeadId;
-    expect(results.filter(claimed).length).toBe(1);
-
-    // The loser either LINKED to the winner's lead (same team, so it may be in scope) or got the
-    // claim 409 — never a unique-index violation, which is what the client would otherwise see as
-    // an unexplained 409 with no holder in it.
-    const loser = results.find((r) => !claimed(r))!;
-    if (loser.status === "rejected") {
-      expect(loser.reason).toBeInstanceOf(BuildingClaimedError);
-    } else {
-      expect(loser.value.attachedTo).toBe("LEAD");
-    }
-    // One lead, and one meeting per planner that got through.
-    const leadId = (await testPrisma.lead.findFirstOrThrow({ where: { buildingKey: buildingKey(name) } })).id;
-    const tasks = await testPrisma.task.count({ where: { leadId } });
-    expect(tasks).toBe(results.filter((r) => r.status === "fulfilled").length);
   });
 });
 

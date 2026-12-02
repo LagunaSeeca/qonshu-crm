@@ -1,11 +1,13 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { ListTodo, CalendarCheck, MessageSquare, Calendar as CalendarIcon, CheckCircle2 } from "lucide-react";
+import { ListTodo, CalendarCheck, MessageSquare, Calendar as CalendarIcon, CheckCircle2, Building2 } from "lucide-react";
 import { getSessionUser } from "@/lib/auth/session";
 import { prisma } from "@/db/client";
 import { getMyWork, getMyPlanned } from "@/lib/tenant/work";
 import { listLeads } from "@/lib/tenant/leads";
 import { listAccounts } from "@/lib/tenant/accounts";
+import { listProspects } from "@/lib/tenant/prospects";
+import { listPlans } from "@/lib/tenant/prospect-plans";
 import { loadOwnerOptions, loadTeams } from "../_lib/pickers";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -22,6 +24,12 @@ import { AddTask } from "./AddTask";
 import { PlanEntry } from "./PlanEntry";
 import { PlannedCard } from "./PlannedCard";
 import { fmtBaku, isOverdue } from "@/lib/baku-time";
+import { toClientRow } from "./buildings/adapt";
+import { BuildingsTab } from "./buildings/BuildingsTab";
+import { parseFilters } from "./buildings/filters";
+import { PlanBuildings } from "./buildings/PlanBuildings";
+import { WorkTabs } from "./buildings/WorkTabs";
+import { dueSoonRows, isRowOverdue, overdueCount } from "./buildings/types";
 
 // `"LEAD" | "ACCOUNT"` ON PURPOSE, not WorkTaskParentType: a "NONE" row has no parent and no
 // `/crm/null` to point at, so the type refuses to build a link for it and each caller has to
@@ -34,20 +42,41 @@ export default async function WorkPage({
   // `?plan=1` opens the Plan dialog on arrival — the Dashboard's empty state links here with it.
   searchParams,
 }: {
-  searchParams: Promise<{ plan?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const user = await getSessionUser();
   if (!user) redirect("/login");
 
   const sp = await searchParams;
+  const view = sp.view === "buildings" ? "buildings" : "today";
   const teams = await loadTeams(user);
-  const [{ tasks, meetings }, planned, leads, accounts, assignable] = await Promise.all([
+  const [{ tasks, meetings }, planned, leads, accounts, assignable, prospectGroups, plans] = await Promise.all([
     getMyWork(prisma, user),
     getMyPlanned(prisma, user),
     listLeads(prisma, user),
     listAccounts(prisma, user),
     loadOwnerOptions(user, teams),
+    // Promoted rows included: the Status filter and the counts are resolved on the client.
+    listProspects(prisma, user, { includePromoted: true }),
+    listPlans(prisma, user),
   ]);
+  const service = prospectGroups.flatMap((g) => g.prospects);
+  // The panel's outreach history, read only when the register is on screen. The ids come from the
+  // scoped read above, so this cannot reach a row the caller may not see.
+  const attempts =
+    view === "buildings" && service.length
+      ? await prisma.prospectAttempt.findMany({
+          where: { prospectId: { in: service.map((r) => r.id) } },
+          orderBy: [{ occurredAt: "desc" }, { createdAt: "desc" }],
+          select: { id: true, prospectId: true, channel: true, outcome: true, note: true, occurredAt: true },
+        })
+      : [];
+  const byProspect = new Map<string, typeof attempts>();
+  for (const a of attempts) {
+    const list = byProspect.get(a.prospectId) ?? [];
+    list.push(a);
+    byProspect.set(a.prospectId, list);
+  }
 
   // ONE "now" FOR THE WHOLE RENDER, resolved here and passed down. See PlannedCard: a `new Date()`
   // inside a component that both server-renders and hydrates produces two different answers and
@@ -63,13 +92,19 @@ export default async function WorkPage({
   const untimedTasks = tasks.filter((t) => !plannedIds.has(t.id));
   const leadOptions = leads.map((l) => ({ id: l.id, title: l.title }));
   const accountOptions = accounts.map((a) => ({ id: a.id, name: a.name }));
+  const buildingRows = service.map((r) => toClientRow(r, byProspect.get(r.id) ?? []));
+  const overdue = overdueCount(buildingRows, nowIso);
+  const dueSoon = dueSoonRows(buildingRows, nowIso);
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="My Work"
-        subtitle="Planned time, open tasks and recent meetings across your leads and accounts"
+        subtitle="Planned time, open tasks, meetings and the buildings you plan to approach"
         action={
+          view === "buildings" ? (
+            <PlanBuildings />
+          ) : (
           <div className="flex items-center gap-2">
             <PlanEntry leads={leadOptions} accounts={accountOptions} openOnMount={sp.plan === "1"} />
             <AddTask
@@ -83,15 +118,61 @@ export default async function WorkPage({
               }))}
             />
           </div>
+          )
         }
       />
 
+      <WorkTabs view={view} overdue={overdue} />
+
+      {view === "buildings" ? (
+        <BuildingsTab
+          rows={buildingRows}
+          plans={plans.map((p) => ({ id: p.id, name: p.name }))}
+          nowIso={nowIso}
+          initialFilters={parseFilters(sp)}
+        />
+      ) : (
+      <>
       {/* Planned */}
       <PlannedCard
         items={planned}
         nowIso={nowIso}
         planButton={<PlanEntry leads={leadOptions} accounts={accountOptions} />}
       />
+
+      {/* Buildings to contact: overdue or due today, five at most. Hidden when there are none. */}
+      {dueSoon.length > 0 && (
+        <Card>
+          <CardHeader className="border-b border-border pb-4">
+            <div className="flex items-center gap-2">
+              <Building2 className="size-4 text-muted-foreground" />
+              <CardTitle className="text-base font-semibold">Buildings to contact</CardTitle>
+              <Link
+                href="/work?view=buildings&due=overdue"
+                className="ml-auto rounded text-sm text-sky-700 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:text-sky-400"
+              >
+                View all
+              </Link>
+            </div>
+          </CardHeader>
+          <CardContent className="pt-2">
+            <ul className="divide-y divide-border">
+              {dueSoon.slice(0, 5).map((r) => (
+                <li key={r.id} className="flex items-center gap-3 py-2 text-sm">
+                  <span className="min-w-0 flex-1 truncate font-medium">{r.buildingName}</span>
+                  <span className="hidden text-muted-foreground sm:inline">{r.area || "No area"}</span>
+                  <span className="text-muted-foreground">{r.dueDate ? fmtBaku(r.dueDate, "date") : ""}</span>
+                  {isRowOverdue(r, nowIso) && (
+                    <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 font-medium text-xs">
+                      Overdue
+                    </Badge>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Tasks */}
       <Card>
@@ -198,6 +279,8 @@ export default async function WorkPage({
           )}
         </CardContent>
       </Card>
+      </>
+      )}
     </div>
   );
 }

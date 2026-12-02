@@ -4,16 +4,17 @@ import { prisma } from "@/db/client";
 import { getSessionUser } from "@/lib/auth/session";
 import { deleteProspect, getProspectRow, updateProspect } from "@/lib/tenant/prospects";
 import { errorResponse, NotFoundError, UnauthorizedError } from "@/lib/http";
-import { Email, Phone } from "../schemas";
+import { Email, Phone, PlanningFields } from "../schemas";
 
 const Patch = z.object({
-  area: z.string().trim().min(1).max(60).optional(),
+  area: z.string().trim().max(60).nullish(),
   buildingName: z.string().trim().min(1).max(120).optional(),
   address: z.string().trim().max(200).nullish(),
   contactName: z.string().trim().max(200).nullish(),
   phone: Phone,
   email: Email,
   notes: z.string().trim().max(2000).nullish(),
+  ...PlanningFields,
 });
 
 type Ctx = { params: Promise<{ id: string }> };

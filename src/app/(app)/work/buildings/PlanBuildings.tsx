@@ -1,0 +1,591 @@
+"use client";
+
+// THE "PLAN BUILDINGS" DIALOG.
+//
+// Planning a building creates a PROSPECT (never a lead): it becomes a lead only when qualified.
+// The owner finds buildings on the internet and adds them with whatever data turns up, so the
+// building NAME is the only required field — contact name and phone are optional, on purpose.
+//
+// A plan is a trip ("Bayil, 5-12 Dec"): it carries the date range; a building carries only a
+// due date (contact-or-visit-by), defaulting to the plan's end date.
+
+import * as React from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { bakuToInstant, bakuToday } from "@/lib/baku-time";
+import { AreaPicker, type AreaSelection } from "./AreaPicker";
+import { api, failureMessage } from "./api";
+import { localAreaKey, warningText, type AreaOption, type ProspectWarning } from "./types";
+
+export type PlanOption = {
+  id: string;
+  name: string;
+  areaName?: string | null;
+  /** YYYY-MM-DD, or an ISO instant (read as a Baku date). */
+  endDate?: string | null;
+};
+export type OwnerOption = { id: string; name: string };
+
+const NONE = "__none";
+const NEW = "__new";
+const FORM_ID = "plan-buildings-form";
+const NO_TYPE = "__notype";
+
+type Field =
+  | "planName" | "startDate" | "endDate" | "buildingName" | "floors" | "units" | "owner";
+type Errors = Partial<Record<Field, string>>;
+
+function FieldError({ message }: { message?: string }) {
+  if (!message) return null;
+  return <p className="text-xs text-destructive">{message}</p>;
+}
+
+/** An ISO instant or a plain date, as a Baku YYYY-MM-DD. */
+function toBakuDate(v?: string | null): string {
+  if (!v) return "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : bakuToday(new Date(v));
+}
+
+const parseCount = (s: string): number | null | "bad" => {
+  const t = s.trim();
+  if (!t) return null;
+  if (!/^\d+$/.test(t)) return "bad";
+  return Number(t);
+};
+
+export function PlanBuildings({
+  plans = [],
+  areaOptions = [],
+  owners = [],
+  role,
+  openOnMount = false,
+}: {
+  plans?: PlanOption[];
+  areaOptions?: AreaOption[];
+  /** Used only for SUPER_ADMIN and COMPANY_ADMIN. */
+  owners?: OwnerOption[];
+  role?: string;
+  openOnMount?: boolean;
+}) {
+  const router = useRouter();
+  const [open, setOpen] = React.useState(openOnMount);
+  const canPickOwner = role === "SUPER_ADMIN" || role === "COMPANY_ADMIN";
+
+  const [localPlans, setLocalPlans] = React.useState<PlanOption[]>(plans);
+  React.useEffect(() => setLocalPlans(plans), [plans]);
+
+  const [planChoice, setPlanChoice] = React.useState<string>(NONE);
+  const [planName, setPlanName] = React.useState("");
+  const [planArea, setPlanArea] = React.useState("");
+  const [startDate, setStartDate] = React.useState("");
+  const [endDate, setEndDate] = React.useState("");
+  const [ownerId, setOwnerId] = React.useState("");
+
+  const [name, setName] = React.useState("");
+  const [area, setArea] = React.useState<AreaSelection | null>(null);
+  const [buildingType, setBuildingType] = React.useState<string>(NO_TYPE);
+  const [street, setStreet] = React.useState("");
+  const [address, setAddress] = React.useState("");
+  const [due, setDue] = React.useState<string | null>(null); // null = follow the plan's end date
+  const [showMore, setShowMore] = React.useState(false);
+  const [floors, setFloors] = React.useState("");
+  const [units, setUnits] = React.useState("");
+  const [sourceUrl, setSourceUrl] = React.useState("");
+  const [contactName, setContactName] = React.useState("");
+  const [phone, setPhone] = React.useState("");
+  const [email, setEmail] = React.useState("");
+  const [notes, setNotes] = React.useState("");
+
+  const [errors, setErrors] = React.useState<Errors>({});
+  const [formError, setFormError] = React.useState<string | null>(null);
+  const [warnings, setWarnings] = React.useState<ProspectWarning[]>([]);
+  const [saving, setSaving] = React.useState(false);
+  const nameRef = React.useRef<HTMLInputElement>(null);
+
+  const isNew = planChoice === NEW;
+  const selectedPlan = localPlans.find((p) => p.id === planChoice);
+
+  const planItems: Record<string, string> = {
+    [NONE]: "None",
+    ...Object.fromEntries(localPlans.map((p) => [p.id, p.name])),
+    [NEW]: "+ New plan",
+  };
+  const typeItems = { [NO_TYPE]: "Not specified", BUSINESS: "Business", RESIDENTIAL: "Residential" };
+  const ownerItems = Object.fromEntries(owners.map((o) => [o.id, o.name]));
+
+  // Defaults that follow the plan until the person overrides them.
+  const defaultAreaLabel = (isNew ? planArea.trim() : selectedPlan?.areaName?.trim()) || "";
+  const areaValue: AreaSelection | null =
+    area ?? (defaultAreaLabel ? { key: localAreaKey(defaultAreaLabel), label: defaultAreaLabel } : null);
+  const defaultDue = isNew ? endDate : toBakuDate(selectedPlan?.endDate);
+  const dueValue = due ?? defaultDue;
+
+  function clearError(f: Field) {
+    setErrors((p) => ({ ...p, [f]: undefined }));
+  }
+
+  function validate(): Errors {
+    const e: Errors = {};
+    if (!name.trim()) e.buildingName = "Building name is required.";
+    else if (name.trim().length > 120) e.buildingName = "Building name must be 120 characters or fewer.";
+    if (isNew) {
+      if (!planName.trim()) e.planName = "Plan name is required.";
+      if (!startDate) e.startDate = "From date is required.";
+      if (!endDate) e.endDate = "To date is required.";
+      else if (startDate && endDate < startDate) e.endDate = "To date must not be before the from date.";
+    }
+    if (parseCount(floors) === "bad") e.floors = "Floors must be a whole number.";
+    if (parseCount(units) === "bad") e.units = "Units must be a whole number.";
+    if (role === "SUPER_ADMIN" && !ownerId) e.owner = "Choose who will own this building.";
+    return e;
+  }
+
+  function resetBuilding() {
+    setName("");
+    setStreet("");
+    setAddress("");
+    setFloors("");
+    setUnits("");
+    setSourceUrl("");
+    setContactName("");
+    setPhone("");
+    setEmail("");
+    setNotes("");
+    setErrors({});
+  }
+
+  function resetAll() {
+    resetBuilding();
+    setPlanChoice(NONE);
+    setPlanName("");
+    setPlanArea("");
+    setStartDate("");
+    setEndDate("");
+    setOwnerId("");
+    setArea(null);
+    setBuildingType(NO_TYPE);
+    setDue(null);
+    setShowMore(false);
+    setFormError(null);
+    setWarnings([]);
+  }
+
+  async function submit(addAnother: boolean) {
+    const found = validate();
+    setErrors(found);
+    setFormError(null);
+    if (Object.keys(found).length > 0) return;
+
+    const f = parseCount(floors) as number | null;
+    const u = parseCount(units) as number | null;
+    const t = (s: string) => s.trim() || undefined;
+    const building = {
+      buildingName: name.trim(),
+      area: areaValue?.label,
+      buildingType: buildingType === NO_TYPE ? undefined : buildingType,
+      street: t(street),
+      address: t(address),
+      floors: f ?? undefined,
+      units: u ?? undefined,
+      sourceUrl: t(sourceUrl),
+      contactName: t(contactName),
+      phone: t(phone),
+      email: t(email),
+      notes: t(notes),
+    };
+    const owner = canPickOwner && ownerId ? ownerId : undefined;
+
+    setSaving(true);
+    try {
+      let res;
+      let createdPlan: PlanOption | null = null;
+      if (isNew) {
+        res = await api("POST", "/api/prospect-plans", {
+          name: planName.trim(),
+          areaName: t(planArea),
+          startDate: bakuToInstant(startDate),
+          endDate: bakuToInstant(endDate),
+          ownerId: owner,
+          buildings: [{ ...building, dueDate: dueValue ? bakuToInstant(dueValue) : undefined }],
+        });
+      } else {
+        res = await api("POST", "/api/prospects", {
+          ...building,
+          dueDate: dueValue || undefined,
+          planId: selectedPlan ? selectedPlan.id : undefined,
+          ownerId: owner,
+        });
+      }
+
+      if (!res.ok) {
+        const message = failureMessage(res, "Could not save the building. Please try again.");
+        if (res.status === 409) {
+          setErrors({ buildingName: "Already on your list." });
+          setFormError(message);
+        } else {
+          setFormError(message);
+        }
+        return;
+      }
+
+      if (isNew) {
+        const id = res.body?.id;
+        if (typeof id === "string") {
+          createdPlan = {
+            id,
+            name: planName.trim(),
+            areaName: t(planArea) ?? null,
+            endDate,
+          };
+        }
+      }
+
+      const w = res.body?.warnings;
+      const returned = Array.isArray(w) ? (w as ProspectWarning[]) : [];
+      router.refresh();
+
+      if (addAnother) {
+        if (createdPlan) {
+          // The plan now exists: later rows join it instead of creating it again.
+          setLocalPlans((p) => [...p, createdPlan!]);
+          setPlanChoice(createdPlan.id);
+          setArea(areaValue);
+          setDue(dueValue || null);
+        }
+        resetBuilding();
+        setWarnings(returned);
+        nameRef.current?.focus();
+        return;
+      }
+      toast.success("Building planned.");
+      resetAll();
+      setOpen(false);
+    } catch {
+      setFormError("Could not save the building. Please try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (!o) resetAll();
+      }}
+    >
+      <DialogTrigger
+        render={
+          <Button size="sm">
+            <Plus className="mr-1.5 h-4 w-4" />
+            Plan buildings
+          </Button>
+        }
+      />
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Plan buildings</DialogTitle>
+        </DialogHeader>
+        <form
+          id={FORM_ID}
+          noValidate
+          className="space-y-4 pt-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit(false);
+          }}
+        >
+          {canPickOwner && (
+            <div className="space-y-1.5">
+              <Label htmlFor="pb-owner">
+                Owner {role === "SUPER_ADMIN" && <span className="text-destructive">*</span>}
+              </Label>
+              <Select
+                items={ownerItems}
+                value={ownerId}
+                onValueChange={(v) => {
+                  setOwnerId(v ?? "");
+                  clearError("owner");
+                }}
+              >
+                <SelectTrigger id="pb-owner" className="w-full" aria-invalid={!!errors.owner}>
+                  <SelectValue placeholder={role === "SUPER_ADMIN" ? "Select an owner" : "Me"} />
+                </SelectTrigger>
+                <SelectContent>
+                  {owners.map((o) => (
+                    <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <FieldError message={errors.owner} />
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <Label htmlFor="pb-plan">Plan</Label>
+            <Select
+              items={planItems}
+              value={planChoice}
+              onValueChange={(v) => {
+                setPlanChoice(v ?? NONE);
+                setArea(null);
+                setDue(null);
+              }}
+            >
+              <SelectTrigger id="pb-plan" className="w-full">
+                <SelectValue placeholder="None" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NONE}>None</SelectItem>
+                {localPlans.map((p) => (
+                  <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
+                ))}
+                <SelectItem value={NEW}>+ New plan</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {isNew && (
+            <div className="space-y-3 rounded-lg border border-border p-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="pb-plan-name">
+                  Plan name <span className="text-destructive">*</span>
+                </Label>
+                <Input
+                  id="pb-plan-name"
+                  maxLength={120}
+                  placeholder="e.g. Bayil trip"
+                  value={planName}
+                  aria-invalid={!!errors.planName}
+                  onChange={(e) => {
+                    setPlanName(e.target.value);
+                    clearError("planName");
+                  }}
+                />
+                <FieldError message={errors.planName} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="pb-plan-area">Area you will be going to</Label>
+                <Input
+                  id="pb-plan-area"
+                  maxLength={60}
+                  placeholder="e.g. Bayil"
+                  value={planArea}
+                  onChange={(e) => setPlanArea(e.target.value)}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="pb-plan-from">
+                    From <span className="text-destructive">*</span>
+                  </Label>
+                  <Input
+                    id="pb-plan-from"
+                    type="date"
+                    value={startDate}
+                    aria-invalid={!!errors.startDate}
+                    onChange={(e) => {
+                      setStartDate(e.target.value);
+                      clearError("startDate");
+                      clearError("endDate");
+                    }}
+                  />
+                  <FieldError message={errors.startDate} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="pb-plan-to">
+                    To <span className="text-destructive">*</span>
+                  </Label>
+                  <Input
+                    id="pb-plan-to"
+                    type="date"
+                    value={endDate}
+                    aria-invalid={!!errors.endDate}
+                    onChange={(e) => {
+                      setEndDate(e.target.value);
+                      clearError("endDate");
+                    }}
+                  />
+                  <FieldError message={errors.endDate} />
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <Label htmlFor="pb-name">
+              Building name <span className="text-destructive">*</span>
+            </Label>
+            <Input
+              id="pb-name"
+              ref={nameRef}
+              maxLength={120}
+              autoComplete="off"
+              value={name}
+              aria-invalid={!!errors.buildingName}
+              onChange={(e) => {
+                setName(e.target.value);
+                clearError("buildingName");
+              }}
+            />
+            <FieldError message={errors.buildingName} />
+          </div>
+
+          <AreaPicker options={areaOptions} value={areaValue} onSelect={setArea} />
+
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="pb-type">Type</Label>
+              <Select
+                items={typeItems}
+                value={buildingType}
+                onValueChange={(v) => setBuildingType(v ?? NO_TYPE)}
+              >
+                <SelectTrigger id="pb-type" className="w-full">
+                  <SelectValue placeholder="Not specified" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_TYPE}>Not specified</SelectItem>
+                  <SelectItem value="BUSINESS">Business</SelectItem>
+                  <SelectItem value="RESIDENTIAL">Residential</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="pb-due">Due date</Label>
+              <Input
+                id="pb-due"
+                type="date"
+                value={dueValue}
+                onChange={(e) => setDue(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="pb-street">Street</Label>
+            <Input id="pb-street" maxLength={200} value={street} onChange={(e) => setStreet(e.target.value)} />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="pb-address">Address / landmark</Label>
+            <Input id="pb-address" maxLength={200} value={address} onChange={(e) => setAddress(e.target.value)} />
+          </div>
+
+          <div>
+            <button
+              type="button"
+              aria-expanded={showMore}
+              aria-controls="pb-more"
+              onClick={() => setShowMore((s) => !s)}
+              className="flex items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground"
+            >
+              {showMore ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+              More details
+            </button>
+            {showMore && (
+              <div id="pb-more" className="mt-3 space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pb-floors">Floors</Label>
+                    <Input
+                      id="pb-floors"
+                      inputMode="numeric"
+                      value={floors}
+                      aria-invalid={!!errors.floors}
+                      onChange={(e) => {
+                        setFloors(e.target.value);
+                        clearError("floors");
+                      }}
+                    />
+                    <FieldError message={errors.floors} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pb-units">Units</Label>
+                    <Input
+                      id="pb-units"
+                      inputMode="numeric"
+                      value={units}
+                      aria-invalid={!!errors.units}
+                      onChange={(e) => {
+                        setUnits(e.target.value);
+                        clearError("units");
+                      }}
+                    />
+                    <FieldError message={errors.units} />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="pb-url">Source URL</Label>
+                  <Input id="pb-url" maxLength={500} value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="pb-contact">Contact name</Label>
+                  <Input id="pb-contact" maxLength={200} value={contactName} onChange={(e) => setContactName(e.target.value)} />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pb-phone">Phone</Label>
+                    <Input id="pb-phone" maxLength={40} value={phone} onChange={(e) => setPhone(e.target.value)} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pb-email">Email</Label>
+                    <Input id="pb-email" maxLength={200} value={email} onChange={(e) => setEmail(e.target.value)} />
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="pb-notes">Notes</Label>
+                  <Textarea id="pb-notes" maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {formError && (
+            <p role="alert" className="text-xs text-destructive">
+              {formError}
+            </p>
+          )}
+          {warnings.length > 0 && (
+            <ul role="status" className="space-y-0.5 text-xs text-muted-foreground">
+              {warnings.map((w, i) => (
+                <li key={i}>{warningText(w)}</li>
+              ))}
+            </ul>
+          )}
+        </form>
+        <DialogFooter className="pt-2">
+          <Button variant="outline" type="button" onClick={() => setOpen(false)}>
+            Cancel
+          </Button>
+          <Button variant="outline" type="button" onClick={() => void submit(true)}>
+            Save and add another
+          </Button>
+          <Button type="submit" form={FORM_ID}>
+            {saving ? "Saving…" : "Save"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

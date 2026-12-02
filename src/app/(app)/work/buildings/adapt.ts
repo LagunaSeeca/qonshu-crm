@@ -16,7 +16,9 @@ import type { ProspectAttempt, ProspectRow, ProspectWarning } from "./types";
 
 type When = string | Date;
 
-export type ServiceRowLike = Omit<ServiceRow, "lastAttemptAt" | "promotedAt" | "createdAt" | "updatedAt"> & {
+export type ServiceRowLike = Omit<ServiceRow, "lastAttemptAt" | "promotedAt" | "createdAt" | "updatedAt" | "dueDate" | "overdue"> & {
+  dueDate?: When | null;
+  overdue?: boolean;
   lastAttemptAt?: When | null;
   promotedAt?: When | null;
   createdAt?: When;
@@ -71,6 +73,14 @@ export function toClientRow(row: ServiceRowLike, attempts: AttemptLike[]): Prosp
     email: row.email,
     notes: row.notes,
     status: row.status,
+    buildingType: row.buildingType ?? null,
+    street: row.street ?? null,
+    floors: row.floors ?? null,
+    units: row.units ?? null,
+    sourceUrl: row.sourceUrl ?? null,
+    dueDate: row.dueDate ? toIso(row.dueDate) : null,
+    planId: row.planId ?? null,
+    planName: row.planName ?? null,
     lastAttempt: head ? { channel: head.channel, outcome: head.outcome, occurredAt: head.occurredAt } : null,
     attemptCount: row.attemptCount,
     promotedLeadId: row.promotedLeadId,

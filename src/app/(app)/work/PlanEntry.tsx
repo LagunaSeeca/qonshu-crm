@@ -27,15 +27,14 @@ import { bakuToInstant, bakuToday } from "@/lib/baku-time";
 type LeadOption = { id: string; title: string };
 type AccountOption = { id: string; name: string };
 
-// FOUR EXCLUSIVE TARGETS, one form. The segmented control is plain `aria-pressed` buttons (the
+// THREE EXCLUSIVE TARGETS, one form. The segmented control is plain `aria-pressed` buttons (the
 // Dashboard period group's pattern) rather than `Tabs`: these are not panels of a document, they
 // are one choice that changes which fields below are required, and a tablist would promise
 // arrow-key panel navigation this is not.
-type Mode = "LEAD" | "ACCOUNT" | "NEW_BUILDING" | "NONE";
+type Mode = "LEAD" | "ACCOUNT" | "NONE";
 const MODES: readonly { key: Mode; label: string }[] = [
   { key: "LEAD", label: "Lead" },
   { key: "ACCOUNT", label: "Building" },
-  { key: "NEW_BUILDING", label: "New building" },
   { key: "NONE", label: "No building" },
 ];
 
@@ -45,7 +44,7 @@ const defaultTitle = (m: Mode) => (m === "NONE" ? "" : "Meeting");
 
 const FORM_ID = "work-plan-entry-form";
 
-// THE 403 IS A REAL ANSWER, NOT A GLITCH. "New building" and "No building" create work that needs
+// THE 403 IS A REAL ANSWER, NOT A GLITCH. "No building" creates work that needs
 // an owning team, and a session with no team of its own (the production owner signs in AS the
 // super admin) is refused fail-closed by the API. Flattened into "Please try again." that produced
 // a retry loop with no explanation, so it is explained instead — using the server's own `message`
@@ -53,14 +52,12 @@ const FORM_ID = "work-plan-entry-form";
 const FORBIDDEN_FALLBACK: Record<Mode, string> = {
   LEAD: "You don't have permission to plan against that lead.",
   ACCOUNT: "You don't have permission to plan against that building.",
-  NEW_BUILDING:
-    "This needs an owning team and your session has none — a super admin must name the owner explicitly. Plan against an existing lead or building, or sign in as the person who will do the work.",
   NONE:
     "Your own time still has to belong to a team, and your session has none — a super admin must name the owner explicitly. Plan against an existing lead or building, or sign in as the person who will do the work.",
 };
 
 type Errors = Partial<Record<
-  "leadId" | "accountId" | "buildingName" | "contactName" | "title" | "date" | "from" | "to",
+  "leadId" | "accountId" | "title" | "date" | "from" | "to",
   string
 >>;
 
@@ -95,18 +92,12 @@ export function PlanEntry({
   const [mode, setMode] = useState<Mode>("LEAD");
   const [leadId, setLeadId] = useState("");
   const [accountId, setAccountId] = useState("");
-  const [buildingName, setBuildingName] = useState("");
-  const [contactName, setContactName] = useState("");
-  const [phone, setPhone] = useState("");
   const [title, setTitle] = useState(defaultTitle("LEAD"));
   const [date, setDate] = useState(() => bakuToday());
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [notes, setNotes] = useState("");
   const [errors, setErrors] = useState<Errors>({});
-  // The 409. NOT a toast: the building is held by another team and the person has to choose what
-  // to do about it, so the message stays on screen next to the field that caused it.
-  const [claimError, setClaimError] = useState<string | null>(null);
   // A refusal that belongs to the whole form rather than to one field — the 403 above. Kept on
   // screen next to the submit button, not toasted away: the person has to change WHAT they are
   // planning against, with the typed values still in front of them.
@@ -120,10 +111,6 @@ export function PlanEntry({
     const e: Errors = {};
     if (mode === "LEAD" && !leadId) e.leadId = "Select a lead.";
     if (mode === "ACCOUNT" && !accountId) e.accountId = "Select a building.";
-    if (mode === "NEW_BUILDING") {
-      if (!buildingName.trim()) e.buildingName = "Building name is required.";
-      if (!contactName.trim()) e.contactName = "Contact name is required.";
-    }
     const t = title.trim();
     if (!t) e.title = "Title is required.";
     else if (t.length > 120) e.title = "Title must be 120 characters or fewer.";
@@ -143,14 +130,12 @@ export function PlanEntry({
     setErrors((prev) => ({ ...prev, [field]: e[field] }));
   }
 
-  function changeMode(next: Mode, opts: { keepTitle?: boolean } = {}) {
+  function changeMode(next: Mode) {
     if (next === mode) return;
     // The title follows the mode only while it is still the mode's default, so a typed title is
-    // never thrown away. `keepTitle` is the 409 escape hatch: that route keeps date, time AND
-    // title, because the person already decided all three and only the building fell through.
-    if (!opts.keepTitle) setTitle((t) => (t === defaultTitle(mode) ? defaultTitle(next) : t));
+    // never thrown away.
+    setTitle((t) => (t === defaultTitle(mode) ? defaultTitle(next) : t));
     setMode(next);
-    setClaimError(null);
     setSaveError(null);
     setErrors({});
   }
@@ -159,16 +144,12 @@ export function PlanEntry({
     setMode("LEAD");
     setLeadId("");
     setAccountId("");
-    setBuildingName("");
-    setContactName("");
-    setPhone("");
     setTitle(defaultTitle("LEAD"));
     setDate(bakuToday());
     setFrom("");
     setTo("");
     setNotes("");
     setErrors({});
-    setClaimError(null);
     setSaveError(null);
   }
 
@@ -179,22 +160,13 @@ export function PlanEntry({
     if (Object.keys(found).length > 0) return;
 
     setSaving(true);
-    setClaimError(null);
     setSaveError(null);
     try {
       const body = {
         mode,
         leadId: mode === "LEAD" ? leadId : undefined,
         accountId: mode === "ACCOUNT" ? accountId : undefined,
-        newBuilding:
-          mode === "NEW_BUILDING"
-            ? {
-                name: buildingName.trim(),
-                contactName: contactName.trim(),
-                phone: phone.trim() || undefined,
-              }
-            : undefined,
-        // A block of one's own time is a dated to-do, not a meeting; the other three modes put
+        // A block of one's own time is a dated to-do, not a meeting; the other two modes put
         // someone in a room. Both carry a start and an end either way.
         kind: mode === "NONE" ? "TASK" : "MEETING",
         title: title.trim(),
@@ -220,10 +192,7 @@ export function PlanEntry({
           typeof data?.message === "string" && data.message
             ? data.message
             : "This building is already being worked by another team.";
-        // Only the new-building path can be refused for a claim (work-plan.ts), and the panel
-        // lives under that field. A 409 from anywhere else has no field to sit beside.
-        if (mode === "NEW_BUILDING") setClaimError(message);
-        else toast.error(message);
+        toast.error(message);
         return;
       }
       if (!res.ok) {
@@ -240,20 +209,7 @@ export function PlanEntry({
         return;
       }
 
-      const data = await res.json().catch(() => null);
-      if (mode === "NEW_BUILDING" && data?.attachedTo === "ACCOUNT") {
-        // Not a failure and not quite what was asked for: the building is already a partner
-        // account, so the entry went there and no new lead was created. `info`, not `success`.
-        const acctId: string | undefined = data?.entry?.accountId;
-        toast.info(
-          `${data.targetName || "That building"} is already a partner account — planned on the account. No new lead was created.`,
-          acctId
-            ? { action: { label: "View account", onClick: () => router.push(`/accounts/${acctId}`) } }
-            : undefined,
-        );
-      } else {
-        toast.success("Planned.");
-      }
+      toast.success("Planned.");
       reset();
       setOpen(false);
       router.refresh();
@@ -349,75 +305,6 @@ export function PlanEntry({
                 </SelectContent>
               </Select>
               <FieldError id="pe-account-error" message={errors.accountId} />
-            </div>
-          )}
-
-          {mode === "NEW_BUILDING" && (
-            <div className="space-y-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="pe-building">
-                  Building name <span className="text-destructive">*</span>
-                </Label>
-                <Input
-                  id="pe-building"
-                  placeholder="e.g. Park Azure"
-                  value={buildingName}
-                  aria-invalid={!!errors.buildingName || !!claimError}
-                  aria-describedby={claimError ? "pe-building-claimed" : undefined}
-                  onChange={(e) => {
-                    setBuildingName(e.target.value);
-                    // The claim answer was about the OLD name, so it stops being true the moment
-                    // the name changes.
-                    setClaimError(null);
-                    setErrors((p) => ({ ...p, buildingName: undefined }));
-                  }}
-                  onBlur={() => revalidate("buildingName")}
-                />
-                <FieldError id="pe-building-error" message={errors.buildingName} />
-                {claimError && (
-                  <div
-                    id="pe-building-claimed"
-                    role="alert"
-                    className="rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200"
-                  >
-                    <p>{claimError}</p>
-                    <button
-                      type="button"
-                      className="mt-1.5 font-medium underline hover:no-underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 rounded"
-                      onClick={() => changeMode("NONE", { keepTitle: true })}
-                    >
-                      Plan without a building
-                    </button>
-                  </div>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <Label htmlFor="pe-contact">
-                    Contact name <span className="text-destructive">*</span>
-                  </Label>
-                  <Input
-                    id="pe-contact"
-                    value={contactName}
-                    aria-invalid={!!errors.contactName}
-                    onChange={(e) => {
-                      setContactName(e.target.value);
-                      setErrors((p) => ({ ...p, contactName: undefined }));
-                    }}
-                    onBlur={() => revalidate("contactName")}
-                  />
-                  <FieldError id="pe-contact-error" message={errors.contactName} />
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="pe-phone">Phone</Label>
-                  <Input
-                    id="pe-phone"
-                    type="tel"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                  />
-                </div>
-              </div>
             </div>
           )}
 

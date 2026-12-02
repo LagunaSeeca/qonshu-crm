@@ -1,3 +1,5 @@
+import { bakuToday } from "@/lib/baku-time";
+
 // THE /api/prospects WIRE CONTRACT, mirrored on the client.
 //
 // WHY THESE TYPES LIVE HERE AND NOT IN src/lib/tenant. The service and the route handlers are
@@ -73,6 +75,15 @@ export type ProspectRow = {
   email?: string | null;
   notes?: string | null;
   status?: string | null;
+  buildingType?: "BUSINESS" | "RESIDENTIAL" | null;
+  street?: string | null;
+  floors?: number | null;
+  units?: number | null;
+  sourceUrl?: string | null;
+  /** ISO instant: the END of the chosen Baku day. */
+  dueDate?: string | null;
+  planId?: string | null;
+  planName?: string | null;
   lastAttempt: { channel: OutreachChannel; outcome: OutreachOutcome; occurredAt: string } | null;
   attemptCount: number;
   /** Non-null once the row has become a lead. Promoted rows are hidden unless `?promoted=1`. */
@@ -200,4 +211,61 @@ export function warningText(w: ProspectWarning): string {
 /** A stable key for a list of warnings, which have no ids of their own. */
 export function warningKey(w: ProspectWarning, i: number): string {
   return `${w.kind}-${i}`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// DUE DATES
+// ---------------------------------------------------------------------------------------------
+
+export type DueBucket = "overdue" | "today" | "next7" | "later" | "done" | "none";
+
+export const DUE_BUCKET_LABELS: Record<DueBucket, string> = {
+  overdue: "Overdue",
+  today: "Today",
+  next7: "Next 7 days",
+  later: "Later",
+  done: "Past, attempted",
+  none: "No date",
+};
+
+/**
+ * Overdue = not promoted, due date passed, and NO attempt logged yet (an attempt clears it).
+ * `nowIso` is the server's one "now" for the render; this never reads the clock.
+ */
+export function isRowOverdue(r: Pick<ProspectRow, "promotedLeadId" | "dueDate" | "attemptCount">, nowIso: string): boolean {
+  if (r.promotedLeadId || !r.dueDate || r.attemptCount > 0) return false;
+  return new Date(r.dueDate).getTime() < new Date(nowIso).getTime();
+}
+
+export function dueBucket(r: ProspectRow, nowIso: string): DueBucket {
+  if (!r.dueDate) return "none";
+  if (isRowOverdue(r, nowIso)) return "overdue";
+  const now = new Date(nowIso);
+  const today = bakuToday(now);
+  const day = bakuToday(new Date(r.dueDate));
+  if (day === today) return "today";
+  if (day > today && day <= bakuToday(new Date(now.getTime() + 7 * 86_400_000))) return "next7";
+  // A past day with an attempt logged is no longer urgent.
+  return day > today ? "later" : "done";
+}
+
+/** Unpromoted rows that are overdue or due today: the Today tab's strip and the tab badge. */
+export function overdueCount(rows: ProspectRow[], nowIso: string): number {
+  return rows.filter((r) => isRowOverdue(r, nowIso)).length;
+}
+
+export function dueSoonRows(rows: ProspectRow[], nowIso: string): ProspectRow[] {
+  return rows
+    .filter((r) => {
+      if (r.promotedLeadId) return false;
+      const b = dueBucket(r, nowIso);
+      return b === "overdue" || b === "today";
+    })
+    .sort((a, b) => new Date(a.dueDate ?? 0).getTime() - new Date(b.dueDate ?? 0).getTime());
+}
+
+/** Derived row status for the Status filter. */
+export function rowStatus(r: ProspectRow): "planned" | "attempted" | "promoted" {
+  if (r.promotedLeadId) return "promoted";
+  return r.attemptCount > 0 ? "attempted" : "planned";
 }

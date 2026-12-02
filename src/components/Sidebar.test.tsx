@@ -110,15 +110,11 @@ describe("Sidebar", () => {
     expect(screen.queryByText("Settlements")).toBeNull();
     expect(screen.getByText("Service fees")).toBeInTheDocument();
   });
-  it("Prospects is offered to the tenant roles, and never to PARTNER_VIEWER or ONBOARDING", () => {
+  it("has no standalone Prospects entry — the register lives inside My Work", () => {
     for (const role of ["MEMBER", "COMPANY_ADMIN", "SUPER_ADMIN"] as const) {
       const { unmount } = render(<Sidebar role={role} />);
-      expect(screen.getByRole("link", { name: "Prospects" })).toHaveAttribute("href", "/prospects");
-      unmount();
-    }
-    for (const role of ["PARTNER_VIEWER", "ONBOARDING"] as const) {
-      const { unmount } = render(<Sidebar role={role} />);
       expect(screen.queryByText("Prospects")).toBeNull();
+      expect(screen.getByRole("link", { name: "My Work" })).toHaveAttribute("href", "/work");
       unmount();
     }
   });

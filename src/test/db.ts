@@ -38,6 +38,13 @@ export async function resetDb() {
   // row's whole visibility, so a dangling one would be work in nobody's scope), which means a
   // surviving plan entry blocks the deletion of its owner and of its team. Nothing cascades it in
   // except Company, which is deleted last.
+  // Prospects BEFORE user/team: ProspectAttempt cascades from Prospect, but Prospect and
+  // ProspectPlan hold their owner and team with RESTRICT, so a single leftover row makes the
+  // user.deleteMany() and team.deleteMany() below fail — in every LATER test file, not this one,
+  // which is the hardest kind of failure to trace back.
+  await testPrisma.prospectAttempt.deleteMany();
+  await testPrisma.prospect.deleteMany();
+  await testPrisma.prospectPlan.deleteMany();
   await testPrisma.planEntry.deleteMany();
   await testPrisma.task.deleteMany();
   await testPrisma.activity.deleteMany();

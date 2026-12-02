@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
-import { ProspectsView } from "./ProspectsView";
+import { BuildingsTab } from "./BuildingsTab";
+import { WorkTabs } from "./WorkTabs";
+import { DEFAULT_FILTERS, type Filters } from "./filters";
+import { overdueCount } from "./types";
 import type { ProspectRow } from "./types";
 
 const NOW = "2026-12-02T08:00:00.000Z";
@@ -14,11 +17,20 @@ function row(over: Partial<ProspectRow> = {}): ProspectRow {
   };
 }
 
-function view(rows: ProspectRow[], area = "", promoted = false) {
-  return render(<ProspectsView rows={rows} initialArea={area} initialShowPromoted={promoted} nowIso={NOW} />);
+const PLANS = [
+  { id: "plan1", name: "Bayil trip" },
+  { id: "plan2", name: "Yasamal trip" },
+];
+
+function view(rows: ProspectRow[], area = "", promoted = false, extra: Partial<Filters> = {}) {
+  const initialFilters: Filters = { ...DEFAULT_FILTERS, area, status: promoted ? "all" : "open", ...extra };
+  return render(<BuildingsTab rows={rows} plans={PLANS} nowIso={NOW} initialFilters={initialFilters} />);
 }
 
-describe("ProspectsView", () => {
+const PAST = "2026-12-01T19:59:00.000Z";
+const FUTURE = "2026-12-10T19:59:00.000Z";
+
+describe("BuildingsTab", () => {
   beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
   afterEach(() => vi.unstubAllGlobals());
 
@@ -40,7 +52,7 @@ describe("ProspectsView", () => {
     unmount();
     view([promoted], "Bayil", true);
     expect(screen.getAllByRole("link", { name: "Open lead" })[0]).toHaveAttribute("href", "/crm/lead9");
-    expect(screen.queryByText("Promote to lead")).toBeNull();
+    expect(screen.queryByText("Make qualified")).toBeNull();
   });
 
   it("search with no matches offers to clear it", () => {
@@ -98,5 +110,68 @@ describe("ProspectsView", () => {
     expect((input as HTMLInputElement).value).toBe("");
     expect(document.activeElement).toBe(input);
     expect(fetchMock.mock.calls[0][0]).toBe("/api/prospects");
+  });
+
+  it("filters narrow the list (search, due, type, status)", () => {
+    const rows = [
+      row({ id: "a", buildingName: "Alpha Tower", dueDate: PAST, buildingType: "BUSINESS" }),
+      row({ id: "b", buildingName: "Beta House", dueDate: FUTURE, buildingType: "RESIDENTIAL" }),
+      row({ id: "c", buildingName: "Gamma Plaza", attemptCount: 1, dueDate: PAST, buildingType: "BUSINESS" }),
+    ];
+    const { unmount } = view(rows, "", false, { due: "overdue" });
+    expect(screen.getAllByText("Alpha Tower").length).toBeGreaterThan(0);
+    // An attempt clears the overdue flag, so Gamma is not "overdue" even though its date passed.
+    expect(screen.queryByText("Gamma Plaza")).toBeNull();
+    expect(screen.queryByText("Beta House")).toBeNull();
+    unmount();
+    view(rows, "", false, { type: "RESIDENTIAL" });
+    expect(screen.getAllByText("Beta House").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Alpha Tower")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "zzz" } });
+    expect(screen.getByText("No buildings match your search")).toBeInTheDocument();
+  });
+
+  it("group by switches the section headers", () => {
+    const rows = [
+      row({ id: "a", buildingName: "Alpha", planId: "plan1", planName: "Bayil trip" }),
+      row({ id: "b", buildingName: "Beta", area: "Yasamal", areaKey: "yasamal", planId: "plan2", planName: "Yasamal trip" }),
+    ];
+    view(rows);
+    expect(screen.getByRole("button", { name: /^Bayil \(1\)/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+    expect(screen.getByRole("button", { name: /^Bayil trip \(1\)/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Bayil \(1\)/ })).toBeNull();
+    // Collapsing hides that group's rows.
+    fireEvent.click(screen.getByRole("button", { name: /^Bayil trip/ }));
+    expect(screen.queryByText("Alpha")).toBeNull();
+  });
+
+  it("Make qualified on a row opens the dialog, and the POST failure stays inline", async () => {
+    const fetchMock = vi.fn(async () => ({ ok: false, status: 400, json: async () => ({ message: "Contact name is needed." }) }) as Response);
+    vi.stubGlobal("fetch", fetchMock);
+    view([row({ contactName: "Aziz" })]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Make qualified" })[0]);
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+describe("overdue badge", () => {
+  it("counts only unpromoted past-due rows with no attempt", () => {
+    const rows = [
+      row({ id: "1", dueDate: PAST }),
+      row({ id: "2", dueDate: PAST, promotedLeadId: "L" }),
+      row({ id: "3", dueDate: PAST, attemptCount: 2 }),
+      row({ id: "4", dueDate: FUTURE }),
+      row({ id: "5", dueDate: null }),
+    ];
+    expect(overdueCount(rows, NOW)).toBe(1);
+  });
+
+  it("shows on the Buildings tab label only when there is something overdue", () => {
+    const { unmount } = render(<WorkTabs view="today" overdue={3} />);
+    expect(screen.getByRole("link", { name: /Buildings.*3 overdue/ })).toHaveAttribute("href", "/work?view=buildings");
+    unmount();
+    render(<WorkTabs view="buildings" overdue={0} />);
+    expect(screen.getByRole("link", { name: "Buildings" })).toHaveAttribute("aria-current", "page");
   });
 });

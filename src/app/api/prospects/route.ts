@@ -3,19 +3,20 @@ import { z } from "zod";
 import { prisma } from "@/db/client";
 import { getSessionUser } from "@/lib/auth/session";
 import { createProspect, listProspects } from "@/lib/tenant/prospects";
-import { Email, Phone } from "./schemas";
+import { Email, Phone, PlanningFields } from "./schemas";
 import { errorResponse, UnauthorizedError } from "@/lib/http";
 
 const optionalText = (max: number) => z.string().trim().max(max).nullish();
 
 const Create = z.object({
-  area: z.string().trim().min(1).max(60),
+  area: z.string().trim().max(60).nullish(),
   buildingName: z.string().trim().min(1).max(120),
   address: optionalText(200),
   contactName: optionalText(200),
   phone: Phone,
   email: Email,
   notes: optionalText(2000),
+  ...PlanningFields,
   ownerId: z.string().min(1).optional(),
 });
 

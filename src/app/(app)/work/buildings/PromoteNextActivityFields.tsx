@@ -24,7 +24,7 @@ import {
   type NextActivityErrors,
   type NextActivityFields,
   type NextActivityKind,
-} from "../crm/NextActivityDialog";
+} from "../../crm/NextActivityDialog";
 
 export function PromoteNextActivityFields({
   fields,

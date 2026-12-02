@@ -5,11 +5,11 @@ import { getSessionUser } from "@/lib/auth/session";
 import { planAccountMeeting, planFreeEntry, planLeadMeeting } from "@/lib/tenant/work-plan";
 import { errorResponse, UnauthorizedError } from "@/lib/http";
 
-// POST /api/work/plan — "book this on my calendar", from one body, four targets.
+// POST /api/work/plan — "book this on my calendar", from one body, three targets.
 //
 // NO NEW `Action` IN guards.ts. Each mode reuses the gate the thing it writes already has:
 //
-//   LEAD / NEW_BUILDING  leadScopeWhere, inside the service (it refuses PARTNER_VIEWER,
+//   LEAD                 leadScopeWhere, inside the service (it refuses PARTNER_VIEWER,
 //                        ONBOARDING and a session with no company before reading the body's ids)
 //   ACCOUNT              edit_accounts + accountScopeWhere, i.e. getWritableAccount's two halves
 //   NONE                 plan-entries.ts create, which resolves the owner through
@@ -40,21 +40,9 @@ const Activity = z.object({
 });
 
 const Body = z.object({
-  mode: z.enum(["LEAD", "ACCOUNT", "NEW_BUILDING", "NONE"]),
+  mode: z.enum(["LEAD", "ACCOUNT", "NONE"]),
   leadId: z.string().min(1).optional(),
   accountId: z.string().min(1).optional(),
-  newBuilding: z.object({
-    // The building name IS the claim identity (normalizeBuildingName of it), so a blank or
-    // whitespace-only name would claim the empty key — one claim shared by every unnamed building
-    // in the company.
-    name: z.string().trim().min(1).max(200),
-    // OPTIONAL, like the leads POST: planning a first visit to a building you have only driven
-    // past is the normal case, and the new lead lands in the team's first stage, which is not a
-    // flagged one. If an admin HAS flagged that first column, createLeadInTx refuses with
-    // `contact_required` before anything is written — lead, claim and meeting all or nothing.
-    contactName: z.string().trim().max(200).optional(),
-    phone: z.string().trim().max(40).optional(),
-  }).optional(),
 }).and(Activity).superRefine((b, ctx) => {
   // The time box must be a box. `dueAt` is the END, so an end at or before the start is not a
   // short meeting, it is a typo — and it would read as instantly overdue.
@@ -71,9 +59,6 @@ const Body = z.object({
   }
   if (b.mode === "ACCOUNT" && !b.accountId) {
     ctx.addIssue({ code: "custom", path: ["accountId"], message: "accountId is required for mode ACCOUNT" });
-  }
-  if (b.mode === "NEW_BUILDING" && !b.newBuilding) {
-    ctx.addIssue({ code: "custom", path: ["newBuilding"], message: "newBuilding is required for mode NEW_BUILDING" });
   }
 });
 
@@ -94,14 +79,7 @@ export async function POST(req: NextRequest) {
       b.mode === "NONE" ? await planFreeEntry(prisma, user, activity)
       : b.mode === "ACCOUNT" ? await planAccountMeeting(prisma, user, b.accountId!, activity)
       : await planLeadMeeting(prisma, user, {
-          leadId: b.mode === "LEAD" ? b.leadId : undefined,
-          // `?? ""` only to satisfy work-plan.ts's NewBuildingInput, which still types
-          // contactName as a required string (that file is owned elsewhere). Harmless: the empty
-          // string is blank by the service's trim rule, so it normalizes to NULL on the row and
-          // counts as missing for the requiresContact check — identical to passing undefined.
-          newBuilding: b.mode === "NEW_BUILDING" && b.newBuilding
-            ? { ...b.newBuilding, contactName: b.newBuilding.contactName ?? "" }
-            : undefined,
+          leadId: b.leadId,
           activity,
         });
 

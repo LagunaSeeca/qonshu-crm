@@ -22,10 +22,10 @@ import type { Role } from "@prisma/client";
 // Partner logins are read-only and tied to exactly one account — everywhere else in the
 // tenant app (CRM, accounts, reports, users…) is off-limits and bounces to /analytics.
 // /profile is the one exception: changing their own password is the only write a partner may perform.
-// /prospects is DELIBERATELY ABSENT from both lists below: it is the sales planning register and
+// /work (My Work, which hosts the buildings register) is DELIBERATELY ABSENT from both lists below: it is the sales planning register and
 // resolves its scope through leadScopeWhere, which throws for both roles. These are allow-lists, so
 // omission IS the redirect (partner -> /analytics, onboarding -> /onboarding); route-gates.test.ts
-// pins it, and /prospects must stay in the middleware matcher or the gate never runs for it.
+// pins it, and /work must stay in the middleware matcher or the gate never runs for it.
 export const PARTNER_ALLOWED_PREFIXES = ["/analytics", "/settlements", "/service-fees", "/profile"] as const;
 
 // Activation staff. /onboarding is the queue of buildings mid-activation (their whole job),

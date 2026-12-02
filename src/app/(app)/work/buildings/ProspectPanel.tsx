@@ -319,7 +319,7 @@ export function ProspectPanel({
             {!promoted && (
               <div className="mt-auto space-y-2 border-t border-border pt-3">
                 <Button type="button" className="w-full" onClick={() => onPromote(row.id)}>
-                  Promote to lead
+                  Make qualified
                 </Button>
                 {confirmDelete ? (
                   <div className="flex items-center gap-2">

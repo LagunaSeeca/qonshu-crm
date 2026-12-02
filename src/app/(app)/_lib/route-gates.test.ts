@@ -87,12 +87,12 @@ describe("redirectForRole", () => {
     expect(redirectForRole("PARTNER_VIEWER", "/onboarding")).toBe("/analytics");
     expect(redirectForRole("ONBOARDING", "/analytics")).toBe("/onboarding");
   });
-  it("/prospects bounces both restricted roles and lets the tenant roles through", () => {
-    expect(redirectForRole("PARTNER_VIEWER", "/prospects")).toBe("/analytics");
-    expect(redirectForRole("ONBOARDING", "/prospects")).toBe("/onboarding");
-    expect(redirectForRole("ONBOARDING", "/prospects/anything")).toBe("/onboarding");
+  it("/work bounces both restricted roles and lets the tenant roles through", () => {
+    expect(redirectForRole("PARTNER_VIEWER", "/work")).toBe("/analytics");
+    expect(redirectForRole("ONBOARDING", "/work")).toBe("/onboarding");
+    expect(redirectForRole("ONBOARDING", "/work/anything")).toBe("/onboarding");
     for (const role of ["SUPER_ADMIN", "COMPANY_ADMIN", "MEMBER"] as const) {
-      expect(redirectForRole(role, "/prospects")).toBeNull();
+      expect(redirectForRole(role, "/work")).toBeNull();
     }
   });
 });

@@ -21,6 +21,20 @@ vi.mock("@/lib/auth/session", () => ({
 }));
 vi.mock("@/lib/tenant/leads", () => ({ listLeads: async () => [] }));
 vi.mock("@/lib/tenant/accounts", () => ({ listAccounts: async () => [] }));
+vi.mock("@/lib/tenant/prospect-plans", () => ({ listPlans: async () => [] }));
+// SIX overdue-looking rows would prove the cap; the fixture is built inside the factory (hoisting).
+vi.mock("@/lib/tenant/prospects", () => {
+  const past = new Date(Date.now() - 3 * 86400000);
+  const mk = (i: number, over: Record<string, unknown> = {}) => ({
+    id: `p${i}`, area: "Bayil", areaKey: "bayil", buildingName: `Building ${i}`, address: null,
+    contactName: null, phone: null, email: null, notes: null, status: "Planned", attemptCount: 0,
+    promotedLeadId: null, promotedAt: null, warnings: [], buildingType: null, street: null,
+    floors: null, units: null, sourceUrl: null, dueDate: past, planId: null, planName: null, ...over,
+  });
+  const prospects = [1, 2, 3, 4, 5, 6].map((i) => mk(i)).concat([mk(7, { promotedLeadId: "L" }), mk(8, { attemptCount: 1 })]);
+  return { listProspects: async () => [{ areaKey: "bayil", area: "Bayil", prospects }] };
+});
+vi.mock("./buildings/PlanBuildings", () => ({ PlanBuildings: () => null }));
 vi.mock("../_lib/pickers", () => ({ loadTeams: async () => [], loadOwnerOptions: async () => [] }));
 // The two dialogs are client components with their own tests; they contribute nothing to what is
 // being asserted here and both would open portals.
@@ -82,5 +96,14 @@ describe("My Work page", () => {
     expect(
       screen.getByRole("checkbox", { name: "Mark done: Meeting — Park Azure" }),
     ).toBeInTheDocument();
+  });
+
+  it("Buildings to contact lists at most 5 rows and the tab badge counts only unpromoted, unattempted past-due rows", async () => {
+    render(await WorkPage({ searchParams: Promise.resolve({}) }));
+    expect(screen.getByText("Buildings to contact")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View all" })).toHaveAttribute("href", "/work?view=buildings&due=overdue");
+    expect(screen.getAllByText(/^Building \d$/)).toHaveLength(5);
+    // Rows 1-6 are overdue; 7 is promoted and 8 has an attempt, so neither counts.
+    expect(screen.getByRole("link", { name: /Buildings.*6 overdue/ })).toBeInTheDocument();
   });
 });
