@@ -41,35 +41,40 @@ import { PERIODS, type PeriodType } from "../dashboard/DashboardView";
 import { CATEGORY_LABELS, CATEGORY_ORDER, CATEGORY_COLORS } from "@/lib/analytics/categories";
 import { formatMoney } from "@/lib/money";
 
-export type Totals = {
+// Usage figures every caller with view_usage_analytics gets.
+export type TotalsUsage = {
   accounts: number;
   appUsers: number;
   activeUsers: number;
   engagedUsers: number;
-  totalDebt: number;
   installs: number;
   iosInstalls: number;
   androidInstalls: number;
   loggedInUsers: number;
   activationRate: number;
+};
+// Money figures: present only for callers with view_money_analytics. Absent keys, never 0.
+export type TotalsMoney = {
+  totalDebt: number;
   paymentsCount: number;
   paymentsAmount: number;
   utilityCount: number;
   utilityAmount: number;
 };
+export type Totals = TotalsUsage & TotalsMoney;
 // The live Partner API reports per-method / per-category AMOUNTS only (no counts), so the
 // breakdowns carry amount alone — the bars are amount-scaled anyway.
 type MethodBreakdown = { method: string; amount: number };
 type CategoryBreakdown = { category: string; amount: number };
-type PartnerRow = {
+type PartnerRowUsage = {
   accountId: string;
   accountName: string;
   appUsers: number;
   installs: number;
   engagedUsers: number;
-  paymentsCount: number;
-  paymentsAmount: number;
 };
+type PartnerRowMoney = { paymentsCount: number; paymentsAmount: number };
+type PartnerRow = PartnerRowUsage & PartnerRowMoney;
 
 // One row per in-scope account describing whether its live fetch contributed to the totals
 // or was skipped (and why). Mirrors AccountFetchStatus in lib/tenant/company-analytics.ts;
@@ -81,16 +86,24 @@ type AccountFetchStatus = {
   reason?: "not_configured" | "duplicate_partner" | "invalid_key" | "unknown_partner" | "unavailable" | "error";
 };
 
-export type CompanyAnalyticsData = {
-  totals: Totals;
-  byMethod: MethodBreakdown[];
-  byCategory: CategoryBreakdown[];
-  partners: PartnerRow[];
+type AnalyticsBase = {
   // Per-account fan-out result: which accounts fed the numbers vs. were skipped.
   accountStatuses: AccountFetchStatus[];
   contributed: number;
   skipped: number;
 };
+export type CompanyAnalyticsFullData = AnalyticsBase & {
+  totals: Totals;
+  byMethod: MethodBreakdown[];
+  byCategory: CategoryBreakdown[];
+  partners: PartnerRow[];
+};
+// Money-free variant: no byMethod/byCategory keys, no money totals, no money partner columns.
+export type CompanyAnalyticsNoMoneyData = AnalyticsBase & {
+  totals: TotalsUsage;
+  partners: PartnerRowUsage[];
+};
+export type CompanyAnalyticsData = CompanyAnalyticsFullData | CompanyAnalyticsNoMoneyData;
 
 type AccountOption = { id: string; name: string };
 
@@ -243,11 +256,11 @@ function PartnerBars({ rows }: { rows: PartnerRow[] }) {
   );
 }
 
-function KpiGroup({ title, children }: { title: string; children: React.ReactNode }) {
+function KpiGroup({ title, children, cols = 4 }: { title: string; children: React.ReactNode; cols?: 3 | 4 }) {
   return (
     <section>
       <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">{title}</h2>
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">{children}</div>
+      <div className={cn("grid grid-cols-2 gap-4", cols === 3 ? "sm:grid-cols-3" : "sm:grid-cols-4")}>{children}</div>
     </section>
   );
 }
@@ -322,6 +335,8 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
   }
 
   const t = data.totals;
+  // Narrow once: money sections render only inside `money`; the money-free payload has no such keys.
+  const money = "byMethod" in data ? data : null;
   const accountItems: Record<string, string> = {
     ALL: "All companies",
     ...Object.fromEntries(accounts.map((a) => [a.id, a.name])),
@@ -400,7 +415,7 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
         skipped={data.skipped}
       />
       {/* KPI tiles */}
-      <KpiGroup title="Partners">
+      <KpiGroup title="Partners" cols={money ? 4 : 3}>
         <KpiTile label="Partner Accounts" value={t.accounts.toLocaleString()} icon={Building2} />
         <KpiTile
           label="App Users (active/total)"
@@ -408,7 +423,7 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
           icon={Users}
         />
         <KpiTile label="Users Engaged" value={t.engagedUsers.toLocaleString()} icon={UserCheck} />
-        <KpiTile label="Total Debt" value={formatMoney(t.totalDebt)} icon={Wallet} />
+        {money && <KpiTile label="Total Debt" value={formatMoney(money.totals.totalDebt)} icon={Wallet} />}
       </KpiGroup>
 
       <Card>
@@ -459,10 +474,12 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
         </CardContent>
       </Card>
 
+      {money && (
+        <>
       <KpiGroup title="Payments">
-        <KpiTile label="Payments" value={t.paymentsCount.toLocaleString()} icon={Receipt} />
-        <KpiTile label="Payments Amount" value={formatMoney(t.paymentsAmount)} icon={DollarSign} />
-        <KpiTile label="Utility Amount" value={formatMoney(t.utilityAmount)} icon={Zap} />
+        <KpiTile label="Payments" value={money.totals.paymentsCount.toLocaleString()} icon={Receipt} />
+        <KpiTile label="Payments Amount" value={formatMoney(money.totals.paymentsAmount)} icon={DollarSign} />
+        <KpiTile label="Utility Amount" value={formatMoney(money.totals.utilityAmount)} icon={Zap} />
       </KpiGroup>
 
       {/* Breakdowns */}
@@ -474,7 +491,7 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
           <CardContent className="pt-4">
             <BreakdownRows
               kind="method"
-              rows={data.byMethod.map((r) => ({ key: r.method, amount: r.amount }))}
+              rows={money.byMethod.map((r) => ({ key: r.method, amount: r.amount }))}
             />
           </CardContent>
         </Card>
@@ -485,7 +502,7 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
           <CardContent className="pt-4">
             <BreakdownRows
               kind="category"
-              rows={data.byCategory.map((r) => ({ key: r.category, amount: r.amount }))}
+              rows={money.byCategory.map((r) => ({ key: r.category, amount: r.amount }))}
             />
           </CardContent>
         </Card>
@@ -500,9 +517,11 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
           </CardTitle>
         </CardHeader>
         <CardContent className="pt-4">
-          <PartnerBars rows={data.partners} />
+          <PartnerBars rows={money.partners} />
         </CardContent>
       </Card>
+        </>
+      )}
 
       {/* Per-partner table */}
       <Card>
@@ -524,8 +543,12 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
                     <TableHead className="text-right font-semibold text-foreground">App Users</TableHead>
                     <TableHead className="text-right font-semibold text-foreground">Installs</TableHead>
                     <TableHead className="text-right font-semibold text-foreground">Engaged Users</TableHead>
-                    <TableHead className="text-right font-semibold text-foreground">Payments</TableHead>
-                    <TableHead className="text-right font-semibold text-foreground">Payments Amount</TableHead>
+                    {money && (
+                      <>
+                        <TableHead className="text-right font-semibold text-foreground">Payments</TableHead>
+                        <TableHead className="text-right font-semibold text-foreground">Payments Amount</TableHead>
+                      </>
+                    )}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -543,10 +566,14 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
                       <TableCell className="text-right tabular-nums">{p.appUsers.toLocaleString()}</TableCell>
                       <TableCell className="text-right tabular-nums">{p.installs.toLocaleString()}</TableCell>
                       <TableCell className="text-right tabular-nums">{p.engagedUsers.toLocaleString()}</TableCell>
-                      <TableCell className="text-right tabular-nums">{p.paymentsCount.toLocaleString()}</TableCell>
-                      <TableCell className="text-right tabular-nums font-medium">
-                        {formatMoney(p.paymentsAmount)}
-                      </TableCell>
+                      {money && "paymentsAmount" in p && (
+                        <>
+                          <TableCell className="text-right tabular-nums">{p.paymentsCount.toLocaleString()}</TableCell>
+                          <TableCell className="text-right tabular-nums font-medium">
+                            {formatMoney(p.paymentsAmount)}
+                          </TableCell>
+                        </>
+                      )}
                     </TableRow>
                   ))}
                 </TableBody>

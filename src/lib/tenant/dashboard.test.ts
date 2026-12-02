@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { testPrisma, resetDb } from "@/test/db";
-import { getDashboardStats } from "./dashboard";
+import { withMoney } from "@/test/narrow-money";
+import { getDashboardStats, hasFinance } from "./dashboard";
 import { fetchPartnerStats } from "@/lib/partner-api/client";
 import { makePartnerStats } from "@/test/partner-stats-fixture";
 import { makeTeam, makeUser, su, uniq, buildingKey, confirmedPartnerLink } from "@/test/fixtures";
@@ -215,7 +216,7 @@ describe("dashboard stats", () => {
       throw new Error(`unexpected partner key: ${partner}`);
     });
 
-    const s = await getDashboardStats(testPrisma, user, range);
+    const s = withMoney(await getDashboardStats(testPrisma, user, range), hasFinance, "dashboard stats");
     expect(s.partners.engagedUsers).toBe(2);
     expect(s.partners.paymentsAmount).toBe(35);
     expect(s.partners.appUsers).toBe(7);
@@ -252,7 +253,7 @@ describe("dashboard stats", () => {
       throw new Error("boom");
     });
 
-    const s = await getDashboardStats(testPrisma, user, range);
+    const s = withMoney(await getDashboardStats(testPrisma, user, range), hasFinance, "dashboard stats");
     expect(s.partners.paymentsAmount).toBe(42);
   });
 });

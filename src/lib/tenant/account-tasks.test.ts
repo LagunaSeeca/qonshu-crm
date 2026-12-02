@@ -83,8 +83,12 @@ describe("account tasks", () => {
 
   it("ticking a MEETING account task done writes exactly one MEETING AccountActivity, atomically", async () => {
     const { team, user, acc } = await setup();
+    // RELATIVE, not a fixed date — see the matching test in tasks.test.ts: the assertion below
+    // only means anything while startAt is in the future, so a hard-coded date time-bombs it.
+    const futureStart = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const futureEnd = new Date(futureStart.getTime() + 60 * 60 * 1000);
     const t = await addAccountTask(testPrisma, user, acc.id, {
-      title: "Quarterly review", kind: "MEETING", startAt: new Date("2026-12-02T09:00:00Z"), dueDate: new Date("2026-12-02T10:00:00Z"),
+      title: "Quarterly review", kind: "MEETING", startAt: futureStart, dueDate: futureEnd,
     });
     const before = new Date();
     expect((await toggleAccountTask(testPrisma, user, t.id, true)).done).toBe(true);
@@ -96,7 +100,7 @@ describe("account tasks", () => {
     expect(acts[0].authorId).toBe(user.id);
     // The COMPLETION MOMENT, not startAt (which is in the future here).
     expect(acts[0].occurredAt.getTime()).toBeGreaterThanOrEqual(before.getTime() - 1000);
-    expect(acts[0].occurredAt.getTime()).toBeLessThan(new Date("2026-12-02T09:00:00Z").getTime());
+    expect(acts[0].occurredAt.getTime()).toBeLessThan(futureStart.getTime());
   });
 
   it("un-ticking keeps the logged meeting, and re-ticking does not log a second one", async () => {

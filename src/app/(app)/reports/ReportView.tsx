@@ -23,8 +23,24 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { PERIODS, type PeriodType, type DashboardStats } from "../dashboard/DashboardView";
+import {
+  PERIODS,
+  type PeriodType,
+  type DashboardStats,
+  type DashboardStatsNoMoney,
+} from "../dashboard/DashboardView";
 import { formatMoney } from "@/lib/money";
+
+// A caller without `view_money_analytics` (a sales manager) gets rows with no payment columns at
+// all — the keys are absent, not zero, so a money figure cannot be rendered as a real "₼0".
+export type PartnerRowUsage = {
+  accountId: string;
+  accountName: string;
+  collected?: number;
+  transferred?: number;
+  owed?: number;
+  collectionMode?: "QONSHU" | "SELF";
+};
 
 export type PartnerRow = {
   accountId: string;
@@ -47,9 +63,21 @@ export type Report = {
   partnerRows: PartnerRow[];
 };
 
+// The money-free shape. Kept as its own type rather than making the money fields optional, so
+// reading one without narrowing is a compile error instead of an `undefined` rendered as money.
+export type ReportNoMoney = {
+  label: string;
+  scope: string;
+  accountName?: string;
+  kpis: DashboardStatsNoMoney;
+  partnerRows: PartnerRowUsage[];
+};
+
+export type ReportResult = Report | ReportNoMoney;
+
 type Account = { id: string; name: string };
 
-type Props = { accounts: Account[]; initialReport: Report };
+type Props = { accounts: Account[]; initialReport: ReportResult };
 
 function SummaryRow({
   label,
@@ -97,7 +125,7 @@ function buildQuery(period: PeriodType, from: string, to: string, accountId: str
 }
 
 export function ReportView({ accounts, initialReport }: Props) {
-  const [report, setReport] = useState<Report>(initialReport);
+  const [report, setReport] = useState<ReportResult>(initialReport);
   const [period, setPeriod] = useState<PeriodType>("MONTHLY");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
@@ -175,7 +203,12 @@ export function ReportView({ accounts, initialReport }: Props) {
   const rows = report.partnerRows;
   // Permission, not data: the service sends the cash columns for every row or for none. Keyed off
   // the report-level figure so header and body always agree on column count.
-  const showCash = k.finance.collected !== undefined;
+  // Narrow once, here, rather than testing capabilities in the markup. A property test is used
+  // instead of importing a guard from `src/lib/tenant` because that module is server-only and this
+  // is a client component. `money === null` means the caller has no `view_money_analytics`, so
+  // every money section below is omitted entirely — heading included.
+  const money = "finance" in k ? k : null;
+  const showCash = money?.finance.collected !== undefined;
   // A per-row cash figure is absent for TWO different reasons: the viewer may not see cash at all
   // (then showCash is false and the columns are gone), or Collected for that one partner could
   // not be retrieved from the partner API this request. Render the second case as "unknown" —
@@ -295,25 +328,30 @@ export function ReportView({ accounts, initialReport }: Props) {
                 value={`${k.partners.activeAppUsers.toLocaleString()}/${k.partners.appUsers.toLocaleString()}`}
               />
               <SummaryRow label="Users engaged" value={k.partners.engagedUsers.toLocaleString()} />
-              <SummaryRow label="Payments amount" value={formatMoney(k.partners.paymentsAmount)} />
+              {money && <SummaryRow label="Payments amount" value={formatMoney(money.partners.paymentsAmount)} />}
               <SummaryRow
                 label="App installs (iOS/Android)"
                 value={`${k.partners.appInstalls.toLocaleString()} (${k.partners.installsIos.toLocaleString()}/${k.partners.installsAndroid.toLocaleString()})`}
               />
             </div>
-            <div className="space-y-2">
-              <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Finance</h3>
-              {k.finance.collected !== undefined && <SummaryRow label="Collected (Qonshu-held)" value={formatMoney(k.finance.collected)} />}
-              {k.finance.selfCollected !== undefined && k.finance.selfCollected > 0 && (
-                <SummaryRow
-                  label="Collected by self-collecting buildings (separate; not included above)"
-                  value={formatMoney(k.finance.selfCollected)}
-                />
-              )}
-              {k.finance.transferred !== undefined && <SummaryRow label="Transferred" value={formatMoney(k.finance.transferred)} />}
-              {k.finance.owed !== undefined && <SummaryRow label="Owed" value={formatMoney(k.finance.owed)} emphasize />}
-              <SummaryRow label="Service fees outstanding" value={formatMoney(k.finance.serviceFeesOutstanding)} />
-            </div>
+            {/* The whole Finance block, heading included, is absent without money analytics.
+                Rendering the heading over nothing would read as "no revenue" rather than
+                "not shown to you". */}
+            {money && (
+              <div className="space-y-2">
+                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Finance</h3>
+                {money.finance.collected !== undefined && <SummaryRow label="Collected (Qonshu-held)" value={formatMoney(money.finance.collected)} />}
+                {money.finance.selfCollected !== undefined && money.finance.selfCollected > 0 && (
+                  <SummaryRow
+                    label="Collected by self-collecting buildings (separate; not included above)"
+                    value={formatMoney(money.finance.selfCollected)}
+                  />
+                )}
+                {money.finance.transferred !== undefined && <SummaryRow label="Transferred" value={formatMoney(money.finance.transferred)} />}
+                {money.finance.owed !== undefined && <SummaryRow label="Owed" value={formatMoney(money.finance.owed)} emphasize />}
+                <SummaryRow label="Service fees outstanding" value={formatMoney(money.finance.serviceFeesOutstanding)} />
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -335,8 +373,8 @@ export function ReportView({ accounts, initialReport }: Props) {
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
                     <TableHead className="font-semibold text-foreground">Partner</TableHead>
-                    <TableHead className="text-right font-semibold text-foreground">Payments</TableHead>
-                    <TableHead className="text-right font-semibold text-foreground">Payments Amount</TableHead>
+                    {money && <TableHead className="text-right font-semibold text-foreground">Payments</TableHead>}
+                    {money && <TableHead className="text-right font-semibold text-foreground">Payments Amount</TableHead>}
                     {showCash && <TableHead className="text-right font-semibold text-foreground">Collected (Qonshu-held)</TableHead>}
                     {showCash && <TableHead className="text-right font-semibold text-foreground">Transferred</TableHead>}
                     {showCash && <TableHead className="text-right font-semibold text-foreground">Owed</TableHead>}
@@ -351,8 +389,14 @@ export function ReportView({ accounts, initialReport }: Props) {
                           <Badge variant="secondary" className="ml-2 align-middle">Self-collecting</Badge>
                         )}
                       </TableCell>
-                      <TableCell className="text-right tabular-nums">{r.paymentsCount.toLocaleString()}</TableCell>
-                      <TableCell className="text-right tabular-nums">{formatMoney(r.paymentsAmount)}</TableCell>
+                      {/* Narrowed per row as well as per report: `paymentsCount` is simply not a
+                          key on a usage-only row, so this cannot render an invented 0. */}
+                      {"paymentsCount" in r && (
+                        <>
+                          <TableCell className="text-right tabular-nums">{r.paymentsCount.toLocaleString()}</TableCell>
+                          <TableCell className="text-right tabular-nums">{formatMoney(r.paymentsAmount)}</TableCell>
+                        </>
+                      )}
                       {showCash && (
                         <>
                           <TableCell className="text-right tabular-nums">{cash(r.collected)}</TableCell>

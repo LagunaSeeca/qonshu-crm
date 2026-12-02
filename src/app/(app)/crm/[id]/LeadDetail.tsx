@@ -46,7 +46,7 @@ type Member = { id: string; name: string };
 type Lead = {
   id: string;
   title: string;
-  contactName: string;
+  contactName: string | null;
   email: string | null;
   phone: string | null;
   companyName: string | null;
@@ -135,7 +135,7 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
 
   // Lead fields
   const [title, setTitle] = useState(lead.title);
-  const [contactName, setContactName] = useState(lead.contactName);
+  const [contactName, setContactName] = useState(lead.contactName ?? "");
   const [email, setEmail] = useState(lead.email ?? "");
   const [phone, setPhone] = useState(lead.phone ?? "");
   const [companyName, setCompanyName] = useState(lead.companyName ?? "");
@@ -410,7 +410,12 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
 
               <div className="space-y-1.5">
                 <Label htmlFor="contactName">Contact Name <span className="text-destructive">*</span></Label>
-                <Input id="contactName" value={contactName} onChange={(e) => setContactName(e.target.value)} required />
+                {/* NOT required here: a contact name is optional until the lead enters a stage
+                    flagged `requiresContact`, where the server enforces it and the move dialog
+                    collects it. Demanding it on every edit would block a legitimate early-stage
+                    save, and would make the grandfathered leads (already past such a stage with
+                    an empty contact) unsaveable. */}
+                <Input id="contactName" value={contactName} onChange={(e) => setContactName(e.target.value)} />
               </div>
 
               <div className="grid grid-cols-2 gap-3">

@@ -21,7 +21,10 @@ export async function GET(req: NextRequest) {
   } catch (e) { return errorResponse(e); }
 }
 
-const Body = z.object({ name: z.string().min(1), type: z.enum(["OPEN", "WON", "LOST"]).optional(), probability: z.number().int().min(0).max(100).optional() });
+// `requiresContact`: "a lead must have a contact name and phone to sit in this column". Accepted
+// here and on PATCH under the same COMPANY_ADMIN gate as every other stage setting, and it is the
+// only switch for the rule — nothing infers it from the column's name.
+const Body = z.object({ name: z.string().min(1), type: z.enum(["OPEN", "WON", "LOST"]).optional(), probability: z.number().int().min(0).max(100).optional(), requiresContact: z.boolean().optional() });
 export async function POST(req: NextRequest) {
   try {
     const user = await getSessionUser();

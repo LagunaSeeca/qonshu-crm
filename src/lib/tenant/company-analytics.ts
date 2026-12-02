@@ -1,8 +1,9 @@
 import type { PrismaClient, Account } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
-import { assertCan, NotFoundError } from "@/lib/auth/guards";
+import { assertCan, can, NotFoundError } from "@/lib/auth/guards";
 import { listAccounts, getAccount } from "./accounts";
 import { fetchAllPayments, countUniquePayers, type AllPayments } from "./partner-payments";
+import { fetchPartnerStats } from "@/lib/partner-api/client";
 import { resolvePartnerCredentials, type PartnerCredentials } from "@/lib/partner-api/credentials";
 import {
   InvalidApiKeyError,
@@ -38,7 +39,7 @@ export type AccountFetchStatus = {
   reason?: AccountSkipReason;
 };
 
-type PartnerRow = {
+export type PartnerRow = {
   accountId: string;
   accountName: string;
   appUsers: number;
@@ -48,6 +49,108 @@ type PartnerRow = {
   paymentsAmount: number;
 };
 
+// ---------------------------------------------------------------------------------------------
+// THE TWO SHAPES THIS SERVICE RETURNS, AND WHY THE MONEY-FREE ONE IS A TYPE AND NOT A FLAG.
+//
+// A caller that holds `view_usage_analytics` but NOT `view_money_analytics` (today: MEMBER, the
+// sales manager) gets a DTO with every money key genuinely ABSENT — not 0, not null. A 0 still
+// leaks the shape and renders as "₼0", which a reader acts on, so the strip is enforced in the
+// TYPE as well as at runtime: the money keys are named once, in Pick, and the money-free mirrors
+// are derived with Omit, so a new money field cannot be added to one and forgotten in the other.
+// Same pattern as src/lib/tenant/account-objects.ts (UnitMoney / NormalizedUnitNoMoney).
+// ---------------------------------------------------------------------------------------------
+type Totals = {
+  accounts: number;
+  appUsers: number;
+  activeUsers: number;
+  uniquePayingUsers: number;
+  uniquePayingUsersPartial: boolean;
+  engagedUsers: number;
+  totalDebt: number;
+  installs: number;
+  iosInstalls: number;
+  androidInstalls: number;
+  loggedInUsers: number;
+  activationRate: number;
+  paymentsCount: number;
+  paymentsAmount: number;
+  utilityCount: number;
+  utilityAmount: number;
+};
+
+// `uniquePayingUsers` IS MONEY HERE even though it is a head count: it is computed from the
+// payment rows themselves (countUniquePayers over every CARD payment in the range), it is the
+// only figure on this page that needs them, and "unique PAYING users" is a payment fact about the
+// building. Dropping it is also what lets a money-free caller skip the payment paging entirely —
+// see `summaryOnly` below.
+export type CompanyTotalsMoney = Pick<
+  Totals,
+  | "totalDebt"
+  | "paymentsCount"
+  | "paymentsAmount"
+  | "utilityCount"
+  | "utilityAmount"
+  | "uniquePayingUsers"
+  | "uniquePayingUsersPartial"
+>;
+const MONEY_TOTAL_KEYS = [
+  "totalDebt",
+  "paymentsCount",
+  "paymentsAmount",
+  "utilityCount",
+  "utilityAmount",
+  "uniquePayingUsers",
+  "uniquePayingUsersPartial",
+] as const satisfies readonly (keyof CompanyTotalsMoney)[];
+
+export type PartnerRowMoney = Pick<PartnerRow, "paymentsCount" | "paymentsAmount">;
+const MONEY_PARTNER_KEYS = ["paymentsCount", "paymentsAmount"] as const satisfies readonly (keyof PartnerRowMoney)[];
+export type PartnerRowNoMoney = Omit<PartnerRow, keyof PartnerRowMoney>;
+
+// Per-ROW narrowing, for a consumer holding one row out of the `partners` array rather than the
+// whole DTO (the array itself is narrowed by `hasMoney` below). A property test, not a cast:
+// `paymentsAmount` is a PartnerRowMoney key, absent on the money-free row by construction.
+export function partnerRowHasMoney(r: PartnerRow | PartnerRowNoMoney): r is PartnerRow {
+  return "paymentsAmount" in r;
+}
+
+type MethodRow = { method: MethodKey; amount: number };
+type CategoryRow = { category: CategoryKey; amount: number };
+
+// Everything that is the same for both roles: which accounts contributed, which were skipped and
+// why, and the two Maps a second consumer reuses instead of re-paging the upstream. None of it is
+// a money figure.
+type AnalyticsBase = {
+  accountStatuses: AccountFetchStatus[];
+  contributed: number;
+  skipped: number;
+  paymentsByAccount: Map<string, PromiseSettledResult<AllPayments>> | null;
+  partialByAccount: Map<string, boolean>;
+};
+
+export type CompanyAnalyticsFull = AnalyticsBase & {
+  totals: Totals;
+  byMethod: MethodRow[];
+  byCategory: CategoryRow[];
+  partners: PartnerRow[];
+};
+
+// No `byMethod` / `byCategory` KEY AT ALL (both are pure amount breakdowns, so an empty array
+// would be a money table that happens to be empty), and the partner rows lose their two amount
+// columns.
+export type CompanyAnalyticsNoMoney = AnalyticsBase & {
+  totals: Omit<Totals, keyof CompanyTotalsMoney>;
+  partners: PartnerRowNoMoney[];
+};
+
+export type CompanyAnalytics = CompanyAnalyticsFull | CompanyAnalyticsNoMoney;
+
+// Runtime narrowing for the two consumers in this layer (dashboard.ts, reports.ts). A property
+// test, not a cast: the key is absent on the money-free shape by construction.
+export function hasMoney(a: CompanyAnalytics): a is CompanyAnalyticsFull {
+  return "totalDebt" in a.totals;
+}
+
 // Map a per-account failure to a stable, secret-free reason for the status list. Covers the
 // typed Partner API errors plus decrypt/zod-validation failures (the catch-all "error").
 function skipReason(err: unknown): AccountSkipReason {
@@ -55,6 +158,23 @@ function skipReason(err: unknown): AccountSkipReason {
   if (err instanceof UnknownPartnerError) return "unknown_partner";
   if (err instanceof PartnerApiUnavailableError) return "unavailable";
   return "error";
+}
+
+// Page 1 only, in the AllPayments shape so one code path aggregates both roles. `pageSize: 1`
+// because the rows are thrown away: the summary fields the usage figures come from are
+// range-wide, not page-scoped, so asking for 500 rows we never read is pure bandwidth. `payments`
+// is empty and `partial` is false BY CONSTRUCTION — nothing was paged, so nothing was truncated,
+// and `partial` only ever described payment-ROW detail, which this caller has none of.
+const SUMMARY_PAGE_SIZE = 1;
+async function summaryOnly(params: {
+  baseUrl?: string;
+  apiKey: string;
+  partner: string;
+  dateFrom: string;
+  dateTo: string;
+}): Promise<AllPayments> {
+  const summary = await fetchPartnerStats({ ...params, page: 1, pageSize: SUMMARY_PAGE_SIZE });
+  return { summary, payments: [], partial: false };
 }
 
 export async function getCompanyAnalytics(
@@ -66,16 +186,23 @@ export async function getCompanyAnalytics(
   // opt-in because the rows carry payer identity (user_id / user_name): only a caller that gates
   // detail on `view_payment_detail` may ask for them (today: getReport). Nothing is persisted.
   opts?: { accountId?: string; includePayments?: boolean },
-) {
-  // MONEY, AGGREGATED — total debt, payment counts and amounts, per-method and per-category amount
-  // breakdowns, summed across every building the caller can see. `view_financials` (everyone but
-  // ONBOARDING; MEMBER unchanged, since /analytics has always shown a member their own buildings).
+): Promise<CompanyAnalytics> {
+  // TWO GATES, AND THE SECOND ONE CHANGES THE RETURN TYPE.
+  //
+  // `view_usage_analytics` is the gate on the PAGE: app users, installs, activation, engagement,
+  // per-account rows. Everyone but ONBOARDING holds it, so a denied caller is still only the
+  // onboarding role (it is in neither action) — and view_financials is untouched elsewhere.
+  //
+  // `view_money_analytics` decides whether the MONEY half is assembled at all. A caller without
+  // it gets CompanyAnalyticsNoMoney: no totalDebt, no payment count/amount, no utility, no
+  // byMethod/byCategory, no per-partner amount, no distinct-payer count. Not zeroed — absent.
   //
   // Asserted FIRST, before any scope resolution or upstream fan-out: id-independent, so it is not a
   // 403/404 oracle, and a denied caller costs no network calls. This is also the gate the partner
   // portal and the dashboard inherit — getDashboardStats and getReport both route their partner
   // KPIs through this one function.
-  assertCan(user, "view_financials");
+  assertCan(user, "view_usage_analytics");
+  const withMoney = can(user, "view_money_analytics");
   // Scope resolution — same chokepoint rules as before: PARTNER_VIEWER is pinned to their own
   // account (a sentinel that matches nothing when unset → fail closed); admin/member may pass
   // an optional single-account filter, validated through getAccount so a foreign id 404s
@@ -135,20 +262,27 @@ export async function getCompanyAnalytics(
   // Fan out across every resolved account IN PARALLEL. allSettled keeps one account's rejection
   // (bad key / unknown partner / timeout / malformed body) from failing the batch, and preserves
   // order so settled[i] lines up with resolved[i].
+  //
+  // A MONEY-FREE CALLER PAGES NOTHING. fetchAllPayments chases up to MAX_PAGES (20) pages of
+  // payment rows per account, and the ONLY figure on this page that needs those rows is
+  // uniquePayingUsers — which is money and is therefore absent for this caller. Every usage
+  // figure comes from the page-1 summary, which covers the full range. So a member's fan-out is
+  // ONE request per account instead of up to twenty: strictly fewer upstream calls, never more.
   const settled = await Promise.allSettled(
-    resolved.map(({ creds }) =>
-      fetchAllPayments({
+    resolved.map(({ creds }) => {
+      const params = {
         baseUrl: creds.baseUrl,
         apiKey: creds.apiKey,
         partner: creds.partner,
         dateFrom,
         dateTo,
-      }),
-    ),
+      };
+      return withMoney ? fetchAllPayments(params) : summaryOnly(params);
+    }),
   );
 
   // Aggregators seeded to zero so an all-skipped company still yields a valid, empty page.
-  const totals = {
+  const totals: Totals = {
     accounts: 0,
     appUsers: 0,
     activeUsers: 0,
@@ -178,8 +312,14 @@ export async function getCompanyAnalytics(
   // Keyed by accountId and keeping the SETTLED result (rejections included) so a second consumer
   // reproduces this fan-out's outcome — successes, per-error reasons and `partial` alike —
   // without re-issuing a single upstream request. Null unless the caller asked for it.
+  //
+  // AND IT IS FORCED TO NULL FOR A MONEY-FREE CALLER, whatever they asked for. Its contract is
+  // "only a caller that gates detail on view_payment_detail may ask for them"; that roster is
+  // exactly view_money_analytics', so for anyone else there are no rows to hand over (the
+  // summary-only fan-out above fetched none) and the request can only be a mistake. Failing it
+  // closed here keeps that from becoming a leak if a future caller forgets the gate.
   const paymentsByAccount: Map<string, PromiseSettledResult<AllPayments>> | null =
-    opts?.includePayments ? new Map() : null;
+    opts?.includePayments && withMoney ? new Map() : null;
   // accountId -> "this account's payment paging was TRUNCATED" (a later page failed, or the page
   // cap was hit), straight off this fan-out. ALWAYS populated, unlike paymentsByAccount, because
   // it is NON-IDENTITY-BEARING BY CONSTRUCTION: an account id and a boolean, no payment row, no
@@ -249,18 +389,9 @@ export async function getCompanyAnalytics(
   totals.activationRate =
     totals.installs > 0 ? Math.round((totals.loggedInUsers / totals.installs) * 1000) / 10 : 0;
 
-  const byMethod = METHOD_ORDER.map((method) => ({ method, amount: methodAmounts[method] }));
-  const byCategory = CATEGORY_ORDER.map((category) => ({ category, amount: categoryAmounts[category] }));
-  partners.sort((a, b) => b.paymentsAmount - a.paymentsAmount);
-
   const contributed = totals.accounts;
   const skipped = statuses.filter((st) => st.status === "skipped").length;
-
-  return {
-    totals,
-    byMethod,
-    byCategory,
-    partners,
+  const base: AnalyticsBase = {
     accountStatuses: statuses,
     contributed,
     skipped,
@@ -271,6 +402,31 @@ export async function getCompanyAnalytics(
     // is a Map, so a server page must not put it straight into RSC props.
     partialByAccount,
   };
-}
 
-export type CompanyAnalytics = Awaited<ReturnType<typeof getCompanyAnalytics>>;
+  if (!withMoney) {
+    // The strip is a `delete` on a shallow copy, so the keys are genuinely ABSENT rather than
+    // present-and-undefined: `JSON.stringify` drops both, but a `"totalDebt" in totals` check —
+    // and `hasMoney` above — reads present-and-undefined as present.
+    const usageTotals = { ...totals } as Record<string, unknown>;
+    for (const k of MONEY_TOTAL_KEYS) delete usageTotals[k];
+    return {
+      ...base,
+      totals: usageTotals as Omit<Totals, keyof CompanyTotalsMoney>,
+      // SORTED BY appUsers, not by amount: the amount is gone, so the old comparator would have
+      // ordered every row by `undefined - undefined` (NaN) and left the table in fetch order.
+      partners: partners
+        .map((p) => {
+          const row = { ...p } as Record<string, unknown>;
+          for (const k of MONEY_PARTNER_KEYS) delete row[k];
+          return row as PartnerRowNoMoney;
+        })
+        .sort((a, b) => b.appUsers - a.appUsers),
+    };
+  }
+
+  const byMethod = METHOD_ORDER.map((method) => ({ method, amount: methodAmounts[method] }));
+  const byCategory = CATEGORY_ORDER.map((category) => ({ category, amount: categoryAmounts[category] }));
+  partners.sort((a, b) => b.paymentsAmount - a.paymentsAmount);
+
+  return { ...base, totals, byMethod, byCategory, partners };
+}

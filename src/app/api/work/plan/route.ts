@@ -48,7 +48,11 @@ const Body = z.object({
     // whitespace-only name would claim the empty key — one claim shared by every unnamed building
     // in the company.
     name: z.string().trim().min(1).max(200),
-    contactName: z.string().trim().min(1).max(200),
+    // OPTIONAL, like the leads POST: planning a first visit to a building you have only driven
+    // past is the normal case, and the new lead lands in the team's first stage, which is not a
+    // flagged one. If an admin HAS flagged that first column, createLeadInTx refuses with
+    // `contact_required` before anything is written — lead, claim and meeting all or nothing.
+    contactName: z.string().trim().max(200).optional(),
     phone: z.string().trim().max(40).optional(),
   }).optional(),
 }).and(Activity).superRefine((b, ctx) => {
@@ -91,7 +95,13 @@ export async function POST(req: NextRequest) {
       : b.mode === "ACCOUNT" ? await planAccountMeeting(prisma, user, b.accountId!, activity)
       : await planLeadMeeting(prisma, user, {
           leadId: b.mode === "LEAD" ? b.leadId : undefined,
-          newBuilding: b.mode === "NEW_BUILDING" ? b.newBuilding : undefined,
+          // `?? ""` only to satisfy work-plan.ts's NewBuildingInput, which still types
+          // contactName as a required string (that file is owned elsewhere). Harmless: the empty
+          // string is blank by the service's trim rule, so it normalizes to NULL on the row and
+          // counts as missing for the requiresContact check — identical to passing undefined.
+          newBuilding: b.mode === "NEW_BUILDING" && b.newBuilding
+            ? { ...b.newBuilding, contactName: b.newBuilding.contactName ?? "" }
+            : undefined,
           activity,
         });
 

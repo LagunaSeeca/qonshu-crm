@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { ForbiddenError, NotFoundError } from "@/lib/auth/guards";
 import { BuildingClaimedError } from "@/lib/tenant/building-claim";
 import { SelfCollectingError } from "@/lib/tenant/settlements";
-import { NextActivityRequiredError } from "@/lib/tenant/leads";
+import { ContactRequiredError, NextActivityRequiredError } from "@/lib/tenant/leads";
 export { ForbiddenError, NotFoundError };
 
 export class UnauthorizedError extends Error {}
@@ -34,6 +34,18 @@ export function errorResponse(e: unknown): NextResponse {
   // instead of showing a bare "forbidden" the caller's role does not actually warrant.
   if (e instanceof SelfCollectingError)
     return NextResponse.json({ error: e.reason, message: e.message }, { status: 422 });
+  // A stage that demands contact details, reached (or occupied) by a lead that has none: 400, and
+  // it NAMES THE MISSING FIELDS so the form can mark them instead of showing one opaque banner.
+  //
+  // HERE AND NOT IN A ROUTE. Four callers can raise this — leads POST, leads PATCH, the stage move
+  // and the planner's new-building path — and a mapping parked in one of them leaves the other
+  // three answering 500 for a request the client could have fixed. (That is not hypothetical: a
+  // recent fix had to move exactly this kind of mapping out of a route for exactly that reason.)
+  // Listed BEFORE the next-activity branch to mirror the order moveLeadStage checks them in.
+  if (e instanceof ContactRequiredError)
+    return NextResponse.json(
+      { error: "contact_required", message: e.message, fields: e.fields }, { status: 400 },
+    );
   // A move into an OPEN stage with no next activity: a request the client can fix, so 400 rather
   // than the 500 an unknown error class gets. Thrown by moveLeadStage before any write.
   if (e instanceof NextActivityRequiredError)

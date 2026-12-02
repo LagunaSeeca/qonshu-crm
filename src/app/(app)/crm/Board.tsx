@@ -19,7 +19,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import {
   LayoutGrid, List, Plus, Settings2, Phone, Clock, CalendarClock, CircleDashed,
-  AlertTriangle, User as UserIcon,
+  AlertTriangle, User as UserIcon, Lock, Contact,
 } from "lucide-react";
 import { fmtBaku } from "@/lib/baku-time";
 import {
@@ -29,18 +29,40 @@ import {
   NextActivityDialog,
   type NextActivityPayload,
 } from "./NextActivityDialog";
+import {
+  ContactDialog,
+  isMissingContact,
+  missingContactFields,
+  needsContactGate,
+  parseContactRefusal,
+  stageDemandsContact,
+  MissingContactBadge,
+  type ContactField,
+  type ContactPayload,
+} from "./ContactGate";
 
-type Stage = { id: string; name: string; probability: number; type: string };
+type Stage = {
+  id: string; name: string; probability: number; type: string;
+  /** This stage will not hold a lead with no contact name or phone. See ContactGate. */
+  requiresContact?: boolean;
+};
 type Lead = {
   id: string;
   title: string;
   stageId: string;
-  contactName: string;
+  // NULLABLE, like the column: Lead.contactName became optional when the contact gate moved the
+  // requirement from "always" to "in these stages".
+  contactName: string | null;
   priority?: string;
   phone?: string | null;
   ownerName?: string;
   lastActivityAt?: string | null;
   nextDate?: string | null;
+  // WHOSE lead this is. The CRM read is company-wide now, so a board carries other people's
+  // buildings and every card has to say who is in charge.
+  teamName?: string;
+  /** listLeadCards' per-row write-scope hint. A DRAWING hint: the server re-checks every move. */
+  canEdit?: boolean;
   // Both come from listLeadCards and are computed ON THE SERVER at read time, which is why the
   // card's overdue state needs neither a clock read during render nor a post-mount effect: there
   // is nothing for hydration to disagree about.
@@ -114,72 +136,128 @@ function NextStep({ lead }: { lead: Lead }) {
   );
 }
 
-function LeadCard({ lead, ghost = false }: { lead: Lead; ghost?: boolean }) {
-  // Drag only starts after a few px of pointer movement (see Board's PointerSensor
-  // activationConstraint), so a plain click still reaches the nested <Link> below and
-  // opens the lead — press-and-drag still moves the card between stages.
-  const { attributes, listeners, setNodeRef, transform } = useDraggable({ id: lead.id, data: { stageId: lead.stageId } });
+type CardBodyProps = {
+  lead: Lead;
+  ghost: boolean;
+  /** Set when the lead's current stage demands contact details it does not have. */
+  missing: ContactField[];
+};
+
+// Just the card. Deliberately knows nothing about dragging, so the owned and read-only wrappers
+// below cannot drift into looking different for any reason other than the lock itself.
+function LeadCardBody({ lead, ghost, missing }: CardBodyProps) {
+  const readOnly = lead.canEdit === false;
+  return (
+    <Card
+      data-ghost={ghost || undefined}
+      data-readonly={readOnly || undefined}
+      className={cn(
+        "mb-2 shadow-sm hover:shadow transition-shadow duration-150 border border-border",
+        // A colleague's card is visibly quieter but NOT faded: this is a card you are meant to be
+        // able to read — knowing a building is already being worked is the whole point of the
+        // company-wide board. Opacity would make the title the hardest part to read.
+        readOnly && "bg-muted/30",
+        // The pending-move preview: the card is already drawn in the target column, but
+        // dashed and faded says "not committed". No request has been sent at this point.
+        ghost && "opacity-50 border-dashed shadow-none",
+      )}
+    >
+      <CardContent className="p-3">
+        <div className="font-medium text-sm text-foreground leading-snug mb-1">{lead.title}</div>
+        {/* Contact + phone on one line — phone only when present. */}
+        <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-xs text-muted-foreground mb-2">
+          {lead.contactName ? (
+            <span className="inline-flex items-center gap-1 min-w-0">
+              <UserIcon className="size-3 shrink-0" />
+              <span className="truncate">{lead.contactName}</span>
+            </span>
+          ) : null}
+          {lead.phone && (
+            <span className="inline-flex items-center gap-1">
+              <Phone className="size-3 shrink-0" />
+              <span className="tabular-nums">{lead.phone}</span>
+            </span>
+          )}
+          {/* Grandfathered: already in a stage that now demands contact details. */}
+          <MissingContactBadge fields={missing} />
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          {priorityBadge(lead.priority)}
+          {lead.ownerName && lead.ownerName !== "—" && (
+            <span className="text-[11px] text-muted-foreground truncate max-w-[55%] text-right">{lead.ownerName}</span>
+          )}
+        </div>
+        {/* Footer: what already happened, and what happens next. The next step is always
+            rendered — "No next step" is information too, and the row would otherwise vanish
+            exactly on the leads that need attention. */}
+        <div className="flex items-center gap-x-3 gap-y-1 flex-wrap mt-2 pt-2 border-t border-border/60 text-[11px] text-muted-foreground">
+          {lead.lastActivityAt && (
+            <span className="inline-flex items-center gap-1" title="Last activity">
+              <Clock className="size-3 shrink-0" />
+              {fmtDate(lead.lastActivityAt)}
+            </span>
+          )}
+          <NextStep lead={lead} />
+          {/* The expected CLOSE date, which is a different thing from the next activity — kept,
+              and now prefixed, because side by side the two were indistinguishable. */}
+          {lead.nextDate && (
+            <span className="inline-flex items-center gap-1" title="Expected close date">
+              Close {fmtDate(lead.nextDate)}
+            </span>
+          )}
+        </div>
+        {/* READ-ONLY FOOTER. Who to go and talk to, in one chip, in the slate badge style the
+            board already uses for "neutral fact". */}
+        {readOnly && (
+          <div className="mt-2">
+            <Badge
+              variant="outline"
+              className="gap-1 text-slate-600 border-slate-300 bg-slate-50 dark:text-slate-400 dark:border-slate-600 dark:bg-slate-900 text-[11px] font-medium max-w-full"
+            >
+              <Lock className="size-3 shrink-0" aria-hidden />
+              <span className="truncate">
+                Owned by {lead.ownerName ?? "—"}
+                {lead.teamName ? ` · Team ${lead.teamName}` : ""}
+              </span>
+            </Badge>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+// A lead this viewer owns (or administers): draggable.
+//
+// Drag only starts after a few px of pointer movement (see Board's PointerSensor
+// activationConstraint), so a plain click still reaches the nested <Link> and opens the lead —
+// press-and-drag still moves the card between stages.
+function DraggableLeadCard(props: CardBodyProps) {
+  const { attributes, listeners, setNodeRef, transform } = useDraggable({
+    id: props.lead.id,
+    data: { stageId: props.lead.stageId },
+  });
   const style = transform ? { transform: `translate(${transform.x}px, ${transform.y}px)`, zIndex: 50 } : undefined;
   return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      {...listeners}
-      {...attributes}
-      className="cursor-grab active:cursor-grabbing"
-    >
-      <Link href={`/crm/${lead.id}`} className="block">
-        <Card
-          data-ghost={ghost || undefined}
-          className={cn(
-            "mb-2 shadow-sm hover:shadow transition-shadow duration-150 border border-border",
-            // The pending-move preview: the card is already drawn in the target column, but
-            // dashed and faded says "not committed". No request has been sent at this point.
-            ghost && "opacity-50 border-dashed shadow-none",
-          )}
-        >
-          <CardContent className="p-3">
-            <div className="font-medium text-sm text-foreground leading-snug mb-1">{lead.title}</div>
-            {/* Contact + phone on one line — phone only when present. */}
-            <div className="flex items-center gap-x-2 gap-y-0.5 flex-wrap text-xs text-muted-foreground mb-2">
-              <span className="inline-flex items-center gap-1 min-w-0">
-                <UserIcon className="size-3 shrink-0" />
-                <span className="truncate">{lead.contactName}</span>
-              </span>
-              {lead.phone && (
-                <span className="inline-flex items-center gap-1">
-                  <Phone className="size-3 shrink-0" />
-                  <span className="tabular-nums">{lead.phone}</span>
-                </span>
-              )}
-            </div>
-            <div className="flex items-center justify-between gap-2">
-              {priorityBadge(lead.priority)}
-              {lead.ownerName && lead.ownerName !== "—" && (
-                <span className="text-[11px] text-muted-foreground truncate max-w-[55%] text-right">{lead.ownerName}</span>
-              )}
-            </div>
-            {/* Footer: what already happened, and what happens next. The next step is always
-                rendered — "No next step" is information too, and the row would otherwise vanish
-                exactly on the leads that need attention. */}
-            <div className="flex items-center gap-x-3 gap-y-1 flex-wrap mt-2 pt-2 border-t border-border/60 text-[11px] text-muted-foreground">
-              {lead.lastActivityAt && (
-                <span className="inline-flex items-center gap-1" title="Last activity">
-                  <Clock className="size-3 shrink-0" />
-                  {fmtDate(lead.lastActivityAt)}
-                </span>
-              )}
-              <NextStep lead={lead} />
-              {/* The expected CLOSE date, which is a different thing from the next activity — kept,
-                  and now prefixed, because side by side the two were indistinguishable. */}
-              {lead.nextDate && (
-                <span className="inline-flex items-center gap-1" title="Expected close date">
-                  Close {fmtDate(lead.nextDate)}
-                </span>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+    <div ref={setNodeRef} style={style} {...listeners} {...attributes} className="cursor-grab active:cursor-grabbing">
+      <Link href={`/crm/${props.lead.id}`} className="block">
+        <LeadCardBody {...props} />
+      </Link>
+    </div>
+  );
+}
+
+// A colleague's lead: NO useDraggable AT ALL.
+//
+// Not "draggable with a not-allowed cursor". A disabled-looking drag handle is a lie on a mouse
+// and invisible on a touch screen, where there is no cursor to change — the card would simply
+// come loose and snap back with no explanation. Attaching no listeners means the card behaves
+// exactly like what it is: a link you can read and open.
+function StaticLeadCard(props: CardBodyProps) {
+  return (
+    <div className="cursor-pointer">
+      <Link href={`/crm/${props.lead.id}`} className="block">
+        <LeadCardBody {...props} />
       </Link>
     </div>
   );
@@ -198,6 +276,7 @@ function Column({
   const { setNodeRef, isOver } = useDroppable({ id: stage.id });
   // Server-computed per lead, so summing here stays hydration-safe.
   const overdue = leads.reduce((n, l) => n + (l.overdueTasks ?? 0), 0);
+  const demandsContact = stageDemandsContact(stage);
   return (
     <div
       ref={setNodeRef}
@@ -205,7 +284,18 @@ function Column({
     >
       <div className="p-3 border-b border-border">
         <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold text-sm text-foreground">{stage.name}</span>
+          <span className="font-semibold text-sm text-foreground inline-flex items-center gap-1.5 min-w-0">
+            <span className="truncate">{stage.name}</span>
+            {/* Says WHY a drop here might be refused, before it is. */}
+            {demandsContact && (
+              <span
+                className="shrink-0"
+                title="Needs contact details: a lead cannot move here without a contact name and phone number."
+              >
+                <Contact className="size-3.5 text-muted-foreground" aria-label="Needs contact details" />
+              </span>
+            )}
+          </span>
           <span className="flex items-center gap-1.5">
             {overdue > 0 && (
               <span
@@ -224,9 +314,16 @@ function Column({
         </div>
       </div>
       <div className="p-3 min-h-[60px]">
-        {leads.map((l) => (
-          <LeadCard key={l.id} lead={l} ghost={l.id === ghostLeadId} />
-        ))}
+        {leads.map((l) => {
+          const props: CardBodyProps = {
+            lead: l,
+            ghost: l.id === ghostLeadId,
+            missing: demandsContact ? missingContactFields(l) : [],
+          };
+          return l.canEdit === false
+            ? <StaticLeadCard key={l.id} {...props} />
+            : <DraggableLeadCard key={l.id} {...props} />;
+        })}
         {leads.length === 0 && (
           <p className="text-xs text-muted-foreground text-center py-4">No leads yet</p>
         )}
@@ -260,29 +357,48 @@ export function moveResultToast(
   };
 }
 
+/** A failed move. `contactFields` present means the SERVER refused for want of contact details. */
+type MoveFailure = { message: string; contactFields?: ContactField[] };
+
 interface BoardProps {
   stages: Stage[];
   leads: Lead[];
   isAdmin?: boolean;
-  /** Where the "Stages" link goes; the owner passes one carrying the chosen `?teamId=`. */
+  /** Where the "Stages" link goes; carries the chosen `?teamId=`. */
   stagesHref?: string;
   searchQuery?: string;
+  /** Rendered in the toolbar. Server-built so the URL stays the single source of truth. */
+  teamSwitcher?: React.ReactNode;
+  mineChip?: React.ReactNode;
+  /** Shown above the columns — e.g. the "All teams" fallback note. */
+  note?: React.ReactNode;
 }
 
-export function Board({ stages, leads, isAdmin, stagesHref = "/crm/stages", searchQuery }: BoardProps) {
+export function Board({
+  stages, leads, isAdmin, stagesHref = "/crm/stages", searchQuery,
+  teamSwitcher, mineChip, note,
+}: BoardProps) {
   const router = useRouter();
   const [search, setSearch] = React.useState(searchQuery ?? "");
   // Require ~8px of pointer movement before a drag activates, so a plain click on a
   // card (which opens the lead via a nested <Link>) isn't swallowed as a drag start.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
 
+  // Contact details saved from the gate dialog in THIS session, before `router.refresh()` brings
+  // the server's copy back. Without it the gate would re-open on the very move it just unblocked.
+  const [contactPatch, setContactPatch] = React.useState<Record<string, { contactName: string; phone: string }>>({});
+  const patchedLeads = React.useMemo(
+    () => leads.map((l) => (contactPatch[l.id] ? { ...l, ...contactPatch[l.id] } : l)),
+    [leads, contactPatch],
+  );
+
   const filteredLeads = search
-    ? leads.filter(
+    ? patchedLeads.filter(
         (l) =>
           l.title.toLowerCase().includes(search.toLowerCase()) ||
-          l.contactName.toLowerCase().includes(search.toLowerCase())
+          (l.contactName ?? "").toLowerCase().includes(search.toLowerCase())
       )
-    : leads;
+    : patchedLeads;
 
   // A drop into an OPEN stage that is waiting on its next activity. Holding it in state instead of
   // firing the request is the whole design: nothing is written until the dialog is confirmed, so
@@ -291,26 +407,44 @@ export function Board({ stages, leads, isAdmin, stagesHref = "/crm/stages", sear
   const [submitting, setSubmitting] = React.useState(false);
   const [moveError, setMoveError] = React.useState<string | null>(null);
 
+  // THE CONTACT GATE, and it opens BEFORE `pendingMove` — a move refused after the follow-up was
+  // typed asks about the wrong thing. `activity` is set only on the stale-data path, where the
+  // server refused a move that already carried a confirmed follow-up: the move is then retried
+  // with it, so the typed values are not thrown away.
+  const [contactGate, setContactGate] = React.useState<{
+    leadId: string;
+    stage: Stage;
+    activity?: NextActivityPayload;
+    error?: string | null;
+    fields?: ContactField[];
+  } | null>(null);
+  const [savingContact, setSavingContact] = React.useState(false);
+
   // Posts the move and reports the outcome. `nextActivity` rides along in the SAME request as the
   // stage change: the server writes both in one transaction, so there is no window in which the
   // lead is in its new stage with nothing scheduled.
   //
-  // Returns the error to show inline, or null on success.
+  // Returns the failure to act on, or null on success.
   async function postMove(
     leadId: string,
     toStageId: string,
     nextActivity?: NextActivityPayload,
-  ): Promise<string | null> {
+  ): Promise<MoveFailure | null> {
     const res = await fetch(`/api/leads/${leadId}/move`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ toStageId, ...(nextActivity ? { nextActivity } : {}) }),
     });
     if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      // 400 contact_required: the client's `requiresContact` was stale (an admin ticked the box
+      // while this board was open). Re-routed into the contact dialog rather than reported as a
+      // failure, because it names something the user can fix in two fields.
+      const contact = parseContactRefusal(res.status, body);
+      if (contact) return { message: contact.message, contactFields: contact.fields };
       // 409 building_claimed carries a message only the server can write (it names who holds the
       // building), so it is surfaced verbatim rather than flattened into the generic retry text.
-      const body = (await res.json().catch(() => ({}))) as { message?: string };
-      return res.status === 409 && body?.message ? body.message : MOVE_FAILED_MESSAGE;
+      return { message: res.status === 409 && body?.message ? body.message : MOVE_FAILED_MESSAGE };
     }
     // Body is `{ lead, autoConverted }` — see moveResultToast above for why this matters for
     // Won moves specifically.
@@ -325,6 +459,29 @@ export function Board({ stages, leads, isAdmin, stagesHref = "/crm/stages", sear
     return null;
   }
 
+  /** Everything after the contact question is settled. */
+  async function continueMove(leadId: string, stage: Stage, activity?: NextActivityPayload) {
+    // An OPEN target still needs its follow-up, and the dialog has not been through yet.
+    if (!activity && stage.type !== "WON" && stage.type !== "LOST") {
+      setMoveError(null);
+      setPendingMove({ leadId, stage });
+      return;
+    }
+    const failure = await postMove(leadId, stage.id, activity);
+    if (failure?.contactFields) {
+      setPendingMove(null);
+      setContactGate({ leadId, stage, activity, error: failure.message, fields: failure.contactFields });
+      return;
+    }
+    if (failure) {
+      toast.error(failure.message);
+      return;
+    }
+    setPendingMove(null);
+    setMoveError(null);
+    router.refresh();
+  }
+
   async function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
     if (!over || active.id === over.id) return;
@@ -334,30 +491,57 @@ export function Board({ stages, leads, isAdmin, stagesHref = "/crm/stages", sear
     // it can never be equal and never catches this. Without this check, picking a card up and
     // changing your mind opened the un-skippable next-activity dialog, and confirming wrote a
     // "Moved from New to New" activity plus a task nobody asked for.
-    const current = leads.find((l) => l.id === leadId);
-    if (current?.stageId === toStageId) return;
+    const current = patchedLeads.find((l) => l.id === leadId);
+    if (!current || current.stageId === toStageId) return;
     const targetStage = stages.find((s) => s.id === toStageId);
-    // Won and Lost are terminal: the server ignores `nextActivity` for them, and there is nothing
-    // left to follow up. They keep the original fire-and-refresh path untouched.
-    if (targetStage && targetStage.type !== "WON" && targetStage.type !== "LOST") {
-      setMoveError(null);
-      setPendingMove({ leadId, stage: targetStage });
+    if (!targetStage) return;
+    // THE CONTACT GATE FIRST. Asking for a date and a title and then refusing the move over a
+    // missing phone number is the one ordering guaranteed to waste the typing.
+    if (needsContactGate(targetStage, current, current.canEdit !== false)) {
+      setContactGate({ leadId, stage: targetStage });
       return;
     }
-    const error = await postMove(leadId, toStageId);
-    if (error) toast.error(error);
-    router.refresh();
+    await continueMove(leadId, targetStage);
+  }
+
+  async function handleConfirmContact(contact: ContactPayload) {
+    if (!contactGate) return;
+    const { leadId, stage, activity } = contactGate;
+    setSavingContact(true);
+    const res = await fetch(`/api/leads/${leadId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ contactName: contact.contactName, phone: contact.phone, ...(contact.email ? { email: contact.email } : {}) }),
+    });
+    setSavingContact(false);
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      // Inline, with the typed values still on screen. The lead has NOT moved.
+      setContactGate({ ...contactGate, error: body?.message || "Couldn't save the contact details. Please try again.", fields: [] });
+      return;
+    }
+    setContactPatch((prev) => ({ ...prev, [leadId]: { contactName: contact.contactName, phone: contact.phone } }));
+    setContactGate(null);
+    await continueMove(leadId, stage, activity);
   }
 
   async function handleConfirmPendingMove(activity: NextActivityPayload) {
     if (!pendingMove) return;
     setSubmitting(true);
-    const error = await postMove(pendingMove.leadId, pendingMove.stage.id, activity);
+    const failure = await postMove(pendingMove.leadId, pendingMove.stage.id, activity);
     setSubmitting(false);
-    if (error) {
+    if (failure?.contactFields) {
+      // Stale `requiresContact`. The confirmed follow-up rides along so the move can be retried
+      // the moment the contact is saved — the typed date and title are not lost.
+      const { leadId, stage } = pendingMove;
+      setPendingMove(null);
+      setContactGate({ leadId, stage, activity, error: failure.message, fields: failure.contactFields });
+      return;
+    }
+    if (failure) {
       // The dialog stays open with the typed values, and the ghost card stays in the target column
       // until the user cancels or retries — the lead has NOT moved.
-      setMoveError(error);
+      setMoveError(failure.message);
       return;
     }
     setPendingMove(null);
@@ -366,12 +550,13 @@ export function Board({ stages, leads, isAdmin, stagesHref = "/crm/stages", sear
   }
 
   // Where the board thinks each lead sits right now. Exactly one lead can be overridden, and only
-  // while its dialog is open; `pendingMove` is cleared on cancel, so this collapses back by itself.
-  const displayedLeads = pendingMove
-    ? filteredLeads.map((l) =>
-        l.id === pendingMove.leadId ? { ...l, stageId: pendingMove.stage.id } : l,
-      )
+  // while one of its dialogs is open; both states are cleared on cancel, so this collapses back by
+  // itself.
+  const preview = pendingMove ?? contactGate;
+  const displayedLeads = preview
+    ? filteredLeads.map((l) => (l.id === preview.leadId ? { ...l, stageId: preview.stage.id } : l))
     : filteredLeads;
+  const gateLead = contactGate ? patchedLeads.find((l) => l.id === contactGate.leadId) : undefined;
 
   return (
     <div className="space-y-4">
@@ -391,6 +576,9 @@ export function Board({ stages, leads, isAdmin, stagesHref = "/crm/stages", sear
             List
           </Link>
         </div>
+
+        {mineChip}
+        {teamSwitcher}
 
         {/* Search */}
         <div className="flex-1 max-w-xs">
@@ -423,6 +611,8 @@ export function Board({ stages, leads, isAdmin, stagesHref = "/crm/stages", sear
         </div>
       </div>
 
+      {note}
+
       {/* Kanban columns */}
       <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
         <div className="flex gap-4 overflow-x-auto pb-4">
@@ -431,7 +621,7 @@ export function Board({ stages, leads, isAdmin, stagesHref = "/crm/stages", sear
               key={stage.id}
               stage={stage}
               leads={displayedLeads.filter((l) => l.stageId === stage.id)}
-              ghostLeadId={pendingMove?.stage.id === stage.id ? pendingMove.leadId : null}
+              ghostLeadId={preview?.stage.id === stage.id ? preview.leadId : null}
             />
           ))}
           {stages.length === 0 && (
@@ -447,9 +637,29 @@ export function Board({ stages, leads, isAdmin, stagesHref = "/crm/stages", sear
         </div>
       </DndContext>
 
+      {/* THE CONTACT GATE COMES FIRST, and while it is open the next-activity dialog stays
+          unmounted — two stacked dialogs would hide which question is actually being asked. */}
+      {contactGate && (
+        <ContactDialog
+          open
+          stageName={contactGate.stage.name}
+          lead={gateLead ?? {}}
+          submitting={savingContact}
+          error={contactGate.error}
+          errorFields={contactGate.fields}
+          onCancel={() => {
+            if (savingContact) return;
+            // Nothing was written: no PATCH, no move. The card snaps back on its own because the
+            // preview override goes with this state.
+            setContactGate(null);
+          }}
+          onConfirm={handleConfirmContact}
+        />
+      )}
+
       {/* Mounted only while a move is pending, which is also what keeps the dialog's clock reads
           (today, the default date) out of the server render. */}
-      {pendingMove && (
+      {pendingMove && !contactGate && (
         <NextActivityDialog
           open
           stageName={pendingMove.stage.name}
@@ -467,3 +677,7 @@ export function Board({ stages, leads, isAdmin, stagesHref = "/crm/stages", sear
     </div>
   );
 }
+
+// Re-exported so the list view and the lead page can mark the same grandfathered leads without
+// each importing the gate module separately.
+export { isMissingContact };

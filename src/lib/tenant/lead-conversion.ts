@@ -41,7 +41,10 @@ function accountDataFromLead(lead: Lead) {
     name: lead.companyName ?? lead.title,
     // The MANAGER is the person who sold it, not whoever clicked the button.
     accountManagerId: lead.ownerId,
-    primaryContactName: lead.contactName,
+    // `contactName` is nullable on a Lead (optional until a stage that requires it), while
+    // NewAccountData treats "absent" as undefined. Mapping null straight through would make the
+    // account's contact the string "null" or trip the type; collapse it to undefined instead.
+    primaryContactName: lead.contactName ?? undefined,
     primaryContactEmail: lead.email ?? undefined,
     primaryContactPhone: lead.phone ?? undefined,
     // Tells createAccount's claim guard that THIS lead's hold on the building is not a clash:

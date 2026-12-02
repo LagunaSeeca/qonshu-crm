@@ -197,20 +197,37 @@ export async function assertBuildingUnclaimed(tx: ClaimTx, args: ClaimArgs): Pro
   throw buildingClaimedError(holder, args.user, args.name?.trim() || args.key);
 }
 
-// What the caller is allowed to be told.
+// What the caller is allowed to be told. THE TWO RECORD KINDS NOW DIFFER, because exactly one of
+// the two read scopes was opened.
 //
-// A MEMBER who is not the holder gets the holder's NAME and TEAM and nothing else: no link, no
-// id, nothing from inside a record they cannot open. That is the point of the message — it
-// tells them whom to talk to without leaking another member's book. The holder themselves, a
-// team admin whose own team holds it, and a super admin all get a link, because for them the
-// record is already in scope and the next step is to open it.
+// LEAD HOLDERS — EVERY CRM USER GETS THE LINK. The CRM lead read scope is company-wide now
+// (leadReadScopeWhere in scope.ts): a colleague can already open /crm/<id> and see the header, the
+// person in charge, the team, the stage and the next activity. Withholding the link while the page
+// itself is readable protected nothing and made the 409 strictly less useful than the board it
+// sends you back to. So for a lead the link goes to everyone the message goes to.
+//
+// ACCOUNT HOLDERS — TODAY'S RULE, UNCHANGED. `accountScopeWhere` was NOT opened: accounts carry
+// residents' data, payments and settlements. A non-holder gets the holder's NAME and TEAM and
+// nothing else — no link, no id, nothing from inside a record they cannot open — which tells them
+// whom to talk to without leaking another team's book. Only the holder themselves, a team admin
+// whose own team holds it, and a super admin get the link, because for them the account IS in
+// scope and the next step is to open it.
+//
+// THE `inScope` MACHINERY STAYS. Only the LEAD half of the "do not reveal" concern went away; the
+// account half is the live rule and this is the only place that expresses it.
 function claimMessage(holder: Holder, user: SessionUser, display: string, isSelf: boolean): string {
+  // "A lead is readable by every CRM user" — so the link follows CRM READ ACCESS, not merely the
+  // record kind. The two roles leadReadScopeWhere refuses cannot open /crm at all, and neither can
+  // reach this function today (resolveAssignableOwner throws for both before any claim is read);
+  // naming them here is the fail-closed direction rather than a reachable branch.
+  const isLead =
+    holder.recordKind === "lead" && user.role !== "PARTNER_VIEWER" && user.role !== "ONBOARDING";
   const link = holder.recordKind === "lead" ? `/crm/${holder.recordId}` : `/accounts/${holder.recordId}`;
   if (isSelf) return `You already have this building — ${link}`;
   const base = `"${display}" is already registered to ${holder.holderName} (${holder.holderTeamName}). Ask your team admin to reassign it.`;
   const inScope =
     user.role === "SUPER_ADMIN" || (isAdmin(user) && !!user.teamId && user.teamId === holder.holderTeamId);
-  return inScope ? `${base} ${link}` : base;
+  return isLead || inScope ? `${base} ${link}` : base;
 }
 
 async function findLeadHolder(

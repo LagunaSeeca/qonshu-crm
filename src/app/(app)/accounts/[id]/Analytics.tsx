@@ -43,9 +43,8 @@ type RangeSel = { preset: RangePreset; from: string; to: string };
 // everything else is a typed, actionable message distinct from "no data for this range".
 type AnalyticsStatus = "ok" | "not-configured" | "invalid-key" | "unknown-partner" | "unavailable";
 
-type Kpis = {
-  activeUsers: number;
-  totalUsers: number;
+type KpisUsage = { activeUsers: number; totalUsers: number };
+type KpisMoney = {
   totalDebt: number;
   paymentsCount: number;
   paymentsAmount: number;
@@ -56,13 +55,21 @@ type MethodBreakdown = { method: string; amount: number };
 type CategoryBreakdown = { category: string; amount: number };
 type Installs = { total: number; ios: number; android: number; activated: number; activationRate: number };
 
-type AnalyticsData = {
+type AnalyticsFullData = {
   status?: AnalyticsStatus; // absent is treated as "ok" (e.g. test fixtures)
-  kpis: Kpis;
+  kpis: KpisUsage & KpisMoney;
   byMethod: MethodBreakdown[];
   byCategory: CategoryBreakdown[];
   installs: Installs;
 };
+// Money-free payload (view_usage_analytics without view_money_analytics): the money keys are
+// absent, not zero.
+type AnalyticsNoMoneyData = {
+  status?: AnalyticsStatus;
+  kpis: KpisUsage;
+  installs: Installs;
+};
+type AnalyticsData = AnalyticsFullData | AnalyticsNoMoneyData;
 
 type PaymentRow = {
   id: string;
@@ -86,6 +93,8 @@ type Props = {
   accountId: string;
   initialData?: AnalyticsData;
   isAdmin?: boolean;
+  /** `view_money_analytics`: gates the payment sections and the transactions fetch. */
+  canSeeMoney?: boolean;
 };
 
 const PRESETS: { key: RangePreset; label: string }[] = [
@@ -240,7 +249,7 @@ function StatusCard({ status }: { status: Exclude<AnalyticsStatus, "ok"> }) {
   );
 }
 
-export function Analytics({ accountId, initialData, isAdmin = false }: Props) {
+export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney = true }: Props) {
   const [data, setData] = useState<AnalyticsData | null>(initialData ?? null);
 
   const [preset, setPreset] = useState<RangePreset>("30D");
@@ -348,7 +357,7 @@ export function Analytics({ accountId, initialData, isAdmin = false }: Props) {
     // not synchronously, so the cascading-render warning doesn't apply here.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadAnalytics(currentRange);
-    void loadPayments(currentRange, 1);
+    if (canSeeMoney) void loadPayments(currentRange, 1);
     void loadSnapshots();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -360,7 +369,7 @@ export function Analytics({ accountId, initialData, isAdmin = false }: Props) {
     setPage(1);
     const r: RangeSel = { preset: p, from: "", to: "" };
     void loadAnalytics(r);
-    void loadPayments(r, 1);
+    if (canSeeMoney) void loadPayments(r, 1);
   }
 
   function handleCustomDate(which: "from" | "to", value: string) {
@@ -372,7 +381,7 @@ export function Analytics({ accountId, initialData, isAdmin = false }: Props) {
       setPage(1);
       const r: RangeSel = { preset, from: nextFrom, to: nextTo };
       void loadAnalytics(r);
-      void loadPayments(r, 1);
+      if (canSeeMoney) void loadPayments(r, 1);
     }
   }
 
@@ -390,14 +399,21 @@ export function Analytics({ accountId, initialData, isAdmin = false }: Props) {
 
   const status: AnalyticsStatus = data?.status ?? "ok";
 
+  // Money sections render only when the caller may see money AND the payload actually carries it.
+  const money = canSeeMoney && data && "byMethod" in data ? data : null;
+
   const kpiTiles = data
     ? [
         { label: "Active Users", value: data.kpis.activeUsers.toLocaleString(), icon: Users },
         { label: "Total Users", value: data.kpis.totalUsers.toLocaleString(), icon: UsersRound },
-        { label: "Total Debt", value: formatMoney(data.kpis.totalDebt), icon: Wallet },
-        { label: "Payments", value: data.kpis.paymentsCount.toLocaleString(), icon: Receipt },
-        { label: "Payments Amount", value: formatMoney(data.kpis.paymentsAmount), icon: DollarSign },
-        { label: "Utility Amount", value: formatMoney(data.kpis.utilityAmount), icon: Zap },
+        ...(money
+          ? [
+              { label: "Total Debt", value: formatMoney(money.kpis.totalDebt), icon: Wallet },
+              { label: "Payments", value: money.kpis.paymentsCount.toLocaleString(), icon: Receipt },
+              { label: "Payments Amount", value: formatMoney(money.kpis.paymentsAmount), icon: DollarSign },
+              { label: "Utility Amount", value: formatMoney(money.kpis.utilityAmount), icon: Zap },
+            ]
+          : []),
       ]
     : [];
 
@@ -491,7 +507,7 @@ export function Analytics({ accountId, initialData, isAdmin = false }: Props) {
       ) : (
         <>
           {/* KPI tiles */}
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+          <div className={money ? "grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6" : "grid grid-cols-2 gap-4 sm:max-w-md"}>
             {kpiTiles.map((t) => {
               const Icon = t.icon;
               return (
@@ -534,6 +550,8 @@ export function Analytics({ accountId, initialData, isAdmin = false }: Props) {
             </CardContent>
           </Card>
 
+          {money && (
+          <>
           {/* Breakdowns */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <Card>
@@ -543,7 +561,7 @@ export function Analytics({ accountId, initialData, isAdmin = false }: Props) {
               <CardContent className="pt-4">
                 <BreakdownRows
                   kind="method"
-                  rows={data.byMethod.map((r) => ({ key: r.method, amount: r.amount }))}
+                  rows={money.byMethod.map((r) => ({ key: r.method, amount: r.amount }))}
                 />
               </CardContent>
             </Card>
@@ -554,7 +572,7 @@ export function Analytics({ accountId, initialData, isAdmin = false }: Props) {
               <CardContent className="pt-4">
                 <BreakdownRows
                   kind="category"
-                  rows={data.byCategory.map((r) => ({ key: r.category, amount: r.amount }))}
+                  rows={money.byCategory.map((r) => ({ key: r.category, amount: r.amount }))}
                 />
               </CardContent>
             </Card>
@@ -639,6 +657,8 @@ export function Analytics({ accountId, initialData, isAdmin = false }: Props) {
               </div>
             </CardContent>
           </Card>
+          </>
+          )}
         </>
       )}
 

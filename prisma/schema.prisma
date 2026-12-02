@@ -57,6 +57,8 @@ model Company {
   accountAssignments AccountAssignment[]
   onboardingSteps    OnboardingStep[]
   planEntries        PlanEntry[]
+  prospects          Prospect[]
+  prospectAttempts   ProspectAttempt[]
 }
 
 // A sales team inside the one org (Qonshu). Each team has one COMPANY_ADMIN ("Team Admin" in the
@@ -75,6 +77,7 @@ model Team {
   accounts    Account[]
   fieldDefs   AccountFieldDef[]
   planEntries PlanEntry[]
+  prospects   Prospect[]
 
   @@unique([companyId, name])
   @@index([companyId])
@@ -102,6 +105,7 @@ model User {
   createdInstallSnapshots PlatformInstallSnapshot[]
   accountAssignments      AccountAssignment[]
   planEntries             PlanEntry[]               @relation("PlanEntryOwner")
+  prospects               Prospect[]                @relation("ProspectOwner")
 
   @@index([companyId])
   @@index([accountId])
@@ -162,20 +166,24 @@ enum TaskKind {
 }
 
 model Stage {
-  id          String    @id @default(cuid())
-  companyId   String
-  company     Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  id              String    @id @default(cuid())
+  companyId       String
+  company         Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
   // NULL means the ORG-LEVEL DEFAULT TEMPLATE: the stage set a newly created team is seeded
   // from. A non-null teamId is that team's own live pipeline. Template rows are never attached
   // to leads; only a team's own rows are.
-  teamId      String?
-  team        Team?     @relation(fields: [teamId], references: [id], onDelete: Cascade)
-  name        String
-  order       Int
-  type        StageType @default(OPEN)
-  probability Int       @default(0)
-  createdAt   DateTime  @default(now())
-  leads       Lead[]
+  teamId          String?
+  team            Team?     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  name            String
+  order           Int
+  type            StageType @default(OPEN)
+  probability     Int       @default(0)
+  // A lead entering (or sitting in) this stage must have a contact name and phone. A FLAG on the
+  // stage and not a check on the name "Qualified", because stages are per-team and renameable.
+  // Enforced by the lead service, not by the database.
+  requiresContact Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+  leads           Lead[]
 
   @@index([companyId])
   @@index([companyId, teamId])
@@ -194,7 +202,9 @@ model Lead {
   // (COALESCE(companyName, title)).
   buildingKey       String
   title             String
-  contactName       String
+  // Optional at creation; required only to enter a stage with requiresContact (enforced in the
+  // lead service, not the schema).
+  contactName       String?
   email             String?
   phone             String?
   companyName       String?
@@ -215,6 +225,8 @@ model Lead {
   activities        Activity[]
   tasks             Task[]
   attachments       Attachment[]
+  // The Prospect this lead was promoted from, if any (1:1, set by the promote action).
+  prospect          Prospect?
 
   @@unique([companyId, buildingKey])
   @@index([companyId])
@@ -792,4 +804,79 @@ model PlanEntry {
   @@index([companyId, ownerId])
   @@index([companyId, assigneeId])
   @@index([companyId, done, dueDate])
+}
+
+// ---------------------------------------------------------------------------
+// Building prospecting: a per-user register of buildings to approach, grouped by area, with a log
+// of outreach attempts. A Prospect is NOT a Lead: it claims no building (colleagues MAY hold the
+// same one -- deliberate) and sits in no pipeline until it is promoted into a qualified Lead.
+// ---------------------------------------------------------------------------
+
+enum ProspectChannel {
+  CALL
+  SMS
+  EMAIL
+  VISIT
+}
+
+enum ProspectOutcome {
+  NO_ANSWER
+  REACHED
+  CALL_BACK
+  MEETING_ARRANGED
+  NOT_INTERESTED
+  WRONG_CONTACT
+}
+
+model Prospect {
+  id             String            @id @default(cuid())
+  companyId      String
+  company        Company           @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  // The same three visibility columns as Lead / PlanEntry, all NOT NULL, RESTRICT: they ARE the
+  // row's visibility, so a dangling value would be work in nobody's scope.
+  teamId         String
+  team           Team              @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  ownerId        String
+  owner          User              @relation("ProspectOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  // Free text ("Bayil") and its normalizeBuildingName() key, recomputed by the app on every write.
+  area           String
+  areaKey        String
+  buildingName   String
+  buildingKey    String
+  address        String?
+  contactName    String?
+  phone          String?
+  email          String?
+  notes          String?
+  // Set when promoted. There is deliberately NO status column: status is computed at read time
+  // from promotion state plus the latest attempt.
+  promotedLeadId String?           @unique
+  promotedLead   Lead?             @relation(fields: [promotedLeadId], references: [id], onDelete: SetNull)
+  promotedAt     DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  attempts       ProspectAttempt[]
+
+  // No self-duplicates; two colleagues MAY work the same building.
+  @@unique([companyId, ownerId, buildingKey])
+  // "A colleague is also working this."
+  @@index([companyId, buildingKey])
+  @@index([companyId, ownerId, areaKey])
+}
+
+model ProspectAttempt {
+  id         String          @id @default(cuid())
+  companyId  String
+  company    Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  prospectId String
+  prospect   Prospect        @relation(fields: [prospectId], references: [id], onDelete: Cascade)
+  // Bare user id, NO foreign key (same convention as Task.assigneeId / OnboardingStep).
+  authorId   String
+  channel    ProspectChannel
+  outcome    ProspectOutcome
+  note       String?
+  occurredAt DateTime        @default(now())
+  createdAt  DateTime        @default(now())
+
+  @@index([companyId, prospectId])
 }

@@ -5,12 +5,29 @@ import { leadScopeWhere, accountScopeWhere } from "./scope";
 import { listCompanySettlements } from "./settlements";
 import { listCompanyServiceFees } from "./service-fees";
 import { listAccounts } from "./accounts";
-import { getCompanyAnalytics, type CompanyAnalytics } from "./company-analytics";
+import { getCompanyAnalytics, hasMoney, type CompanyAnalytics } from "./company-analytics";
+
+export type DashboardPartners = {
+  accounts: number;
+  activeAccounts: number;
+  appUsers: number;
+  activeAppUsers: number;
+  uniquePayingUsers: number;
+  engagedUsers: number;
+  paymentsAmount: number;
+  appInstalls: number;
+  installsIos: number;
+  installsAndroid: number;
+};
+
+// The money keys of the partner block, named once so DashboardStatsNoMoney is derived from the
+// real shape with Omit rather than written out twice (the account-objects.ts UnitMoney pattern).
+export type DashboardPartnersMoney = Pick<DashboardPartners, "paymentsAmount" | "uniquePayingUsers">;
 
 export type DashboardStats = {
   sales: { openLeads: number; wonInPeriod: number };
   activity: { meetingsDone: number; openTasks: number; overdueTasks: number };
-  partners: { accounts: number; activeAccounts: number; appUsers: number; activeAppUsers: number; uniquePayingUsers: number; engagedUsers: number; paymentsAmount: number; appInstalls: number; installsIos: number; installsAndroid: number };
+  partners: DashboardPartners;
   // The settlement figures (company cash) are PRESENT ONLY when the caller can("view_settlements").
   // For a MEMBER the three keys are ABSENT from the object entirely — not 0 — so they are absent
   // from the JSON and from the RSC props a server page hands to the client bundle, exactly as
@@ -38,6 +55,23 @@ export type DashboardStats = {
   };
 };
 
+// What a caller with `view_usage_analytics` but NOT `view_money_analytics` (today: MEMBER, the
+// sales manager) gets. The partner block loses its two money figures and the WHOLE `finance` key
+// is gone — not an empty object: with settlements already withheld by view_settlements, the only
+// thing left in it was the service-fee roll-up, which is money too. Absent, never 0: a 0 renders
+// as "₼0" and a reader acts on it. Sales, activity and every usage KPI are untouched.
+export type DashboardStatsNoMoney = Omit<DashboardStats, "partners" | "finance"> & {
+  partners: Omit<DashboardPartners, keyof DashboardPartnersMoney>;
+};
+
+export type DashboardStatsResult = DashboardStats | DashboardStatsNoMoney;
+
+// Runtime narrowing for reports.ts and toCsv. A property test, not a cast: the key is absent on
+// the money-free shape by construction.
+export function hasFinance(s: DashboardStatsResult): s is DashboardStats {
+  return "finance" in s;
+}
+
 // The "partners" section used to read the persisted PartnerAppUser/PartnerPayment mock tables.
 // It now reuses getCompanyAnalytics — the same LIVE fan-out to the external Partner API used by
 // the company-wide analytics page — for the selected range, and just maps its summed totals onto
@@ -54,7 +88,7 @@ export async function getDashboardStats(
   user: SessionUser,
   range: { from: Date; to: Date },
   opts?: { analytics?: CompanyAnalytics },
-): Promise<DashboardStats> {
+): Promise<DashboardStatsResult> {
   // leadScopeWhere throws for PARTNER_VIEWER / companyless callers, so the CRM numbers below can
   // never be computed outside a scope. Member = own leads, team admin = team, super admin = company.
   const leadWhere = leadScopeWhere(user);
@@ -69,6 +103,15 @@ export async function getDashboardStats(
   // statistics they ARE entitled to. Skip the fetch (not just the display) — the gate stays in
   // listCompanySettlements, this decides whether the figures belong in the DTO at all.
   const withSettlements = can(user, "view_settlements");
+  // CONFIRMED, NOT CHANGED: settlements were already skipped (not merely hidden) for a caller
+  // without view_settlements, which a MEMBER has never held — see the note above.
+  //
+  // The service-fee roll-up is the one money figure a member still received, and it is now
+  // skipped on the same terms. listCompanyServiceFees asserts view_financials, which a MEMBER
+  // DOES still hold (the Service fees tab is theirs and stays theirs), so this is not a
+  // permission failure being avoided — it is the dashboard deciding the figure does not belong in
+  // a money-free DTO at all, and saving the query while it is at it.
+  const withMoney = can(user, "view_money_analytics");
   // The account-relation filter for the counts below. It is the SAME scope listAccounts() reads
   // under (both are accountScopeWhere), so filtering through the relation describes exactly the
   // row set the old `accountId: { in: [...] }` list did — without materializing the ids.
@@ -88,7 +131,7 @@ export async function getDashboardStats(
     // reports.ts (which DOES pass the range to its own roll-up) printed both side by side,
     // unlabelled. Same window for every number here or they cannot be read together.
     withSettlements ? listCompanySettlements(db, user, { from: range.from, to: range.to }) : null,
-    listCompanyServiceFees(db, user),
+    withMoney ? listCompanyServiceFees(db, user) : null,
   ]);
   const stageById = new Map(stages.map((s) => [s.id, s]));
   const openLeads = leads.filter((l) => stageById.get(l.stageId)?.type === "OPEN");
@@ -118,7 +161,7 @@ export async function getDashboardStats(
       db.planEntry.count({ where: { AND: [leadWhere, { done: false }] } }),
       db.planEntry.count({ where: { AND: [leadWhere, { done: false, dueDate: { lt: range.to } }] } }),
     ]);
-  return {
+  const usage: DashboardStatsNoMoney = {
     sales: { openLeads: openLeads.length, wonInPeriod },
     activity: {
       // MEETINGS DONE DOES NOT INCLUDE PLAN ENTRIES, AND THAT ASYMMETRY IS DELIBERATE -- do not
@@ -140,13 +183,28 @@ export async function getDashboardStats(
       activeAccounts: accounts.filter((a) => a.status === "ACTIVE").length,
       appUsers: analytics.totals.appUsers,
       activeAppUsers: analytics.totals.activeUsers, // = Partner API logged_in_users ("active on app")
-      uniquePayingUsers: analytics.totals.uniquePayingUsers,
       engagedUsers: analytics.totals.engagedUsers,
-      paymentsAmount: analytics.totals.paymentsAmount,
       appInstalls: analytics.totals.installs,
       installsIos: analytics.totals.iosInstalls,
       installsAndroid: analytics.totals.androidInstalls,
     },
+  };
+
+  // THE MONEY-FREE DTO IS THE DEFAULT, and the money half is added on top of it for a holder of
+  // `view_money_analytics`. `hasMoney` is what proves the figures exist on the analytics DTO: a
+  // money-free fan-out never computed them, so reading them would be `undefined` dressed up as a
+  // number. (It can only disagree with `withMoney` if a caller hands over an `opts.analytics`
+  // built for a different user — the money-free shape is the safe answer either way.)
+  if (!withMoney || !hasMoney(analytics) || !serviceFees) return usage;
+
+  return {
+    ...usage,
+    partners: {
+      ...usage.partners,
+      uniquePayingUsers: analytics.totals.uniquePayingUsers,
+      paymentsAmount: analytics.totals.paymentsAmount,
+    },
+    // The whole key, not just its values: see DashboardStatsNoMoney.
     finance: {
       ...(settlements
         ? {

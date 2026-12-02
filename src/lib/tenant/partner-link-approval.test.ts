@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { testPrisma, resetDb } from "@/test/db";
+import { withMoney, paymentRowsOf } from "@/test/narrow-money";
 import { makeTeam, makeTeamWithUsers, makeUser, su, buildingKey } from "@/test/fixtures";
 import type { SessionUser } from "@/lib/auth/guards";
 import type { PartnerListResponse, PartnerObjectsResponse } from "@/lib/partner-api/schema";
@@ -32,7 +33,7 @@ vi.mock("@/lib/partner-api/client", () => ({
 import { fetchPartners, fetchPartnerStats, fetchPartnerObjects } from "@/lib/partner-api/client";
 import { createAccount, updateAccount } from "./accounts";
 import { getAccountAnalytics, listAccountPayments } from "./partner-analytics";
-import { getCompanyAnalytics } from "./company-analytics";
+import { getCompanyAnalytics, hasMoney } from "./company-analytics";
 import { getReport } from "./reports";
 import { getDashboardStats } from "./dashboard";
 import { BuildingClaimedError } from "./building-claim";
@@ -120,7 +121,7 @@ describe("a PENDING partner link grants no partner data on any surface", () => {
     // 1. The account Analytics tab.
     const analytics = await getAccountAnalytics(testPrisma, t.suMember, acc.id, range);
     expect(analytics.status).toBe("not-configured");
-    expect(analytics.kpis.totalDebt).toBe(0);
+    expect("totalDebt" in analytics.kpis).toBe(false); // MEMBER: money keys absent, never 0
 
     // 2. The payments page.
     const payments = await listAccountPayments(testPrisma, t.suAdmin, acc.id, range);
@@ -140,14 +141,14 @@ describe("a PENDING partner link grants no partner data on any surface", () => {
     expect(company.accountStatuses).toEqual([
       { accountId: acc.id, accountName: acc.name, status: "skipped", reason: "not_configured" },
     ]);
-    expect(company.totals.totalDebt).toBe(0);
+    expect(withMoney(company, hasMoney, "company analytics").totals.totalDebt).toBe(0);
 
     // 5. The reporting export.
     const report = await getReport(testPrisma, t.suAdmin, { range, label: "June" });
     expect(report.accountStatuses).toEqual([
       { accountId: acc.id, accountName: acc.name, status: "skipped", reason: "not_configured" },
     ]);
-    expect(report.payments).toEqual([]);
+    expect(paymentRowsOf(report)).toEqual([]);
 
     // Nothing in the system called the partner API for this complex at all.
     expect(fetchPartnerStats).not.toHaveBeenCalled();
@@ -220,7 +221,7 @@ describe("the decision on a pending link", () => {
 
     const analytics = await getAccountAnalytics(testPrisma, t.suMember, acc.id, range);
     expect(analytics.status).toBe("ok");
-    expect(analytics.kpis.totalDebt).toBe(999);
+    expect("totalDebt" in analytics.kpis).toBe(false); // MEMBER: money keys absent, never 0
     expect(vi.mocked(fetchPartnerStats).mock.calls[0][0]).toMatchObject({ partner: "Komplex B" });
   });
 
@@ -381,7 +382,7 @@ describe("the decision on a pending link", () => {
 
     const analytics = await getAccountAnalytics(testPrisma, t.suMember, acc.id, range);
     expect(analytics.status).toBe("ok");
-    expect(analytics.kpis.totalDebt).toBe(999);
+    expect("totalDebt" in analytics.kpis).toBe(false); // MEMBER: money keys absent, never 0
 
     mockUser = t.suMember;
     const res = await objectsGET(new NextRequest(`http://localhost/api/accounts/${acc.id}/objects`), {

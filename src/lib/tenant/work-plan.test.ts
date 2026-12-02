@@ -163,9 +163,10 @@ describe("planLeadMeeting: a lead already holds the building", () => {
 
     expect(err).toBeInstanceOf(BuildingClaimedError);
     expect(err.holderName).toBe(t.other.name);
-    // A MEMBER is told WHOM TO ASK, and is given no link and no id into a record it cannot open.
-    expect(err.message).not.toContain(theirs.id);
-    expect(err.message).not.toContain("/crm/");
+    // CHANGED ON PURPOSE: CRM lead reads are company-wide now, so this MEMBER can open their
+    // teammate's lead regardless and the link is no longer a disclosure — it makes the refusal
+    // actionable instead of a dead end. The holder's NAME is still the substance of the message.
+    expect(err.message).toContain(`/crm/${theirs.id}`);
     // Nothing was written on the way to the refusal — not a lead, not a task.
     expect(await testPrisma.lead.count({ where: { buildingKey: buildingKey(name) } })).toBe(1);
     expect(await testPrisma.task.count()).toBe(0);
@@ -187,11 +188,10 @@ describe("planLeadMeeting: a lead already holds the building", () => {
     expect(err).toBeInstanceOf(BuildingClaimedError);
     expect(err.holderName).toBe(a.member.name);
     expect(err.holderTeamName).toBe(a.team.name);
-    // claimMessage adds a link only for the holder themselves, a team admin OF THE HOLDER'S OWN
-    // team, or a super admin — all of whom would have matched the scoped findFirst and taken the
-    // LINK branch instead. So every message that reaches this 409 is id-free by construction.
-    expect(err.message).not.toContain(held.id);
-    expect(err.message).not.toContain("/crm/");
+    // CHANGED ON PURPOSE: a LEAD holder's link now follows CRM read access, which is company-wide,
+    // so a cross-team MEMBER gets it. The withheld-link rule still applies to ACCOUNT holders,
+    // since account scope was deliberately NOT opened — see building-claim.test.ts.
+    expect(err.message).toContain(`/crm/${held.id}`);
     expect(await testPrisma.lead.count({ where: { buildingKey: buildingKey(name) } })).toBe(1);
     expect(await testPrisma.task.count()).toBe(0);
   });

@@ -32,6 +32,10 @@ import { ForbiddenError, type SessionUser } from "@/lib/auth/guards";
 
 export type LeadScope = { companyId: string; teamId?: string; ownerId?: string };
 
+// The LEAD **READ** scope — company-wide, and deliberately a different type from LeadScope so the
+// two can never be passed to each other's callers by accident. See leadReadScopeWhere.
+export type LeadReadScope = { companyId: string };
+
 // `companyId` IS ALWAYS A TOP-LEVEL KEY, in every branch, and must stay one: a long list of
 // callers read `scope.companyId` straight off the returned object to scope a sibling table
 // (service-fees.ts, settlements.ts, accounts.ts getAccount). Moving it inside the AND would
@@ -75,11 +79,30 @@ function requireTeam(user: SessionUser): string {
   return user.teamId;
 }
 
-// The WHERE every tenant-scoped Lead read must start from.
+// THE LEAD **WRITE** SCOPE. Owner/team-scoped, and it must stay that way.
 //
 // It lives here rather than in leads.ts so lead-conversion.ts can scope its own lead lookup
 // without importing leads.ts: leads.ts imports lead-conversion.ts for auto-convert-on-Won, and
 // that pair has to stay acyclic.
+//
+// ========================= DO NOT WIDEN THIS FUNCTION. ADD A READ SCOPE. =======================
+//
+// Since the "everyone sees every building in the CRM" decision there are TWO lead scopes, and
+// `leadReadScopeWhere` below is the wide one. It is tempting to look at the pair and "simplify"
+// them into one company-wide function. DO NOT. This function is not only the lead list's filter:
+//
+//   * plan-entries.ts:33 returns it VERBATIM as the PlanEntry scope. PlanEntry has no parent
+//     record, so these three columns ARE its authorization — widening here hands every member
+//     their whole company's PERSONAL PLANNERS.
+//   * work.ts (getMyWork, upcoming meetings) and dashboard.ts build their parent filters from it,
+//     so widening here rewrites every private "my work" list and every dashboard number.
+//   * tasks.ts, attachments.ts and activities.ts read `.companyId` off it as their gate, and
+//     `getLead` below is the gate on EVERY lead mutation (updateLead, deleteLead, moveLeadStage,
+//     the conversion). Widening here turns a company-wide READ into a company-wide WRITE.
+//
+// So: a colleague's lead is READABLE through leadReadScopeWhere and getLeadForView, and it stays
+// UNTOUCHABLE through this one. Reads widen; writes do not.
+// =============================================================================================
 export function leadScopeWhere(user: SessionUser): LeadScope {
   // Partner logins never see the sales pipeline — CRM, dashboard, reports and "my work" all
   // resolve their scope through this function, so this single check blocks all of them.
@@ -101,6 +124,77 @@ export function leadScopeWhere(user: SessionUser): LeadScope {
   // Unreachable today. Kept so that adding a Role without revisiting this file is a 403 rather
   // than an unscoped read.
   throw new ForbiddenError(`role ${user.role} has no lead scope`);
+}
+
+// THE LEAD **READ** SCOPE: company-wide, for the CRM board/list and the lead detail page only.
+//
+// THE PRODUCT DECISION, in the owner's words: "In the CRM everyone should see all buildings, and in
+// the building box the name of the person in charge." A salesperson who cannot see that a complex
+// is already being worked walks into it anyway; the building claim then refuses them at the door,
+// which is a worse way to learn the same fact. So every CRM user sees every lead in the company.
+//
+// WHAT IS **NOT** WIDENED, and why this is a separate function rather than an edit to
+// leadScopeWhere:
+//
+//   ACCOUNTS           `accountScopeWhere` is UNTOUCHED. Accounts carry residents' data, payments
+//                      and settlements, and a PARTNER_VIEWER stays pinned to their single account.
+//   WRITES             every mutation still resolves through leadScopeWhere (via getLead), so a
+//                      colleague's lead is read-only to everyone but its owner, their team admin
+//                      and a super admin.
+//   CHILD RECORDS      notes, the activity log, tasks and attachments all read through
+//                      leadScopeWhere, so they are not merely hidden in the UI — they are
+//                      unreachable. getLeadForView does not fetch them at all.
+//   PLANNERS/DASHBOARD PlanEntry, My Work and the dashboard keep leadScopeWhere. See the warning
+//                      block above.
+//
+// THE THROWS ARE THE SAME ONES. Widening must never reach a role that has no CRM at all, so
+// PARTNER_VIEWER and ONBOARDING are refused here in exactly the words leadScopeWhere uses — and a
+// COMPANY_ADMIN or MEMBER still goes through `requireTeam`, so a teamless member fails CLOSED here
+// exactly as it does today (company-wide-for-everyone is not an excuse to stop checking that the
+// session is coherent). An unknown role throws.
+export function leadReadScopeWhere(user: SessionUser): LeadReadScope {
+  if (user.role === "PARTNER_VIEWER") throw new ForbiddenError("partners cannot access the CRM");
+  if (user.role === "ONBOARDING") throw new ForbiddenError("onboarding staff cannot access the CRM");
+  const companyId = requireCompany(user);
+  if (user.role === "SUPER_ADMIN") return { companyId };
+  // Deliberately kept even though teamId is not in the returned filter: a COMPANY_ADMIN or MEMBER
+  // with no team is a broken session, and the fail-closed answer must not change just because the
+  // read got wider.
+  requireTeam(user);
+  if (user.role === "COMPANY_ADMIN" || user.role === "MEMBER") return { companyId };
+  // Same rule as leadScopeWhere: a new Role added without revisiting this file is a 403, not a
+  // company-wide read.
+  throw new ForbiddenError(`role ${user.role} has no lead read scope`);
+}
+
+// `leadScopeWhere` AS A PREDICATE: would this lead come back from the WRITE scope?
+//
+// Needed because the read scope now returns rows the caller may not touch, and each row therefore
+// has to carry a per-row `canEdit` so the UI can render the pencil on some cards and not others.
+// It mirrors leadScopeWhere branch for branch: same role refusals, same company check, same team
+// check, same owner check.
+//
+// THE SERVER NEVER TRUSTS THIS VALUE, and no mutation may ever be gated on it. `canEdit` travels
+// to the browser, which means it is a hint about what to draw and nothing more. Every lead
+// mutation — updateLead, deleteLead, moveLeadStage, the conversion, and every task/activity/
+// attachment write — goes through `getLead`, whose WHERE is leadScopeWhere, and THAT query is the
+// authorization. A client that flips this flag and posts anyway gets the same NotFoundError as a
+// client that invented the id.
+//
+// RETURNS FALSE WHERE leadScopeWhere THROWS (a partner, onboarding staff, a companyless or
+// teamless session). A predicate used to decide whether to draw a button must not be able to blow
+// up a page that the read scope already allowed; the throw still happens, at the write.
+export function leadInWriteScope(
+  user: SessionUser,
+  lead: { companyId: string; teamId: string; ownerId: string },
+): boolean {
+  if (user.role === "PARTNER_VIEWER" || user.role === "ONBOARDING") return false;
+  if (!user.companyId || lead.companyId !== user.companyId) return false;
+  if (user.role === "SUPER_ADMIN") return true;
+  if (!user.teamId || lead.teamId !== user.teamId) return false;
+  if (user.role === "COMPANY_ADMIN") return true;
+  if (user.role === "MEMBER") return lead.ownerId === user.id;
+  return false;
 }
 
 // THE WHERE every tenant-scoped Account read must start from. A MEMBERSHIP TEST, not an ownership

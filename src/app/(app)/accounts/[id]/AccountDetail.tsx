@@ -78,8 +78,10 @@ type Props = {
   canViewSettlements?: boolean;
   /** `write_settlements`: add/edit/delete settlement entries. */
   canWriteSettlements?: boolean;
-  /** `view_payment_detail`: without it the Analytics tab can only 403, so it is not rendered. */
-  canSeePayments?: boolean;
+  /** `view_usage_analytics`: without it the Analytics tab can only 403, so it is not rendered. */
+  canSeeUsageAnalytics?: boolean;
+  /** `view_money_analytics`: payment sections inside the Analytics tab. */
+  canSeeMoneyAnalytics?: boolean;
   /** Admin-only: minting/revoking partner logins. */
   canManagePartnerAccess?: boolean;
   /** People the viewer may reassign the account to. Only used when `isAdmin`. */
@@ -174,7 +176,8 @@ export function AccountDetail({
   canManageAssignments = false,
   canViewSettlements = true,
   canWriteSettlements = false,
-  canSeePayments = true,
+  canSeeUsageAnalytics = true,
+  canSeeMoneyAnalytics = true,
   canManagePartnerAccess = false,
   owners = [],
   groupOwners = false,
@@ -386,7 +389,7 @@ export function AccountDetail({
       case "settlement":
         return canViewSettlements;
       case "analytics":
-        return canSeePayments;
+        return canSeeUsageAnalytics;
       // Units and residents, with money already stripped by the service for a viewer without
       // `view_financials` — this is the one tab activation staff share with sales.
       case "objects":
@@ -937,9 +940,9 @@ export function AccountDetail({
           </div>
 
           {/* Analytics panel */}
-          {canSeePayments && (
+          {canSeeUsageAnalytics && (
             <div hidden={activeTab !== "analytics"}>
-              <Analytics accountId={account.id} isAdmin={isAdmin} />
+              <Analytics accountId={account.id} isAdmin={isAdmin} canSeeMoney={canSeeMoneyAnalytics} />
             </div>
           )}
         </div>

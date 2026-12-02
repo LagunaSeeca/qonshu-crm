@@ -77,6 +77,16 @@ const EXPECTED: Record<A, Record<Role, boolean>> = {
   // introduced to deny ONBOARDING those figures WITHOUT changing what a member sees. If this row
   // ever gains `MEMBER: false`, every member's billing page and unit table went dark with it.
   view_financials:     { SUPER_ADMIN: true, COMPANY_ADMIN: true,  MEMBER: true,  ONBOARDING: false, PARTNER_VIEWER: true },
+  // THE ANALYTICS SPLIT. A MEMBER (sales manager) sees a building's USAGE — app users, installs,
+  // activation, engagement — and none of its money. These two rows are the whole rule:
+  // view_financials above keeps a member's contracts, service fees and unit debt, while
+  // view_money_analytics is what the /analytics page, the dashboard KPIs and the /reports export
+  // gate their money halves on. If MEMBER ever turns true below, every one of those surfaces
+  // starts shipping payment amounts to a sales manager again.
+  view_usage_analytics: { SUPER_ADMIN: true, COMPANY_ADMIN: true, MEMBER: true,  ONBOARDING: false, PARTNER_VIEWER: true },
+  // PARTNER_VIEWER is TRUE: a building's own representative reads their own building's money, which
+  // is the partner portal's entire purpose.
+  view_money_analytics: { SUPER_ADMIN: true, COMPANY_ADMIN: true, MEMBER: false, ONBOARDING: false, PARTNER_VIEWER: true },
   // ONBOARDING is TRUE: resident names and phone numbers are what the SMS/WhatsApp/training steps
   // of the checklist are made of. The money that rides along in the same payload is removed by
   // view_financials above, not by withholding this.
@@ -105,6 +115,10 @@ const ONBOARDING_MUST_NOT_HOLD: A[] = [
   "view_settlements",
   "write_settlements",
   "view_financials",
+  // Both halves of analytics, not just the money one: an onboarding user has no business on the
+  // analytics surfaces at all, and the usage action is what keeps them off them.
+  "view_usage_analytics",
+  "view_money_analytics",
   "edit_accounts",
   "manage_account_assignments",
 ];

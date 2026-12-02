@@ -1,6 +1,6 @@
-import type { PrismaClient, Lead, Priority, Prisma, Stage, TaskKind } from "@prisma/client";
+import type { PrismaClient, Lead, Priority, Prisma, Stage, StageType, TaskKind } from "@prisma/client";
 import { ForbiddenError, NotFoundError, isAdmin, type SessionUser } from "@/lib/auth/guards";
-import { leadScopeWhere, resolveLeadOwner } from "./scope";
+import { leadInWriteScope, leadReadScopeWhere, leadScopeWhere, resolveLeadOwner } from "./scope";
 import { assertBuildingUnclaimed, BuildingClaimedError, normalizeBuildingName } from "./building-claim";
 import { removeLeadDir } from "@/lib/files/storage";
 import { convertLeadToAccount } from "./lead-conversion";
@@ -10,9 +10,87 @@ import { convertLeadToAccount } from "./lead-conversion";
 // because the advisory lock would then commit (and release) before the caller's write.
 type Tx = Omit<PrismaClient, "$connect" | "$disconnect" | "$on" | "$transaction" | "$use" | "$extends">;
 
+// CONTACT DETAILS: the two fields a stage may demand before it will hold a lead.
+//
+// Keyed off `Stage.requiresContact`, NEVER off a stage's name. Stages are per team and
+// renameable, so a team that calls its qualifying column "Site visit booked" must get the same
+// rule as one that still calls it "Qualified" — and a team that renamed the column away from the
+// literal "Qualified" before the backfill ran has the flag off everywhere, which means the rule
+// is simply dormant for them until an admin ticks it. That is the fail-safe direction.
+export type ContactField = "contactName" | "phone";
+
+// Thrown BEFORE any write when a stage with `requiresContact` would end up holding a lead whose
+// contact name or phone is missing.
+//
+// Its own class, and it CARRIES THE FIELD LIST, because the client can fix this: the form maps
+// `fields` onto per-field errors instead of showing one opaque banner. errorResponse()
+// (src/lib/http.ts) answers 400 with `{ error: "contact_required", message, fields }` — the
+// mapping lives there and not in a route, so every caller (leads POST/PATCH, the stage move, the
+// planner) gets the same 400 rather than the 500 an unknown error class would produce.
+export class ContactRequiredError extends Error {
+  readonly fields: ContactField[];
+  constructor(fields: ContactField[], stageName?: string) {
+    super(
+      `${stageName ?? "this stage"} requires contact details: ${fields.map(fieldLabel).join(" and ")}`,
+    );
+    this.name = "ContactRequiredError";
+    this.fields = fields;
+  }
+}
+
+function fieldLabel(f: ContactField): string {
+  return f === "contactName" ? "contact name" : "phone";
+}
+
+// BLANK MEANS EMPTY AFTER TRIM, not just null. `"   "` passes a `.min(1)` zod check and is
+// indistinguishable from no contact at all on a card, so it must not satisfy the rule either.
+function isBlank(v: string | null | undefined): boolean {
+  return v === null || v === undefined || v.trim() === "";
+}
+
+// One value for "no contact", so a blanked field is NULL in the database rather than an empty
+// string that every read path then has to treat as null anyway.
+function blankToNull(v: string | null | undefined): string | null {
+  return isBlank(v) ? null : (v as string).trim();
+}
+
+// Which of the two contact fields this candidate is missing, in form order.
+function missingContactFields(c: {
+  contactName?: string | null; phone?: string | null;
+}): ContactField[] {
+  const missing: ContactField[] = [];
+  if (isBlank(c.contactName)) missing.push("contactName");
+  if (isBlank(c.phone)) missing.push("phone");
+  return missing;
+}
+
+// THE ONE PLACE THE RULE IS DECIDED. Every enforcement point below calls this, so "what counts as
+// a stage that demands contact details" and "what counts as having them" cannot drift apart.
+//
+// LOST IS EXEMPT whatever the flag says. Marking a dead lead dead is the one move that must never
+// be blockable: a building that was never reachable (no phone, nobody to name) is exactly the kind
+// of lead that gets closed as Lost, and demanding its contact details first would leave it stuck
+// in the pipeline forever. WON is NOT exempt — the backfill flags it on purpose, because an
+// account is created from a won lead and an account with no contact is unusable.
+function stageDemandsContact(stage: { requiresContact: boolean; type: StageType }): boolean {
+  return stage.requiresContact && stage.type !== "LOST";
+}
+
+function assertContactPresent(
+  stage: { requiresContact: boolean; type: StageType; name: string },
+  candidate: { contactName?: string | null; phone?: string | null },
+): void {
+  if (!stageDemandsContact(stage)) return;
+  const missing = missingContactFields(candidate);
+  if (missing.length > 0) throw new ContactRequiredError(missing, stage.name);
+}
+
 export type CreateLeadInput = {
   title: string;
-  contactName: string;
+  // OPTIONAL, where it used to be required: `Lead.contactName` is nullable now. A lead may be
+  // opened from a drive-by ("that tower on Nizami, no idea who runs it") and only needs a contact
+  // once it reaches a stage that demands one.
+  contactName?: string | null;
   stageId: string;
   // REQUIRED, where it used to be optional. The company name IS the building name, and the
   // building name is the claim identity (Lead.buildingKey, unique per company). Optional, it
@@ -20,7 +98,7 @@ export type CreateLeadInput = {
   // got their own claim, which is the exact thing the claim exists to prevent.
   companyName: string;
   email?: string;
-  phone?: string;
+  phone?: string | null;
   source?: string;
   priority?: Priority;
   ownerId?: string;
@@ -82,14 +160,20 @@ export async function createLeadInTx(tx: Tx, user: SessionUser, data: CreateLead
   const stage = await tx.stage.findFirst({ where: { id: data.stageId, companyId, teamId } });
   if (!stage) throw new NotFoundError("stage not in this team");
 
+  // BEFORE assertBuildingUnclaimed, and so before any write: the claim guard takes a
+  // pg_advisory_xact_lock on the building key, and there is no point serialising everyone else
+  // behind a request we are about to refuse. A refused create persists nothing — no lead, no
+  // claim, no lock held for the rest of the transaction.
+  assertContactPresent(stage, { contactName: data.contactName, phone: data.phone });
+
   await assertBuildingUnclaimed(tx, { companyId, key: buildingKey, user, name: data.companyName });
 
   return tx.lead.create({
     data: {
       companyId, teamId, buildingKey, ownerId,
-      title: data.title, contactName: data.contactName, stageId: data.stageId,
+      title: data.title, contactName: blankToNull(data.contactName), stageId: data.stageId,
       companyName: data.companyName,
-      email: data.email, phone: data.phone, source: data.source,
+      email: data.email, phone: blankToNull(data.phone), source: data.source,
       priority: data.priority ?? "MEDIUM",
       expectedCloseDate: data.expectedCloseDate ?? null,
       // A lead created straight into a Won stage is won as of now. Left null, it would be a
@@ -115,10 +199,25 @@ function searchFilter(q: string): Prisma.LeadWhereInput {
 // = opts.ownerId`. For a MEMBER the scope had just pinned `ownerId: user.id`, and that line
 // OVERWROTE it — so `GET /api/leads?ownerId=<colleague>` handed a member another person's book.
 // As an AND a filter can only ever narrow what the scope already allows.
+// NESTED, NOT SPREAD. This was `{ ...scope, AND: applied }`, which is safe ONLY because LeadScope
+// happens to have no `AND` key of its own — luck, not design. The literal's `AND` would REPLACE a
+// scope's `AND` rather than add to it, and the result is not a narrower query, it is a WIDER one
+// (scope.ts's composition rule spells the failure out: a clobbered membership test returns the
+// whole team). `{ AND: [scope, ...filters] }` cannot fail that way whatever shape the scope grows.
 function scopedWhere(user: SessionUser, filters: Prisma.LeadWhereInput[]): Prisma.LeadWhereInput {
-  const scope = leadScopeWhere(user);
+  return composeScoped(leadScopeWhere(user), filters);
+}
+
+// The same composition over the company-wide READ scope. Separate call site, same nesting rule.
+function readScopedWhere(user: SessionUser, filters: Prisma.LeadWhereInput[]): Prisma.LeadWhereInput {
+  return composeScoped(leadReadScopeWhere(user), filters);
+}
+
+function composeScoped(
+  scope: Prisma.LeadWhereInput, filters: Prisma.LeadWhereInput[],
+): Prisma.LeadWhereInput {
   const applied = filters.filter((f) => Object.keys(f).length > 0);
-  return applied.length > 0 ? { ...scope, AND: applied } : { ...scope };
+  return { AND: [scope, ...applied] };
 }
 
 export async function listLeads(db: PrismaClient, user: SessionUser, opts?: {
@@ -137,9 +236,21 @@ export async function listLeads(db: PrismaClient, user: SessionUser, opts?: {
 // Enriched rows for the board cards + list table: everything worth seeing at a glance without
 // opening the lead — owner, contact phone, the last time anything happened, and the next date on
 // the calendar. Kept to one findMany (owner join + newest activity) so it stays cheap.
+//
+// COMPANY-WIDE SINCE THE "EVERYONE SEES ALL BUILDINGS" DECISION (see leadReadScopeWhere). Which is
+// why a card now carries `teamId`/`teamName` — with other teams' leads on the board, "who is in
+// charge" is a person AND a team — and `canEdit`, so the UI knows which of these rows it may offer
+// to drag, edit or open for editing. `canEdit` is a DRAWING HINT: the server re-checks on every
+// mutation through getLead (leadScopeWhere), so a client that lies about it gets a NotFoundError.
 export type LeadCard = {
-  id: string; title: string; stageId: string; contactName: string; phone: string | null;
+  // contactName is NULLABLE: Lead.contactName became optional in the schema, so the DTO follows
+  // the column rather than asserting a value the database no longer guarantees.
+  id: string; title: string; stageId: string; contactName: string | null; phone: string | null;
   priority: Priority; ownerName: string; lastActivityAt: string | null; nextDate: string | null;
+  // The holding team, so a board spanning teams can label whose pipeline a card sits in.
+  teamId: string; teamName: string;
+  // Whether THIS actor may mutate THIS lead — leadInWriteScope, per row. Never an authorization.
+  canEdit: boolean;
   // Open tasks on THIS lead whose due date has passed (computed at read time, never stored).
   overdueTasks: number;
   // ISO due date of this lead's earliest open task; null when it has none. Lead tasks only --
@@ -149,11 +260,22 @@ export type LeadCard = {
   // date. Always null exactly when `nextActivityAt` is null -- both come off the same single row,
   // which is why this costs no extra query (the `tasks` select below just carries one more column).
   nextActivityKind: TaskKind | null;
+  // THE "MISSING CONTACT" BADGE, in three fields rather than one so the UI never has to re-derive
+  // the rule (and can never derive it differently from the server):
+  //   contactName / phone      the raw values, nullable, straight off the row (above)
+  //   stageRequiresContact     whether the stage this card sits in demands them
+  //   missingContact           both of the above combined — exactly when the badge is shown
+  //
+  // `missingContact` is true ONLY for a GRANDFATHERED lead: every lead written since this rule
+  // went in satisfied it on the way into the stage. So the badge marks "this predates the rule
+  // and will be stopped the next time it moves", which is precisely what the owner needs to know.
+  stageRequiresContact: boolean;
+  missingContact: boolean;
 };
 export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: {
   stageId?: string; q?: string;
 }): Promise<LeadCard[]> {
-  const where = scopedWhere(user, [
+  const where = readScopedWhere(user, [
     opts?.stageId ? { stageId: opts.stageId } : {},
     opts?.q ? searchFilter(opts.q) : {},
   ]);
@@ -162,6 +284,10 @@ export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: 
     orderBy: { createdAt: "desc" },
     include: {
       owner: { select: { name: true, email: true } },
+      team: { select: { name: true } },
+      // One more join on a query that already does three, for the badge. Read from the STAGE and
+      // not from a list of names, because the flag is per team and per stage.
+      stage: { select: { requiresContact: true, type: true } },
       activities: { orderBy: { occurredAt: "desc" }, take: 1, select: { occurredAt: true } },
       tasks: {
         where: { done: false, dueDate: { not: null } },
@@ -174,11 +300,16 @@ export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: 
     id: l.id, title: l.title, stageId: l.stageId, contactName: l.contactName, phone: l.phone,
     priority: l.priority,
     ownerName: l.owner?.name ?? l.owner?.email ?? "—",
+    teamId: l.teamId,
+    teamName: l.team?.name ?? "—",
+    canEdit: leadInWriteScope(user, l),
     lastActivityAt: l.activities[0]?.occurredAt.toISOString() ?? null,
     nextDate: l.expectedCloseDate?.toISOString() ?? null,
     overdueTasks: l._count.tasks,
     nextActivityAt: l.tasks[0]?.dueDate?.toISOString() ?? null,
     nextActivityKind: l.tasks[0]?.kind ?? null,
+    stageRequiresContact: stageDemandsContact(l.stage),
+    missingContact: stageDemandsContact(l.stage) && missingContactFields(l).length > 0,
   }));
 }
 
@@ -186,9 +317,102 @@ export async function getLead(db: PrismaClient, user: SessionUser, id: string): 
   return db.lead.findFirst({ where: { id, ...leadScopeWhere(user) } });
 }
 
+// EXACTLY WHAT A COLLEAGUE WHO DOES NOT OWN THIS LEAD MAY SEE: the header fields, who is in charge
+// (owner + team), where it sits in the pipeline, and what the next activity is. Nothing else.
+//
+// The confirmed depth of the decision, and the reason this is a hand-written DTO rather than
+// `Lead & { ... }`: notes, the activity log, tasks and attachments are NOT part of it. Hiding
+// controls in the UI would not be enough — the DATA must not be fetched — so this function does
+// not call listActivities / listTasks / listAttachments at all. (It could not usefully: those three
+// resolve their own scope through leadScopeWhere and would throw or come back empty for a
+// non-owner. Relying on that would make the privacy rule an accident of another module.)
+//
+// The ONE touch of the task table is the next-open-task row, which IS the "next activity" the
+// decision names. It is read inline, selecting the due date and the kind and NOT the title or
+// anything else a task carries, exactly as a board card does.
+export type LeadView = {
+  id: string;
+  // Header.
+  title: string;
+  contactName: string | null;
+  companyName: string | null;
+  email: string | null;
+  phone: string | null;
+  priority: Priority;
+  source: string | null;
+  expectedCloseDate: string | null;
+  // Who is in charge.
+  ownerId: string;
+  ownerName: string;
+  teamId: string;
+  teamName: string;
+  // Where it sits.
+  stageId: string;
+  stageName: string;
+  stageType: Stage["type"];
+  // Same three fields as LeadCard, same meaning — the detail header shows the same badge, and the
+  // edit form uses `stageRequiresContact` to mark the two inputs required before it submits.
+  stageRequiresContact: boolean;
+  missingContact: boolean;
+  lostReason: string | null;
+  // What happens next (lead tasks only; a PlanEntry has no lead).
+  nextActivityAt: string | null;
+  nextActivityKind: TaskKind | null;
+  // A drawing hint, per leadInWriteScope. The server re-checks on every mutation via getLead.
+  canEdit: boolean;
+};
+
+export async function getLeadForView(
+  db: PrismaClient, user: SessionUser, id: string,
+): Promise<LeadView | null> {
+  const lead = await db.lead.findFirst({
+    // READ scope: company-wide, and it still throws for PARTNER_VIEWER and ONBOARDING.
+    where: { id, ...leadReadScopeWhere(user) },
+    select: {
+      id: true, title: true, contactName: true, companyName: true, email: true, phone: true,
+      priority: true, source: true, expectedCloseDate: true, lostReason: true,
+      companyId: true, ownerId: true, teamId: true, stageId: true,
+      owner: { select: { name: true, email: true } },
+      team: { select: { name: true } },
+      stage: { select: { name: true, type: true, requiresContact: true } },
+      tasks: {
+        where: { done: false, dueDate: { not: null } },
+        orderBy: { dueDate: "asc" }, take: 1, select: { dueDate: true, kind: true },
+      },
+    },
+  });
+  if (!lead) return null;
+  return {
+    id: lead.id,
+    title: lead.title,
+    contactName: lead.contactName ?? null,
+    companyName: lead.companyName ?? null,
+    email: lead.email ?? null,
+    phone: lead.phone ?? null,
+    priority: lead.priority,
+    source: lead.source ?? null,
+    expectedCloseDate: lead.expectedCloseDate?.toISOString() ?? null,
+    ownerId: lead.ownerId,
+    ownerName: lead.owner?.name ?? lead.owner?.email ?? "—",
+    teamId: lead.teamId,
+    teamName: lead.team?.name ?? "—",
+    stageId: lead.stageId,
+    stageName: lead.stage?.name ?? "—",
+    stageType: lead.stage.type,
+    stageRequiresContact: stageDemandsContact(lead.stage),
+    missingContact: stageDemandsContact(lead.stage) && missingContactFields(lead).length > 0,
+    lostReason: lead.lostReason ?? null,
+    nextActivityAt: lead.tasks[0]?.dueDate?.toISOString() ?? null,
+    nextActivityKind: lead.tasks[0]?.kind ?? null,
+    canEdit: leadInWriteScope(user, lead),
+  };
+}
+
 export type UpdateLeadInput = Partial<{
   title: string;
-  contactName: string;
+  // NULLABLE now, like the column. Clearing it is allowed — except while the lead sits in a stage
+  // with `requiresContact`, which updateLead refuses below.
+  contactName: string | null;
   email: string | null;
   phone: string | null;
   // NOT nullable: it is the building name, and a lead with no building has no claim.
@@ -215,6 +439,30 @@ export async function updateLead(
   const wantsReassign = data.ownerId !== undefined && data.ownerId !== found.ownerId;
   if (wantsReassign && !isAdmin(user)) throw new ForbiddenError("only a team admin may reassign a lead");
 
+  // BLANKING A CONTACT FIELD UNDER A STAGE THAT DEMANDS IT, refused before the transaction opens.
+  //
+  // ONLY THE FIELDS THIS CALL IS BLANKING ARE CONSIDERED, which is what GRANDFATHERS the leads
+  // that are already past a flagged stage with an empty phone (production has them — the flag was
+  // backfilled onto stages, nothing was backfilled onto leads). Such a lead stays fully editable:
+  // renaming it, re-pricing it or even FILLING IN one of the two fields touches no `undefined`
+  // field and so reaches no check. It only meets the rule when it MOVES into a flagged stage, or
+  // when someone tries to empty one of the two fields it does still have.
+  const blanking = missingContactFields({
+    // `undefined` (field not in the PATCH) is deliberately mapped to a non-blank sentinel, so
+    // "not mentioned" never counts as "being cleared".
+    contactName: data.contactName === undefined ? "-" : data.contactName,
+    phone: data.phone === undefined ? "-" : data.phone,
+  });
+  if (blanking.length > 0) {
+    const stage = await db.stage.findUnique({
+      where: { id: found.stageId },
+      select: { requiresContact: true, type: true, name: true },
+    });
+    // A missing stage row is not this function's problem to report (the update below would fail
+    // loudly on the FK); the rule simply has nothing to key off, so it does not fire.
+    if (stage && stageDemandsContact(stage)) throw new ContactRequiredError(blanking, stage.name);
+  }
+
   const renamed = data.companyName !== undefined && data.companyName !== found.companyName;
   const nextKey = data.companyName !== undefined ? normalizeBuildingName(data.companyName) : null;
   if (data.companyName !== undefined && !nextKey) throw new Error("companyName (building name) is required");
@@ -222,9 +470,11 @@ export async function updateLead(
   return db.$transaction(async (tx) => {
     const update: Prisma.LeadUncheckedUpdateInput = {};
     if (data.title !== undefined) update.title = data.title;
-    if (data.contactName !== undefined) update.contactName = data.contactName;
+    // Normalized on the way in: a blank reaches the column as NULL (and only ever gets here for a
+    // stage that does not demand contact details — the guard above already refused the rest).
+    if (data.contactName !== undefined) update.contactName = blankToNull(data.contactName);
     if (data.email !== undefined) update.email = data.email;
-    if (data.phone !== undefined) update.phone = data.phone;
+    if (data.phone !== undefined) update.phone = blankToNull(data.phone);
     if (data.source !== undefined) update.source = data.source;
     if (data.priority !== undefined) update.priority = data.priority;
     if (data.expectedCloseDate !== undefined) update.expectedCloseDate = data.expectedCloseDate;
@@ -397,6 +647,18 @@ export async function moveLeadStage(
     where: { id: toStageId, companyId: lead.companyId, teamId: lead.teamId },
   });
   if (!to) throw new NotFoundError("target stage not in this team");
+
+  // CONTACT DETAILS FIRST, NEXT ACTIVITY SECOND. Both are checked before any write; the ORDER
+  // decides which one a caller missing both is told about, and it is deliberate.
+  //
+  // The contact gate is the CHEAPER one to satisfy: the details are on the lead already or they
+  // are not, and the form asks for them as soon as the drop target is known. The next activity is
+  // a date, a time box and a title the user has to compose. Reporting next-activity first would
+  // have someone fill in a meeting, press save, and only THEN be told the drag was never going to
+  // land — the worst possible order, and the one the UI deliberately avoids by asking for contact
+  // details up front. The server refuses in the same order so a client that skips the client-side
+  // pre-check gets the same first answer rather than a different one.
+  assertContactPresent(to, lead);
 
   // BEFORE ANY WRITE, and ignored for WON/LOST: a closed deal has no next step by definition, and
   // demanding one there would make the Won button impossible to press.

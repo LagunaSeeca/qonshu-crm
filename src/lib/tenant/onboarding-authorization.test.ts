@@ -255,7 +255,8 @@ describe("ONBOARDING: the building and the residents, never the money", () => {
     expect((await listCompanyServiceFees(testPrisma, w.suMember)).totals.billed).toBe(300);
     const analytics = await getAccountAnalytics(testPrisma, w.suMember, w.mine.id, RANGE);
     expect(analytics.status).toBe("ok");
-    expect(analytics.kpis.totalDebt).toBe(9999);
+    // A MEMBER does not hold view_money_analytics: the money KPIs are ABSENT (keys, not zeros).
+    expect("totalDebt" in analytics.kpis).toBe(false);
   });
 
   it("is refused settlements, the CRM, the dashboard, reports and /work", async () => {

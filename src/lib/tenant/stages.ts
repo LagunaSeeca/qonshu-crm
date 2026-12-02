@@ -1,5 +1,6 @@
 import type { PrismaClient, Stage, StageType } from "@prisma/client";
 import { ForbiddenError, NotFoundError, type SessionUser } from "@/lib/auth/guards";
+import { leadReadScopeWhere } from "./scope";
 
 export class StageHasLeadsError extends Error {}
 export class LastStageError extends Error {}
@@ -51,11 +52,19 @@ export async function seedTeamStages(db: PrismaClient, companyId: string, teamId
   if (existing > 0) return;
   const template = await db.stage.findMany({ where: { companyId, teamId: null }, orderBy: { order: "asc" } });
   const source = template.length > 0
-    ? template.map((s) => ({ name: s.name, type: s.type, probability: s.probability }))
-    : DEFAULT_STAGES;
+    ? template.map((s) => ({
+        name: s.name, type: s.type, probability: s.probability,
+        // COPIED, like every other column of the template. Without this a company that ticked
+        // "contact details required" on its template would silently lose the rule for every team
+        // created afterwards — the one case where a template that LOOKS right produces pipelines
+        // that are not.
+        requiresContact: s.requiresContact,
+      }))
+    : DEFAULT_STAGES.map((s) => ({ ...s, requiresContact: false }));
   await db.stage.createMany({
     data: source.map((s, i) => ({
-      companyId, teamId, name: s.name, type: s.type, probability: s.probability, order: i,
+      companyId, teamId, name: s.name, type: s.type, probability: s.probability,
+      requiresContact: s.requiresContact, order: i,
     })),
   });
 }
@@ -112,6 +121,51 @@ export async function resolveStageScope(
   throw new ForbiddenError(`role ${user.role} has no stage scope`);
 }
 
+// READ-ONLY, COMPANY-WIDE STAGE NAMES — the columns the CRM board and list need now that every
+// user sees every team's leads (see leadReadScopeWhere in scope.ts). Without it a viewer would get
+// cards whose `stageId` matches none of their own team's stages and the board would silently drop
+// them.
+//
+// `resolveStageScope` (above) IS THE WRITE PATH AND IS UNCHANGED: create/update/reorder/delete all
+// take a StageScope, which can still only ever name ONE team — the caller's own, or, for a super
+// admin, a team they named explicitly. This function returns no StageScope and nothing here can be
+// handed to those functions, which is the whole reason it returns a flat view type instead.
+//
+// TEMPLATE ROWS ARE EXCLUDED (`teamId: { not: null }`). The org default template is what new teams
+// are seeded FROM; no lead ever points at one, so a template row on a board would be an empty
+// column that can never be filled.
+// `requiresContact` IS PART OF THIS VIEW, not just of the admin-only write payload: the board
+// marks those columns and pre-checks a drag against the card's contact fields before it ever
+// posts, so the user is told "this column needs a phone" while the card is still under the
+// cursor. The server re-checks in moveLeadStage regardless — this is a drawing hint plus a
+// client-side shortcut, never the enforcement.
+export type StageNameView = {
+  id: string; name: string; type: StageType; order: number; teamId: string; teamName: string;
+  requiresContact: boolean;
+};
+
+export async function listStageNamesForView(
+  db: Pick<PrismaClient, "stage">, user: SessionUser,
+): Promise<StageNameView[]> {
+  // The same gate as every other CRM read: PARTNER_VIEWER and ONBOARDING are refused, a companyless
+  // or teamless session fails closed.
+  const { companyId } = leadReadScopeWhere(user);
+  const rows = await db.stage.findMany({
+    where: { companyId, teamId: { not: null } },
+    orderBy: [{ order: "asc" }, { name: "asc" }],
+    select: {
+      id: true, name: true, type: true, order: true, teamId: true, requiresContact: true,
+      team: { select: { name: true } },
+    },
+  });
+  return rows.map((s) => ({
+    id: s.id, name: s.name, type: s.type, order: s.order, requiresContact: s.requiresContact,
+    // teamId is non-null by the WHERE above; the assertion is what keeps the view type flat.
+    teamId: s.teamId as string,
+    teamName: s.team?.name ?? "—",
+  }));
+}
+
 export function listStages(db: PrismaClient, scope: StageScope): Promise<Stage[]> {
   return db.stage.findMany({
     where: { companyId: scope.companyId, teamId: scope.teamId },
@@ -119,8 +173,13 @@ export function listStages(db: PrismaClient, scope: StageScope): Promise<Stage[]
   });
 }
 
+// `requiresContact` is settable here and in updateStage, through the COMPANY_ADMIN-only gate the
+// stage routes already apply. It is the ONLY way the rule is turned on or off for a column: there
+// is no name-based inference anywhere, so a team that renames "Qualified" keeps whatever the flag
+// says, and a team the backfill could not recognise stays unguarded until an admin ticks it.
 export async function createStage(
-  db: PrismaClient, scope: StageScope, args: { name: string; type?: StageType; probability?: number },
+  db: PrismaClient, scope: StageScope,
+  args: { name: string; type?: StageType; probability?: number; requiresContact?: boolean },
 ): Promise<Stage> {
   const max = await db.stage.aggregate({
     where: { companyId: scope.companyId, teamId: scope.teamId },
@@ -129,14 +188,16 @@ export async function createStage(
   return db.stage.create({
     data: {
       companyId: scope.companyId, teamId: scope.teamId, name: args.name,
-      type: args.type ?? "OPEN", probability: args.probability ?? 0, order: (max._max.order ?? -1) + 1,
+      type: args.type ?? "OPEN", probability: args.probability ?? 0,
+      requiresContact: args.requiresContact ?? false,
+      order: (max._max.order ?? -1) + 1,
     },
   });
 }
 
 export async function updateStage(
   db: PrismaClient, scope: StageScope, id: string,
-  data: { name?: string; type?: StageType; probability?: number },
+  data: { name?: string; type?: StageType; probability?: number; requiresContact?: boolean },
 ): Promise<Stage> {
   const found = await findInScope(db, scope, id);
   if (!found) throw new NotFoundError("stage not in scope");

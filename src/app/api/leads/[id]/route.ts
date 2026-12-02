@@ -21,7 +21,11 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 // to someone else is a team-admin action. Before, any member who could see a lead could PATCH
 // its owner — and under the team scope rules would then never see it again.
 const Patch = z.object({
-  title: z.string().min(1).optional(), contactName: z.string().min(1).optional(),
+  title: z.string().min(1).optional(),
+  // NULLABLE: clearing the contact name is a legitimate edit. updateLead refuses it — 400
+  // `contact_required` naming the field — only while the lead sits in a stage whose
+  // `requiresContact` is set, which again is a fact this schema cannot know.
+  contactName: z.string().nullable().optional(),
   email: z.string().email().nullable().optional(), phone: z.string().nullable().optional(),
   companyName: z.string().trim().min(1).optional(), source: z.string().nullable().optional(),
   priority: z.enum(["LOW","MEDIUM","HIGH"]).optional(),

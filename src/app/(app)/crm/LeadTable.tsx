@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
 export type LeadRow = {
   id: string;
   title: string;
-  contactName: string;
+  contactName: string | null;
   phone: string | null;
   stageName: string;
   priority: string;
@@ -117,7 +117,7 @@ export function LeadTable({ rows }: { rows: LeadRow[] }) {
                 </Link>
               </TableCell>
               <TableCell className="text-muted-foreground">
-                <div className="text-foreground">{r.contactName}</div>
+                <div className={r.contactName ? "text-foreground" : "text-muted-foreground"}>{r.contactName ?? "No contact yet"}</div>
                 {r.phone && (
                   <div className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
                     <Phone className="size-3 shrink-0" />

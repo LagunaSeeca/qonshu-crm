@@ -14,6 +14,8 @@ export type Action =
   | "view_settlements"
   | "write_settlements"
   | "view_financials"
+  | "view_usage_analytics"
+  | "view_money_analytics"
   | "view_object_detail"
   | "edit_accounts"
   | "manage_onboarding"
@@ -59,6 +61,33 @@ const MATRIX: Record<Action, readonly Role[]> = {
   // money — that is the partner portal's entire purpose, and it already holds the strictly
   // narrower view_payment_detail / view_settlements.
   view_financials: ["PARTNER_VIEWER", "MEMBER", "COMPANY_ADMIN", "SUPER_ADMIN"],
+  // ANALYTICS IS NOW TWO CAPABILITIES, AND view_financials IS NOT ONE OF THEM.
+  //
+  // The owner's rule: "sales managers should only see the user-based and building-based
+  // analytics, nothing related to payments". A MEMBER held view_financials, so /analytics, the
+  // dashboard and /reports shipped them debt and payment amounts, while the per-building
+  // Analytics tab was hidden from them altogether (it is gated on view_payment_detail in the
+  // UI). They got the money they must not see and lacked the usage they should.
+  //
+  // WHY NOT JUST DROP MEMBER FROM view_financials: that action also unlocks account attachments
+  // (contracts), the Service fees tab, money custom fields and the per-unit debt/balance that
+  // rides along with view_object_detail. None of that was asked to be removed, and a sales
+  // manager legitimately reads the CRM billing of the buildings they manage. So view_financials
+  // is left exactly as it is and the ANALYTICS surfaces move to these two actions instead.
+  //
+  // USAGE: app users in the building (installs, logged-in/active, engaged), the activation rate
+  // and the per-account/partner row that carries them. No figure here is a sum of money.
+  view_usage_analytics: ["PARTNER_VIEWER", "MEMBER", "COMPANY_ADMIN", "SUPER_ADMIN"],
+  // MONEY, IN ANALYTICS ONLY: total debt, payment counts and amounts, utility payments, the
+  // per-method / per-category amount breakdowns, the distinct-payer count (it is derived from
+  // payment rows) and the dashboard's service-fee roll-up. Same roster as view_payment_detail,
+  // deliberately: "may you see money on an analytics surface" and "may you see WHO paid" happen
+  // to be the same set of roles today, but they answer different questions, and a later widening
+  // of one must not silently widen the other.
+  //
+  // PARTNER_VIEWER IS LISTED. A building's own representative reads their own building's money —
+  // that is the partner portal's whole purpose — so the portal's payload is unchanged.
+  view_money_analytics: ["PARTNER_VIEWER", "COMPANY_ADMIN", "SUPER_ADMIN"],
   // ONBOARDING is ADDED here: the checklist steps are "send the residents an SMS", "add them to
   // the WhatsApp group", "train the manager" — none of which can be done without the unit list and
   // the owner names/phones that this capability unlocks. It carries no money (see view_financials,

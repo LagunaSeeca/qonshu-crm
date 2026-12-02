@@ -154,7 +154,8 @@ export default async function AccountDetailPage({ params }: { params: Promise<{ 
       canManageAssignments={canManageAssignments}
       canViewSettlements={can(user, "view_settlements")}
       canWriteSettlements={can(user, "write_settlements")}
-      canSeePayments={can(user, "view_payment_detail")}
+      canSeeUsageAnalytics={can(user, "view_usage_analytics")}
+      canSeeMoneyAnalytics={can(user, "view_money_analytics")}
       canManagePartnerAccess={admin}
     />
   );

@@ -1,6 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
-import { NotFoundError, assertCan } from "@/lib/auth/guards";
+import { NotFoundError, assertCan, can } from "@/lib/auth/guards";
 import { getAccount } from "./accounts";
 import { fetchPartnerStats } from "@/lib/partner-api/client";
 import { fetchAllPayments, countUniquePayers } from "./partner-payments";
@@ -23,28 +23,70 @@ export type AnalyticsStatus =
 type MethodRow = { method: string; amount: number };
 type CategoryRow = { category: string; amount: number };
 
+export type AccountKpis = {
+  activeUsers: number; // Partner API `logged_in_users` — users active on the app
+  uniquePayingUsers: number; // DISTINCT online (CARD) payers in the range — a count only, no identities
+  totalUsers: number;
+  totalDebt: number; // current debt snapshot from `total_debt` (the historical debt trend is gone)
+  paymentsCount: number;
+  paymentsAmount: number;
+  utilityCount: number;
+  utilityAmount: number;
+};
+
+export type AccountInstalls = {
+  total: number; // `total_installations` — the frontend labels this "Active on App"
+  ios: number;
+  android: number;
+  activated: number;
+  activationRate: number;
+};
+
 export type AccountAnalytics = {
   status: AnalyticsStatus;
-  kpis: {
-    activeUsers: number; // Partner API `logged_in_users` — users active on the app
-    uniquePayingUsers: number; // DISTINCT online (CARD) payers in the range — a count only, no identities
-    totalUsers: number;
-    totalDebt: number; // current debt snapshot from `total_debt` (the historical debt trend is gone)
-    paymentsCount: number;
-    paymentsAmount: number;
-    utilityCount: number;
-    utilityAmount: number;
-  };
-  installs: {
-    total: number; // `total_installations` — the frontend labels this "Active on App"
-    ios: number;
-    android: number;
-    activated: number;
-    activationRate: number;
-  };
+  kpis: AccountKpis;
+  installs: AccountInstalls;
   byMethod: MethodRow[];
   byCategory: CategoryRow[]; // five categories: APARTMENT | PARKING | PROPERTY | OFFICE | UTILITY
 };
+
+// The money half of a building's Analytics tab, named ONCE so the money-free mirror below is
+// derived from the real shape with Omit and the two can never drift apart (the same pattern as
+// UnitMoney in src/lib/tenant/account-objects.ts). `uniquePayingUsers` counts heads but is
+// computed from the payment rows and states a payment fact, so it belongs here — see the note on
+// CompanyTotalsMoney in ./company-analytics.ts.
+export type AccountKpisMoney = Pick<
+  AccountKpis,
+  "totalDebt" | "paymentsCount" | "paymentsAmount" | "utilityCount" | "utilityAmount" | "uniquePayingUsers"
+>;
+const MONEY_KPI_KEYS = [
+  "totalDebt",
+  "paymentsCount",
+  "paymentsAmount",
+  "utilityCount",
+  "utilityAmount",
+  "uniquePayingUsers",
+] as const satisfies readonly (keyof AccountKpisMoney)[];
+
+// What a caller with `view_usage_analytics` but NOT `view_money_analytics` (today: MEMBER, the
+// sales manager) gets: the building's app-user and install figures, and no money key at all —
+// absent, not 0, because a 0 renders as "₼0" and a reader acts on it. `byMethod`/`byCategory` are
+// pure amount breakdowns, so the KEYS are gone rather than emptied.
+export type AccountAnalyticsNoMoney = {
+  status: AnalyticsStatus;
+  kpis: Omit<AccountKpis, keyof AccountKpisMoney>;
+  installs: AccountInstalls;
+};
+
+export type AccountAnalyticsResult = AccountAnalytics | AccountAnalyticsNoMoney;
+
+// Runtime narrowing for consumers of getAccountAnalytics (and its tests). A property test, not a
+// cast: `totalDebt` is one of the AccountKpisMoney keys, so it is absent on the money-free shape
+// by construction — exactly the shape of `reportHasMoney` in ./reports.ts. Additive: no caller
+// behaviour changes, it only lets a holder of the full DTO prove it holds the full DTO.
+export function accountAnalyticsHasMoney(a: AccountAnalyticsResult): a is AccountAnalytics {
+  return "totalDebt" in a.kpis;
+}
 
 export type AccountPayments = {
   status: AnalyticsStatus;
@@ -124,21 +166,40 @@ function mapStats(s: PartnerStatsResponse, uniquePayingUsers: number): AccountAn
   };
 }
 
+// Remove the money keys from one KPI block. `delete` on a shallow copy, so they are genuinely
+// ABSENT from the object — not present-and-undefined, which JSON.stringify would also drop but
+// which a `"totalDebt" in kpis` check would read as present.
+function stripKpiMoney(kpis: AccountKpis): Omit<AccountKpis, keyof AccountKpisMoney> {
+  const copy = { ...kpis } as Record<string, unknown>;
+  for (const k of MONEY_KPI_KEYS) delete copy[k];
+  return copy as Omit<AccountKpis, keyof AccountKpisMoney>;
+}
+
+function usageOnly(a: AccountAnalytics): AccountAnalyticsNoMoney {
+  return { status: a.status, kpis: stripKpiMoney(a.kpis), installs: a.installs };
+}
+
 export async function getAccountAnalytics(
   db: PrismaClient,
   user: SessionUser,
   accountId: string,
   range: { from: Date; to: Date },
-): Promise<AccountAnalytics> {
-  // THE ANALYTICS TAB IS MONEY. Every KPI it returns is a financial fact about the building —
-  // total_debt, payments count and amount, the per-method and per-category amount breakdowns. So
-  // `view_financials`: everyone but ONBOARDING, with a MEMBER unchanged (this has always been their
-  // own buildings' numbers).
+): Promise<AccountAnalyticsResult> {
+  // WHO MAY SEE THIS BUILDING AT ALL is decided below by getAccount (accountScopeWhere: a MEMBER
+  // reaches the buildings they manage or are assigned, inside their own team; a COMPANY_ADMIN
+  // their team; a SUPER_ADMIN the company). That scope is NOT widened here.
+  //
+  // WHAT they see is these two actions. `view_usage_analytics` is the gate on the tab — app
+  // users, installs, activation — and refuses only ONBOARDING, which is in neither action.
+  // `view_money_analytics` decides whether the money half is returned at all; without it the
+  // result is AccountAnalyticsNoMoney (no debt, no payment count/amount, no utility, no
+  // per-method/per-category breakdown, no distinct-payer count).
   //
   // Gated in the SERVICE because the account page is a server component that calls this and hands
   // the DTO to a client component as props — a route-only gate would still ship every figure to the
   // browser. Asserted before the scope lookup: id-independent, so no 403/404 oracle.
-  assertCan(user, "view_financials");
+  assertCan(user, "view_usage_analytics");
+  const withMoney = can(user, "view_money_analytics");
   const acc = await getAccount(db, user, accountId); // tenancy chokepoint: foreign account -> null
   if (!acc) throw new NotFoundError("account not in scope");
 
@@ -153,27 +214,42 @@ export async function getAccountAnalytics(
   // all, so this returns "not-configured" until it is confirmed on /partner-links — by the
   // account team's own admin, or by the owner.
 
+  // One `empty`/`map` helper pair, narrowed to the caller's shape at the end of each branch, so
+  // the aggregation logic is not duplicated per role.
+  const empty = (s: AnalyticsStatus): AccountAnalyticsResult =>
+    withMoney ? emptyAnalytics(s) : usageOnly(emptyAnalytics(s));
+
   let creds: PartnerCredentials | null;
   try {
     creds = resolvePartnerCredentials(acc);
   } catch {
-    return emptyAnalytics("unavailable"); // decrypt failure — do not leak the cause
+    return empty("unavailable"); // decrypt failure — do not leak the cause
   }
-  if (!creds) return emptyAnalytics("not-configured");
+  if (!creds) return empty("not-configured");
+
+  const params = {
+    baseUrl: creds.baseUrl,
+    apiKey: creds.apiKey,
+    partner: creds.partner,
+    dateFrom: isoDate(range.from),
+    dateTo: isoDate(range.to),
+  };
 
   try {
+    // A MONEY-FREE CALLER PAGES NOTHING. fetchAllPayments chases up to MAX_PAGES (20) pages of
+    // payment rows, and the only figure here that needs them is uniquePayingUsers — which is
+    // money and is therefore absent for this caller. Every usage figure comes from the page-1
+    // summary, which is range-wide. So one upstream request instead of up to twenty.
+    if (!withMoney) {
+      const summary = await fetchPartnerStats({ ...params, page: 1, pageSize: 1 });
+      return usageOnly(mapStats(summary, 0));
+    }
     // Pages every payment in the range (live, not persisted) ONLY to count distinct payers; the
     // range-wide aggregates come from the page-1 summary. Rows themselves are never returned here.
-    const all = await fetchAllPayments({
-      baseUrl: creds.baseUrl,
-      apiKey: creds.apiKey,
-      partner: creds.partner,
-      dateFrom: isoDate(range.from),
-      dateTo: isoDate(range.to),
-    });
+    const all = await fetchAllPayments(params);
     return mapStats(all.summary, countUniquePayers(all.payments));
   } catch (e) {
-    return emptyAnalytics(statusForError(e));
+    return empty(statusForError(e));
   }
 }
 

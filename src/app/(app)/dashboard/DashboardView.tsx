@@ -28,21 +28,30 @@ import { UpcomingMeetings, type UpcomingMeetingsData } from "./UpcomingMeetings"
 
 export type PeriodType = "WEEKLY" | "BIWEEKLY" | "MONTHLY" | "YEARLY" | "CUSTOM";
 
+type PartnersUsage = {
+  accounts: number;
+  activeAccounts: number;
+  appUsers: number;
+  activeAppUsers: number;
+  engagedUsers: number;
+  appInstalls: number;
+  installsIos: number;
+  installsAndroid: number;
+};
+type PartnersMoney = { uniquePayingUsers: number; paymentsAmount: number };
+
+// Money-free payload (view_usage_analytics without view_money_analytics): no `finance` key and no
+// money figures on `partners`. Absent keys, never zeroes.
+export type DashboardStatsNoMoney = {
+  sales: { openLeads: number; wonInPeriod: number };
+  activity: { meetingsDone: number; openTasks: number; overdueTasks: number };
+  partners: PartnersUsage;
+};
+
 export type DashboardStats = {
   sales: { openLeads: number; wonInPeriod: number };
   activity: { meetingsDone: number; openTasks: number; overdueTasks: number };
-  partners: {
-    accounts: number;
-    activeAccounts: number;
-    appUsers: number;
-    activeAppUsers: number;
-    uniquePayingUsers: number;
-    engagedUsers: number;
-    paymentsAmount: number;
-    appInstalls: number;
-    installsIos: number;
-    installsAndroid: number;
-  };
+  partners: PartnersUsage & PartnersMoney;
   // collected/transferred/owed are settlement (cash) figures. The service OMITS them entirely for a
   // caller without view_settlements (a MEMBER) — omitted, not 0, because 0 would read as "collected
   // nothing". Optional here so that case is representable; the UI must not render a placeholder.
@@ -52,8 +61,10 @@ export type DashboardStats = {
   finance: { collected?: number; selfCollected?: number; transferred?: number; owed?: number; serviceFeesOutstanding: number };
 };
 
+export type DashboardStatsResult = DashboardStats | DashboardStatsNoMoney;
+
 type Props = {
-  initialStats: DashboardStats;
+  initialStats: DashboardStatsResult;
   initialPeriod: PeriodType;
   /** Independent of the period selector; omitted for PARTNER_VIEWER, which gets no panel. */
   upcoming?: UpcomingMeetingsData | null;
@@ -125,7 +136,7 @@ function KpiGroup({ title, children }: { title: string; children: React.ReactNod
 }
 
 export function DashboardView({ initialStats, initialPeriod, upcoming }: Props) {
-  const [stats, setStats] = useState<DashboardStats>(initialStats);
+  const [stats, setStats] = useState<DashboardStatsResult>(initialStats);
   const [period, setPeriod] = useState<PeriodType>(initialPeriod);
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
@@ -168,6 +179,9 @@ export function DashboardView({ initialStats, initialPeriod, upcoming }: Props) 
     setPeriod("CUSTOM");
     if (nextFrom && nextTo) void load("CUSTOM", nextFrom, nextTo);
   }
+
+  // Narrow once: money tiles and the Finance group render only inside `full`.
+  const full = "finance" in stats ? stats : null;
 
   return (
     <div className="space-y-6">
@@ -246,10 +260,12 @@ export function DashboardView({ initialStats, initialPeriod, upcoming }: Props) 
             label="Users engaged"
             value={stats.partners.engagedUsers.toLocaleString()}
             icon={UserCheck}
-            hint="Made a payment this period"
+            hint={full ? "Made a payment this period" : undefined}
             href="/accounts"
           />
-          <KpiCard label="Payments amount" value={formatMoney(stats.partners.paymentsAmount)} icon={DollarSign} href="/accounts" />
+          {full && (
+            <KpiCard label="Payments amount" value={formatMoney(full.partners.paymentsAmount)} icon={DollarSign} href="/accounts" />
+          )}
           <KpiCard
             label="App installs"
             value={stats.partners.appInstalls.toLocaleString()}
@@ -259,35 +275,37 @@ export function DashboardView({ initialStats, initialPeriod, upcoming }: Props) 
           />
         </KpiGroup>
 
+        {full && (
         <KpiGroup title="Finance">
           {/* Each cash card exists only when the service supplied the figure; /settlements refuses
               members, so the link goes with the card. No placeholder card for a hidden value. */}
-          {stats.finance.collected !== undefined && (
+          {full.finance.collected !== undefined && (
             <KpiCard
               label="Collected (Qonshu-held)"
-              value={formatMoney(stats.finance.collected)}
+              value={formatMoney(full.finance.collected)}
               icon={ArrowDownCircle}
               hint={
-                stats.finance.selfCollected !== undefined && stats.finance.selfCollected > 0
-                  ? `Excludes ${formatMoney(stats.finance.selfCollected)} collected by self-collecting buildings (separate; do not add)`
+                full.finance.selfCollected !== undefined && full.finance.selfCollected > 0
+                  ? `Excludes ${formatMoney(full.finance.selfCollected)} collected by self-collecting buildings (separate; do not add)`
                   : undefined
               }
               href="/settlements"
             />
           )}
-          {stats.finance.transferred !== undefined && (
-            <KpiCard label="Transferred" value={formatMoney(stats.finance.transferred)} icon={ArrowUpCircle} href="/settlements" />
+          {full.finance.transferred !== undefined && (
+            <KpiCard label="Transferred" value={formatMoney(full.finance.transferred)} icon={ArrowUpCircle} href="/settlements" />
           )}
-          {stats.finance.owed !== undefined && (
-            <KpiCard label="Owed" value={formatMoney(stats.finance.owed)} icon={Landmark} emphasize href="/settlements" />
+          {full.finance.owed !== undefined && (
+            <KpiCard label="Owed" value={formatMoney(full.finance.owed)} icon={Landmark} emphasize href="/settlements" />
           )}
           <KpiCard
             label="Service fees outstanding"
-            value={formatMoney(stats.finance.serviceFeesOutstanding)}
+            value={formatMoney(full.finance.serviceFeesOutstanding)}
             icon={ReceiptText}
             href="/service-fees"
           />
         </KpiGroup>
+        )}
       </div>
 
       {upcoming && <UpcomingMeetings data={upcoming} />}

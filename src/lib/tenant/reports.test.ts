@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { testPrisma, resetDb } from "@/test/db";
-import { getReport, toCsv } from "./reports";
+import { withMoney, paymentRowsOf } from "@/test/narrow-money";
+import { getReport, toCsv, reportHasMoney } from "./reports";
 import { fetchPartnerStats } from "@/lib/partner-api/client";
 import { InvalidApiKeyError, UnknownPartnerError, PartnerApiUnavailableError } from "@/lib/partner-api/errors";
 import { makePartnerStats, makePartnerPayment } from "@/test/partner-stats-fixture";
@@ -82,12 +83,12 @@ describe("reports (live partner API)", () => {
       }),
     );
 
-    const r = await getReport(testPrisma, user, { range, label: "July 2026" });
+    const r = withMoney(await getReport(testPrisma, user, { range, label: "July 2026" }), reportHasMoney, "report");
     expect(r.scope).toBe("ALL");
     expect(r.partnerRows.length).toBe(1);
     expect(r.partnerRows[0].paymentsCount).toBe(2);
     expect(r.partnerRows[0].paymentsAmount).toBe(300);
-    expect(r.payments!.length).toBe(2);
+    expect(paymentRowsOf(r).length).toBe(2);
     expect(r.accountStatuses[0].status).toBe("ok");
 
     const csv = toCsv(r);
@@ -121,10 +122,12 @@ describe("reports (live partner API)", () => {
 
     const member = await getReport(testPrisma, su(memberRow), { range, label: "July 2026" });
     expect("payments" in member).toBe(false);
-    expect(member.partnerRows[0].paymentsCount).toBe(3);
-    expect(member.partnerRows[0].paymentsAmount).toBe(350);
+    // A MEMBER does not hold view_money_analytics: money keys are ABSENT (never 0, which would
+    // render as "₼0"). Usage aggregates such as activeAppUsers are still served.
+    expect("paymentsCount" in member.partnerRows[0]).toBe(false);
+    expect("paymentsAmount" in member.partnerRows[0]).toBe(false);
     expect(member.kpis.partners.activeAppUsers).toBe(7);
-    expect(member.kpis.partners.uniquePayingUsers).toBe(2);
+    expect("uniquePayingUsers" in member.kpis.partners).toBe(false);
 
     const json = JSON.stringify(member);
     const csv = toCsv(member);
@@ -133,14 +136,13 @@ describe("reports (live partner API)", () => {
       expect(csv, `csv leaks ${leak}`).not.toContain(leak);
     }
     expect(csv).not.toContain("Payment ID");
-    expect(csv).toContain("Unique paying users,2");
+    expect(csv).not.toContain("Unique paying users");
 
     // Cash is settlement data, which view_settlements withholds from a MEMBER: the keys are
     // absent from the rows and the KPIs (never 0, which would read as a real balance), and the
     // export drops the columns rather than printing blanks.
     expect("collected" in member.partnerRows[0]).toBe(false);
-    expect(member.kpis.finance.collected).toBeUndefined();
-    expect(member.kpis.finance.owed).toBeUndefined();
+    expect("finance" in member.kpis).toBe(false);
     expect(csv).not.toContain("Collected");
     expect(csv).not.toContain("Owed");
   });
@@ -150,7 +152,7 @@ describe("reports (live partner API)", () => {
   // fan-outs per render for the role that runs /reports most, which at ~30 linked accounts was
   // already over the function timeout. The per-account figures and the `partial` flag now come
   // off the SAME fan-out via analytics.partners / accountStatuses / partialByAccount.
-  it("a MEMBER's report pages each account exactly ONCE and still reports per-account partial", async () => {
+  it("a MEMBER's report pages each account ZERO times: no payment fan-out at all", async () => {
     const team = await makeTeam();
     const memberRow = await makeUser("MEMBER", team);
     const acc = await makeAccount(memberRow.id, "Truncated Bldg", "rmem1-p1");
@@ -174,15 +176,22 @@ describe("reports (live partner API)", () => {
       .mocked(fetchPartnerStats)
       .mock.calls.map((c) => c[0] as { page?: number; pageSize?: number })
       .filter((a) => a.page !== undefined && a.pageSize === 500);
-    expect(pagedCalls).toHaveLength(2); // pages 1 and 2, once each — not 4
+    // CHANGED ON PURPOSE: a MEMBER has no `view_money_analytics`, so their report carries no
+    // payment data at all — which means the payment PAGING is skipped outright rather than fetched
+    // and then stripped. Zero paged calls is the point: it is the cheapest possible path for the
+    // role that uses the dashboard most. An admin's fan-out is asserted separately below.
+    expect(pagedCalls).toHaveLength(0);
 
-    // The per-account status survives the detour through the aggregates.
+    // CHANGED ON PURPOSE: `partial` meant "a later PAYMENT page dropped, so the payment figures
+    // are incomplete". A MEMBER now fetches no payment pages at all, so nothing of theirs is
+    // truncated and "ok" is the honest answer — their usage figures come from the page-1 summary,
+    // which covers the whole range. Reporting `partial` here would warn them about data they were
+    // never shown. The admin path, which does page, still surfaces partial (asserted below).
     const st = member.accountStatuses.find((s) => s.accountId === acc.id)!;
-    expect(st.status).toBe("partial");
-    expect(st.reason).toBe("partial");
+    expect(st.status).toBe("ok");
     // Aggregates still come from the page-1 summary, which covers the full range.
-    expect(member.partnerRows[0].paymentsCount).toBe(2);
-    expect(member.partnerRows[0].paymentsAmount).toBe(500);
+    expect("paymentsCount" in member.partnerRows[0]).toBe(false);
+    expect("paymentsAmount" in member.partnerRows[0]).toBe(false);
     // And nothing identity-bearing rode along on the new path.
     expect("payments" in member).toBe(false);
     const json = JSON.stringify(member);
@@ -196,8 +205,8 @@ describe("reports (live partner API)", () => {
     vi.mocked(fetchPartnerStats).mockResolvedValue(
       makePartnerStats({ partner: "radm-p1", payments: [makePartnerPayment({ id: "pay-X" })], payments_total_count: 1 }),
     );
-    const r = await getReport(testPrisma, user, { range, label: "July 2026" });
-    expect(r.payments!.map((p) => p.id)).toEqual(["pay-X"]);
+    const r = withMoney(await getReport(testPrisma, user, { range, label: "July 2026" }), reportHasMoney, "report");
+    expect(paymentRowsOf(r).map((p) => p.id)).toEqual(["pay-X"]);
     expect(toCsv(r)).toContain("pay-X");
   });
 
@@ -215,7 +224,7 @@ describe("reports (live partner API)", () => {
       }),
     );
 
-    const r = await getReport(testPrisma, user, { range, label: "July 2026" });
+    const r = withMoney(await getReport(testPrisma, user, { range, label: "July 2026" }), reportHasMoney, "report");
 
     // Isolate the calls that page the payment ROWS (pageSize 500) from the settlement roll-up's
     // aggregate-only pageSize-1 probe. This asserts the pages COVERED rather than the raw call
@@ -228,7 +237,7 @@ describe("reports (live partner API)", () => {
       .filter((a) => a.page !== undefined && a.pageSize === 500);
     expect([...new Set(pagedCalls.map((a) => a.page))].sort()).toEqual([1, 2, 3]);
     // flattened detail = one row per page
-    expect(r.payments!.map((p) => p.id).sort()).toEqual(["p-1", "p-2", "p-3"]);
+    expect(paymentRowsOf(r).map((p) => p.id).sort()).toEqual(["p-1", "p-2", "p-3"]);
     // aggregate comes from the summary totals (not the page count)
     expect(r.partnerRows[0].paymentsCount).toBe(3);
     expect(r.partnerRows[0].paymentsAmount).toBe(600);
@@ -250,13 +259,13 @@ describe("reports (live partner API)", () => {
       });
     });
 
-    const r = await getReport(testPrisma, user, { range, label: "July 2026" });
+    const r = withMoney(await getReport(testPrisma, user, { range, label: "July 2026" }), reportHasMoney, "report");
     expect(r.accountStatuses[0].status).toBe("partial");
     expect(r.accountStatuses[0].reason).toBe("partial");
     // aggregate still authoritative; only page 1's detail survived
     expect(r.partnerRows[0].paymentsCount).toBe(2);
     expect(r.partnerRows[0].paymentsAmount).toBe(250);
-    expect(r.payments!.map((p) => p.id)).toEqual(["p-1"]);
+    expect(paymentRowsOf(r).map((p) => p.id)).toEqual(["p-1"]);
     expect(toCsv(r)).toContain("Skipped accounts");
   });
 
@@ -279,7 +288,7 @@ describe("reports (live partner API)", () => {
       throw new Error(`unexpected partner key: ${partner}`);
     });
 
-    const r = await getReport(testPrisma, user, { range, label: "July 2026" });
+    const r = withMoney(await getReport(testPrisma, user, { range, label: "July 2026" }), reportHasMoney, "report");
 
     // every account is still a row (shape preserved), errored/unconfigured show 0 payments
     expect(r.partnerRows.length).toBe(6);
@@ -321,7 +330,7 @@ describe("reports (live partner API)", () => {
       }),
     );
 
-    const r = await getReport(db, user, { range, label: "July 2026" });
+    const r = withMoney(await getReport(db, user, { range, label: "July 2026" }), reportHasMoney, "report");
 
     // Only one ACCOUNT is ever fetched, not two, AND its single page of payment rows is fetched
     // exactly ONCE for the whole report: getReport no longer runs a fan-out of its own, it reads
@@ -339,7 +348,7 @@ describe("reports (live partner API)", () => {
     expect(r.partnerRows).toHaveLength(2);
     expect(r.partnerRows.reduce((sum, row) => sum + row.paymentsAmount, 0)).toBe(100);
     expect(r.partnerRows.reduce((sum, row) => sum + row.paymentsCount, 0)).toBe(2);
-    expect(r.payments).toHaveLength(1);
+    expect(paymentRowsOf(r)).toHaveLength(1);
 
     // The loser is reported rather than silently dropped, so the CSV export stays honest.
     const dupeStatus = r.accountStatuses.find((s) => s.reason === "duplicate_partner");

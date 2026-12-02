@@ -24,7 +24,13 @@ export async function GET(req: NextRequest) {
 // empty claim key — a single claim shared by every unnamed building in the company — so it is
 // rejected here as a 400 rather than reaching createLead.
 const Create = z.object({
-  title: z.string().min(1), contactName: z.string().min(1), stageId: z.string().min(1),
+  title: z.string().min(1),
+  // OPTIONAL, and blank normalizes to null (createLeadInTx trims). A lead may be opened with no
+  // contact at all; whether that is allowed depends on the TARGET STAGE'S `requiresContact` flag,
+  // which only a database read knows — so it is enforced in the service and answered as a 400
+  // naming the missing fields (`contact_required`), never by this schema.
+  contactName: z.string().nullable().optional(),
+  stageId: z.string().min(1),
   companyName: z.string().trim().min(1),
   email: z.string().email().optional().or(z.literal("")), phone: z.string().optional(),
   source: z.string().optional(),

@@ -161,9 +161,14 @@ describe("building claim", () => {
     // Whom to talk to — that is the whole purpose of the message.
     expect(claimed.message).toContain("Leyla Holder");
     expect(claimed.message).toContain(held.team.name);
-    // And nothing else. No link, no id, nothing from inside a record they cannot open.
-    expect(claimed.message).not.toContain("/crm/");
-    expect(claimed.message).not.toContain(lead.id);
+    // CHANGED ON PURPOSE: CRM lead reads are now company-wide, so a cross-team MEMBER can open
+    // this lead anyway and the /crm link is no longer a disclosure — withholding it would only
+    // make the refusal harder to act on. The link follows READ ACCESS, not record kind: an
+    // ACCOUNT holder's link is still withheld (accounts were not opened up), which the
+    // account-holder test below pins.
+    expect(claimed.message).toContain(`/crm/${lead.id}`);
+    // What must still never appear: anything from INSIDE the record. Seeing that a building is
+    // taken, and by whom, is not the same as reading its title or its contact.
     expect(claimed.message).not.toContain("SECRET-TITLE");
     expect(claimed.message).not.toContain("SECRET-CONTACT");
     // The structured fields stay available server-side, for logging and for callers that render

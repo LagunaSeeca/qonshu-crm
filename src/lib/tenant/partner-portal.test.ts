@@ -1,11 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { testPrisma, resetDb } from "@/test/db";
+import { withMoney } from "@/test/narrow-money";
 import { makeTeam, makeUser, su, buildingKey, confirmedPartnerLink } from "@/test/fixtures";
 import { getAccount, listAccounts } from "./accounts";
-import { getCompanyAnalytics } from "./company-analytics";
+import { getCompanyAnalytics, hasMoney } from "./company-analytics";
 import { listCompanySettlements } from "./settlements";
 import { listCompanyServiceFees } from "./service-fees";
-import { leadScopeWhere, accountScopeWhere } from "./scope";
+import { leadScopeWhere, leadReadScopeWhere, accountScopeWhere } from "./scope";
+import { listLeadCards, getLeadForView } from "./leads";
 import { createUser, InvalidUserRoleError } from "./users";
 import { ForbiddenError } from "@/lib/auth/guards";
 import type { SessionUser } from "@/lib/auth/guards";
@@ -111,7 +113,7 @@ describe("partner portal security", () => {
 
   it("getCompanyAnalytics: PARTNER_VIEWER sees only their own account's numbers", async () => {
     const { acc1, partnerUser } = await seed("pp-analytics");
-    const a = await getCompanyAnalytics(testPrisma, partnerUser, range);
+    const a = withMoney(await getCompanyAnalytics(testPrisma, partnerUser, range), hasMoney, "company analytics");
     expect(a.totals.accounts).toBe(1);
     expect(a.totals.paymentsAmount).toBe(150);
     expect(a.totals.totalDebt).toBe(40);
@@ -169,6 +171,21 @@ describe("partner portal security", () => {
     expect(accountScopeWhere(partnerUserNoAccount).id).toBe("__no_access__");
   });
 
+  // EXTENDED FOR THE COMPANY-WIDE CRM READ. Leads are now readable by every CRM user, so the one
+  // thing that keeps a partner login out of the pipeline is that the NEW read scope refuses the
+  // role as flatly as the write scope always has. Asserted at the scope AND at the two functions
+  // that consume it, because the scope is only a leak-stopper if the readers actually call it.
+  it("the widened lead READ scope still refuses a PARTNER_VIEWER, at the scope and at every reader", async () => {
+    const { partnerUser, partnerUserNoAccount } = await seed("pp-crm-read");
+    expect(() => leadReadScopeWhere(partnerUser)).toThrow(ForbiddenError);
+    expect(() => leadReadScopeWhere(partnerUserNoAccount)).toThrow(ForbiddenError);
+    await expect(listLeadCards(testPrisma, partnerUser)).rejects.toThrow(ForbiddenError);
+    await expect(getLeadForView(testPrisma, partnerUser, "any-lead-id")).rejects.toThrow(ForbiddenError);
+    // A ForbiddenError, not an empty list: a filtered-empty 200 would be a surface that merely
+    // happens to have no rows today, rather than a door that is shut.
+    await expect(listLeadCards(testPrisma, partnerUserNoAccount)).rejects.toThrow(ForbiddenError);
+  });
+
   it("direct creation: PARTNER_VIEWER without accountId is rejected", async () => {
     const { adminUser } = await seed("pp-inv1");
     await expect(
@@ -208,7 +225,7 @@ describe("partner portal security", () => {
   it("COMPANY_ADMIN (team admin) sees both accounts; a MEMBER sees only the accounts they manage", async () => {
     const { adminUser, memberUser, member, team, c } = await seed("pp-regression");
 
-    const aAdmin = await getCompanyAnalytics(testPrisma, adminUser, range);
+    const aAdmin = withMoney(await getCompanyAnalytics(testPrisma, adminUser, range), hasMoney, "company analytics");
     expect(aAdmin.totals.accounts).toBe(2);
     expect(aAdmin.totals.paymentsAmount).toBe(5150); // 150 + 5000
 
@@ -227,9 +244,14 @@ describe("partner portal security", () => {
     const listAdmin = await listAccounts(testPrisma, adminUser);
     expect(listAdmin).toHaveLength(2);
 
-    // Scope: admin = their team; member = their team AND their own rows.
+    // Scope: admin = their team; member = their team AND their own rows. UNCHANGED by the
+    // company-wide CRM read — this is the WRITE scope, and it is the gate on every mutation.
     expect(leadScopeWhere(adminUser)).toEqual({ companyId: adminUser.companyId, teamId: adminUser.teamId });
     expect(leadScopeWhere(memberUser)).toEqual({ companyId: memberUser.companyId, teamId: memberUser.teamId, ownerId: memberUser.id });
+    // The READ scope is company-wide for both, and the account scope is untouched by either: a
+    // member still sees only the accounts they manage or are assigned to (asserted above).
+    expect(leadReadScopeWhere(adminUser)).toEqual({ companyId: adminUser.companyId });
+    expect(leadReadScopeWhere(memberUser)).toEqual({ companyId: memberUser.companyId });
 
     // Give the member one account of their own: they see exactly that one, not the admin's two.
     const mine = await testPrisma.account.create({

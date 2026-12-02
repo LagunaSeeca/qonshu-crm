@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { testPrisma, resetDb } from "@/test/db";
-import { getCompanyAnalytics } from "./company-analytics";
+import { getCompanyAnalytics, hasMoney } from "./company-analytics";
+import { withMoney } from "@/test/narrow-money";
 import { fetchPartnerStats } from "@/lib/partner-api/client";
 import { InvalidApiKeyError, UnknownPartnerError, PartnerApiUnavailableError } from "@/lib/partner-api/errors";
 import { makePartnerStats, makePartnerPayment } from "@/test/partner-stats-fixture";
@@ -63,9 +64,10 @@ describe("company analytics (live fan-out)", () => {
   });
   afterAll(() => testPrisma.$disconnect());
 
-  it("uniquePayingUsers = distinct CARD payers per account in the range, summed; member sees count only", async () => {
+  it("uniquePayingUsers = distinct CARD payers per account in the range, summed; a member gets no money key", async () => {
     const team = await makeTeam();
     const m = await makeUser("MEMBER", team);
+    const admin = await makeUser("COMPANY_ADMIN", team);
     await makeAccount(m.id, "Acc One", "uniq-p1");
     await makeAccount(m.id, "Acc Two", "uniq-p2");
     vi.mocked(fetchPartnerStats).mockImplementation(async ({ partner }) =>
@@ -82,11 +84,27 @@ describe("company analytics (live fan-out)", () => {
             : [makePartnerPayment({ id: "4", user_id: "u1", user_name: "Xi Hidden", method: "CARD" })],
       }),
     );
+    // THE COUNT IS A MONEY FIGURE (see CompanyTotalsMoney): it is computed from the payment rows
+    // themselves, so it rides with the money half and is checked here through an admin, who holds
+    // view_money_analytics. u1 in partner 1 and u1 in partner 2 are different people (the ids are
+    // per-partner): 1 + 1.
+    const full = withMoney(
+      await getCompanyAnalytics(testPrisma, su(admin), range),
+      hasMoney,
+      "company analytics",
+    );
+    expect(full.totals.uniquePayingUsers).toBe(2);
+    expect(full.totals.uniquePayingUsersPartial).toBe(false);
+
+    // A MEMBER holds view_usage_analytics but NOT view_money_analytics, so the usage figures stay
+    // and every money KEY is gone. Asserted on the keys, not the values: a 0 count would still
+    // render as a real figure a reader acts on.
     const a = await getCompanyAnalytics(testPrisma, su(m), range);
-    // u1 in partner 1 and u1 in partner 2 are different people (ids are per-partner): 1 + 1.
-    expect(a.totals.uniquePayingUsers).toBe(2);
     expect(a.totals.activeUsers).toBe(6);
-    expect(a.totals.uniquePayingUsersPartial).toBe(false);
+    expect("uniquePayingUsers" in a.totals).toBe(false);
+    expect("uniquePayingUsersPartial" in a.totals).toBe(false);
+    expect(Object.keys(a)).not.toContain("byMethod");
+    expect(Object.keys(a)).not.toContain("byCategory");
     expect(JSON.stringify(a)).not.toContain("Hidden");
     // date-filtered, not lifetime: the range is forwarded to the live API.
     expect(fetchPartnerStats).toHaveBeenCalledWith(
@@ -110,7 +128,7 @@ describe("company analytics (live fan-out)", () => {
       makePartnerStats({ partner, total_users: 10, total_payments_amount: 100, total_payments_count: 2 }),
     );
 
-    const a = await getCompanyAnalytics(db, user, range);
+    const a = withMoney(await getCompanyAnalytics(db, user, range), hasMoney, "company analytics");
 
     // One upstream call, one contribution, one partner row — not two of each.
     expect(vi.mocked(fetchPartnerStats)).toHaveBeenCalledTimes(1);
@@ -183,7 +201,7 @@ describe("company analytics (live fan-out)", () => {
       throw new Error(`unexpected partner key: ${partner}`);
     });
 
-    const a = await getCompanyAnalytics(testPrisma, user, range);
+    const a = withMoney(await getCompanyAnalytics(testPrisma, user, range), hasMoney, "company analytics");
 
     expect(a.totals.accounts).toBe(2);
     expect(a.totals.appUsers).toBe(11);
@@ -258,7 +276,7 @@ describe("company analytics (live fan-out)", () => {
       throw new Error(`unexpected partner key: ${partner}`);
     });
 
-    const a = await getCompanyAnalytics(testPrisma, user, range);
+    const a = withMoney(await getCompanyAnalytics(testPrisma, user, range), hasMoney, "company analytics");
 
     expect(a.contributed).toBe(1);
     expect(a.skipped).toBe(4);
@@ -285,7 +303,11 @@ describe("company analytics (live fan-out)", () => {
       makePartnerStats({ partner, total_payments_amount: partner === `${slug}-p2` ? 20 : 180 }),
     );
 
-    const a = await getCompanyAnalytics(testPrisma, user, range, { accountId: acc2.id });
+    const a = withMoney(
+      await getCompanyAnalytics(testPrisma, user, range, { accountId: acc2.id }),
+      hasMoney,
+      "company analytics",
+    );
 
     expect(a.totals.accounts).toBe(1);
     expect(a.partners).toHaveLength(1);
@@ -307,7 +329,7 @@ describe("company analytics (live fan-out)", () => {
       makePartnerStats({ partner, total_payments_amount: partner === `${slugB}-p1` ? 999999 : 10 }),
     );
 
-    const a = await getCompanyAnalytics(testPrisma, userA, range);
+    const a = withMoney(await getCompanyAnalytics(testPrisma, userA, range), hasMoney, "company analytics");
     expect(a.totals.accounts).toBe(1);
     expect(a.partners).toHaveLength(1);
     expect(a.partners[0].accountId).toBe(accA.id);
@@ -320,7 +342,7 @@ describe("company analytics (live fan-out)", () => {
     const slug = `ca-empty-${Date.now()}-${Math.random()}`;
     const { user } = await makeCompanyAndAdmin(slug);
 
-    const a = await getCompanyAnalytics(testPrisma, user, range);
+    const a = withMoney(await getCompanyAnalytics(testPrisma, user, range), hasMoney, "company analytics");
 
     expect(a.totals.accounts).toBe(0);
     expect(a.contributed).toBe(0);

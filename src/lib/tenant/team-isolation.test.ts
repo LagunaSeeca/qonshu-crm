@@ -8,13 +8,18 @@ import { ForbiddenError, NotFoundError, type SessionUser } from "@/lib/auth/guar
 import { errorResponse } from "@/lib/http";
 import { fetchPartnerStats } from "@/lib/partner-api/client";
 import { BuildingClaimedError } from "./building-claim";
-import { createLead, getLead, listLeads, listLeadCards, updateLead, deleteLead, moveLeadStage } from "./leads";
+import {
+  createLead, getLead, getLeadForView, listLeads, listLeadCards, updateLead, deleteLead, moveLeadStage,
+} from "./leads";
+import { leadReadScopeWhere, leadInWriteScope } from "./scope";
+import { addActivity, listActivities } from "./activities";
+import { listAttachments, deleteAttachment, getAttachmentForDownload } from "./attachments";
 import { convertLeadToAccount } from "./lead-conversion";
 import {
   createAccount, getAccount, listAccounts, updateAccount, deleteAccount,
   createPartnerLogin, listPartnerLogins, PartnerLoginExistsError,
 } from "./accounts";
-import { addTask, toggleTask } from "./tasks";
+import { addTask, toggleTask, updateTask, listTasks } from "./tasks";
 import { toggleAccountTask } from "./account-tasks";
 import { togglePlanEntry, updatePlanEntry, deletePlanEntry } from "./plan-entries";
 import { resolveAsk, reopenAsk } from "./account-asks";
@@ -23,8 +28,9 @@ import {
   markFeePaid, markFeeUnpaid, updateServiceFee, deleteServiceFee, listCompanyServiceFees,
 } from "./service-fees";
 import { getMyWork } from "./work";
-import { getDashboardStats } from "./dashboard";
+import { getDashboardStats, hasFinance } from "./dashboard";
 import { getReport, toCsv } from "./reports";
+import { withMoney, paymentRowsOf } from "@/test/narrow-money";
 import { listUsers, listAssignableUsers, getUser, setUserStatus, createUser, InvalidUserRoleError } from "./users";
 import {
   resolveStageScope, listStages, updateStage, createStage, deleteStage, reorderStages, seedTeamStages,
@@ -308,15 +314,45 @@ describe("team isolation", () => {
         }
       });
 
-      it("list leads, lead cards and accounts return exactly the in-scope rows", async () => {
+      it("list leads and accounts return exactly the in-scope rows", async () => {
         const w = await world();
         const actor = w.S[actorKey];
         const expectedLeads = SEES[actorKey].flatMap((o) => w.leads[o]);
         const expectedAccounts = SEES[actorKey].map((o) => w.accounts[o]);
 
         expect(sortIds(await listLeads(testPrisma, actor))).toEqual(sortIds(expectedLeads));
-        expect(sorted((await listLeadCards(testPrisma, actor)).map((c) => c.id))).toEqual(sortIds(expectedLeads));
         expect(sortIds(await listAccounts(testPrisma, actor))).toEqual(sortIds(expectedAccounts));
+      });
+
+      // CHANGED ON PURPOSE — THE PRODUCT RULE MOVED, NOT THE GUARANTEE.
+      //
+      // `listLeadCards` used to be asserted on the line above, against SEES[actor] exactly like
+      // listLeads. It is now the CRM BOARD/LIST read, and the owner's decision is that in the CRM
+      // everyone sees every building with the person in charge named on it. So the expectation is
+      // the whole company for every CRM actor, and the isolation that used to live in the row count
+      // now lives in `canEdit` — which is asserted here against SEES[actor], the same table as
+      // before. `listLeads` (write scope, and the gate behind every mutation) is untouched above,
+      // which is what makes this a widening of one read rather than of the model.
+      it("lead CARDS are company-wide, and canEdit still follows the write scope exactly", async () => {
+        const w = await world();
+        const actor = w.S[actorKey];
+        const everyLeadInTheCompany = OWNERS.flatMap((o) => w.leads[o]);
+        const cards = await listLeadCards(testPrisma, actor);
+
+        expect(sorted(cards.map((c) => c.id))).toEqual(sortIds(everyLeadInTheCompany));
+
+        // Per row: editable iff the WRITE scope would have returned it.
+        const writable = new Set(SEES[actorKey].flatMap((o) => w.leads[o]).map((l) => l.id));
+        for (const c of cards) {
+          expect(c.canEdit, `${actorKey} canEdit on ${c.title}`).toBe(writable.has(c.id));
+        }
+        // And the card says WHO is in charge and in which team — the point of showing it at all.
+        const foreign = cards.find((c) => !writable.has(c.id));
+        if (foreign) {
+          expect(foreign.ownerName).not.toBe("—");
+          expect([w.teamA.name, w.teamB.name]).toContain(foreign.teamName);
+          expect([w.teamA.id, w.teamB.id]).toContain(foreign.teamId);
+        }
       });
 
       it("caller-supplied filters can only narrow the scope, never widen it", async () => {
@@ -644,25 +680,22 @@ describe("team isolation", () => {
         expect(stats.partners.accounts).toBe(sees.length);
         expect(stats.activity.meetingsDone).toBe(childSees.length * 2);
         expect(stats.activity.openTasks).toBe(openTasks);
-        expect(stats.finance.serviceFeesOutstanding).toBe(outstanding);
-        // Cash: a MEMBER has no view_settlements, so the figures are ABSENT from the DTO (never 0,
-        // which would read as a real balance) while the general statistics above still render. For
-        // the roles that do hold it, the fixture's 1/2/4 x 100 rows are TRANSFERS and Collected is
-        // live card takings — 0 here, since these fixture accounts have no confirmed partner link
-        // (same as the settlements roll-up test below; this assertion used to encode the removed
-        // COLLECTED entry type, which is why it still expected `collected` to be the cash sum).
+        // Money: a MEMBER now lacks `view_money_analytics`, so the WHOLE `finance` block is absent
+        // from the DTO -- not zeroed. Absent is the point: a 0 renders as a real "₼0" balance. The
+        // general statistics above still render for them, which is the product rule (sales
+        // managers get usage analytics, no money).
         if (w.S[actorKey].role === "MEMBER") {
-          expect(stats.finance.collected).toBeUndefined();
-          expect(stats.finance.transferred).toBeUndefined();
-          expect(stats.finance.owed).toBeUndefined();
+          expect("finance" in stats).toBe(false);
         } else {
+          const money = withMoney(stats, hasFinance, "dashboard stats");
+          expect(money.finance.serviceFeesOutstanding).toBe(outstanding);
           // CHANGED ON PURPOSE: these accounts have no confirmed partner link, so their Collected
           // is UNKNOWN and no longer folded in as 0 — which means Owed is no longer -Transferred
           // (a figure that read as "the partners owe us that much back"). Collected/Owed sum only
           // the accounts that answered — none here — while Transferred stays the full, known total.
-          expect(stats.finance.collected).toBe(0);
-          expect(stats.finance.transferred).toBe(cash);
-          expect(stats.finance.owed).toBe(0);
+          expect(money.finance.collected).toBe(0);
+          expect(money.finance.transferred).toBe(cash);
+          expect(money.finance.owed).toBe(0);
         }
       });
 
@@ -785,10 +818,10 @@ describe("team isolation", () => {
         expect(sorted(report.partnerRows.map((r) => r.accountId)), `${actorKey} rows`).toEqual(sorted(visible.map((k) => w.accounts[k].id)));
         if (actorKey.startsWith("m")) {
           // MEMBER: no payment rows (and no payer names) anywhere in the payload.
-          expect(report.payments, `${actorKey} payments`).toBeUndefined();
+          expect("payments" in report, `${actorKey} payments`).toBe(false);
           expect(JSON.stringify(report), `${actorKey} payer identity`).not.toContain("payer-partner-");
         } else {
-          expect(sorted(report.payments!.map((p) => p.id)), `${actorKey} payments`).toEqual(sorted(visible.map((k) => `pay-partner-${k}`)));
+          expect(sorted(paymentRowsOf(report).map((p) => p.id)), `${actorKey} payments`).toEqual(sorted(visible.map((k) => `pay-partner-${k}`)));
         }
         expect(sorted(report.accountStatuses.map((s) => s.accountId)), `${actorKey} statuses`).toEqual(sorted(visible.map((k) => w.accounts[k].id)));
         // The strongest form: a foreign partner is never even REQUESTED from the upstream API.
@@ -804,7 +837,12 @@ describe("team isolation", () => {
         // The report's embedded KPIs are the same numbers the dashboard shows.
         const dash = await getDashboardStats(testPrisma, w.S[actorKey], nowRange());
         expect(report.kpis.partners.accounts).toBe(dash.partners.accounts);
-        expect(report.kpis.finance.collected).toBe(dash.finance.collected);
+        if (hasFinance(dash)) {
+          expect(withMoney(report.kpis, hasFinance, "report KPIs").finance.collected).toBe(dash.finance.collected);
+        } else {
+          // Money-free caller: neither the dashboard nor the report's embedded KPIs carry finance.
+          expect("finance" in report.kpis).toBe(false);
+        }
       }
     });
 
@@ -1326,7 +1364,17 @@ describe("team isolation", () => {
       }
     });
 
-    it("a MEMBER's refusal names the holder and their team and nothing from inside the record", async () => {
+    // CHANGED ON PURPOSE for a LEAD holder: the message now carries /crm/<id>.
+    //
+    // WHY THIS IS THE PRODUCT RULE MOVING AND NOT A LEAK BEING WAVED THROUGH: the lead READ scope
+    // is company-wide now, so the colleague being refused can already open /crm/<id> from the board
+    // and see the header, the owner, the team, the stage and the next activity. Withholding the
+    // link protected nothing and made the 409 less useful than the page it sends you back to. What
+    // this test still proves — and what would be the real regression — is that NOTHING FROM INSIDE
+    // THE RECORD travels with it: not the title, the contact, the email, the phone or the source,
+    // and not the owner's or team's ids. The ACCOUNT half below is unchanged in every respect,
+    // because accountScopeWhere was not opened.
+    it("a MEMBER's refusal names the holder, their team and the lead link — and nothing from inside the record", async () => {
       const w = await world();
       const SECRETS = {
         title: "TOP-SECRET-TITLE", contactName: "Secret Contact Person", email: "secret@leak.test",
@@ -1340,10 +1388,13 @@ describe("team isolation", () => {
         const e = (await caught(() => newLead(w, who, "hidden heights", team))) as BuildingClaimedError;
         expect(e).toBeInstanceOf(BuildingClaimedError);
         expect(e.message).toBe(
-          '"hidden heights" is already registered to Mina One (Team Alpha). Ask your team admin to reassign it.',
+          '"hidden heights" is already registered to Mina One (Team Alpha). Ask your team admin to reassign it.'
+          + ` /crm/${holder.id}`,
         );
         const wire = JSON.stringify(await errorResponse(e).json());
-        for (const secret of [...Object.values(SECRETS), holder.id, "/crm", "http", holder.ownerId, w.teamA.id]) {
+        // The lead id and "/crm" are deliberately NOT in this list any more; everything that was
+        // ever actually private still is.
+        for (const secret of [...Object.values(SECRETS), "http", holder.ownerId, w.teamA.id]) {
           expect(e.message, `${who}: message leaks ${secret}`).not.toContain(secret);
           expect(wire, `${who}: wire body leaks ${secret}`).not.toContain(secret);
         }
@@ -1358,7 +1409,11 @@ describe("team isolation", () => {
       expect(e2.message).toContain("Mina One (Team Alpha)");
     });
 
-    it("who gets the link: the holder, the holding team's admin and the SUPER_ADMIN — not the other team's admin", async () => {
+    // CHANGED ON PURPOSE for leads, UNCHANGED for accounts — the two halves of this test are now
+    // the whole point of it. A lead is readable company-wide, so the link goes to everyone the
+    // message goes to. An account is not, so the old rule stands there: only the holder, the
+    // holding team's admin and a super admin get a link.
+    it("a LEAD link now goes to every CRM user, including the other team's admin and a teammate", async () => {
       const w = await world();
       const holder = await newLead(w, "m1", "Linked Lofts");
       const msg = async (actor: ActorKey, team: "A" | "B") =>
@@ -1366,7 +1421,26 @@ describe("team isolation", () => {
       expect(await msg("m1", "A")).toBe(`You already have this building — /crm/${holder.id}`);
       expect(await msg("adminA", "A")).toContain(`/crm/${holder.id}`);
       expect(await msg("sa", "A")).toContain(`/crm/${holder.id}`);
-      expect(await msg("adminB", "B")).not.toContain("/crm/");
+      // These two are the lines that flipped. They used to assert NO link; the lead detail page is
+      // now readable by both, so the link is simply the way to it.
+      expect(await msg("adminB", "B")).toContain(`/crm/${holder.id}`);
+      expect(await msg("m2", "A")).toContain(`/crm/${holder.id}`);
+    });
+
+    it("an ACCOUNT link still goes ONLY to the holder, the holding team's admin and the SUPER_ADMIN", async () => {
+      const w = await world();
+      // Account-held, not lead-held: accountScopeWhere was NOT opened, so this is the rule that
+      // must not have moved. A failure here is a real leak of a building whose record carries
+      // residents' data, payments and settlements.
+      const acct = await createAccount(testPrisma, w.S.m1, { name: "Ledger Lofts" });
+      const msg = async (actor: ActorKey, team: "A" | "B") =>
+        ((await caught(() => newLead(w, actor, "ledger lofts", team))) as BuildingClaimedError).message;
+      expect(await msg("m1", "A")).toBe(`You already have this building — /accounts/${acct.id}`);
+      expect(await msg("adminA", "A")).toContain(`/accounts/${acct.id}`);
+      expect(await msg("sa", "A")).toContain(`/accounts/${acct.id}`);
+      expect(await msg("adminB", "B")).not.toContain("/accounts/");
+      expect(await msg("m2", "A")).not.toContain("/accounts/");
+      // And no CRM link sneaks in through the lead branch either.
       expect(await msg("m2", "A")).not.toContain("/crm/");
     });
   });

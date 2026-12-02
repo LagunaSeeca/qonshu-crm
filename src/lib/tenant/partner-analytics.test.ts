@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from "vitest";
 import { testPrisma, resetDb } from "@/test/db";
 import { makeTeam, makeUser, su, buildingKey, confirmedPartnerLink } from "@/test/fixtures";
-import { getAccountAnalytics, listAccountPayments } from "./partner-analytics";
+import { getAccountAnalytics, listAccountPayments, accountAnalyticsHasMoney } from "./partner-analytics";
+import { withMoney } from "@/test/narrow-money";
 import { fetchPartnerStats, fetchPartners } from "@/lib/partner-api/client";
 import { InvalidApiKeyError, UnknownPartnerError, PartnerApiUnavailableError } from "@/lib/partner-api/errors";
 import { makePartnerStats, makePartnerPayment } from "@/test/partner-stats-fixture";
@@ -65,7 +66,11 @@ describe("partner analytics (live)", () => {
 
   describe("getAccountAnalytics", () => {
     it("maps KPIs, installs, and all 5 category breakdowns from the live stats response", async () => {
-      const { acc, user } = await seed("pa-map");
+      // COMPANY_ADMIN, not the seed default MEMBER: half the mapping asserted below IS the money
+      // half (debt, payment count/amount, utility, byMethod, byCategory), and a MEMBER holds
+      // view_usage_analytics without view_money_analytics, so for them those keys are absent by
+      // design. A member's shape is pinned separately, by key absence, further down.
+      const { acc, user } = await seed("pa-map", { role: "COMPANY_ADMIN" });
       vi.mocked(fetchPartnerStats).mockResolvedValue(
         makePartnerStats({
           total_users: 12,
@@ -89,7 +94,11 @@ describe("partner analytics (live)", () => {
         }),
       );
 
-      const a = await getAccountAnalytics(testPrisma, user, acc.id, range);
+      const a = withMoney(
+        await getAccountAnalytics(testPrisma, user, acc.id, range),
+        accountAnalyticsHasMoney,
+        "account analytics",
+      );
 
       expect(a.status).toBe("ok");
       expect(a.kpis.activeUsers).toBe(6); // logged_in_users, not active_users (9)
@@ -132,7 +141,9 @@ describe("partner analytics (live)", () => {
     });
 
     it("uniquePayingUsers counts DISTINCT online (CARD) payers in the requested range; no identities in the DTO", async () => {
-      const { acc, user } = await seed("pa-uniq");
+      // COMPANY_ADMIN: the distinct-payer COUNT is computed from the payment rows, so it is part of
+      // the money half (see AccountKpisMoney) and a MEMBER is not given it at all.
+      const { acc, user } = await seed("pa-uniq", { role: "COMPANY_ADMIN" });
       vi.mocked(fetchPartnerStats).mockResolvedValue(
         makePartnerStats({
           logged_in_users: 5,
@@ -145,7 +156,11 @@ describe("partner analytics (live)", () => {
           ],
         }),
       );
-      const a = await getAccountAnalytics(testPrisma, user, acc.id, range);
+      const a = withMoney(
+        await getAccountAnalytics(testPrisma, user, acc.id, range),
+        accountAnalyticsHasMoney,
+        "account analytics",
+      );
       expect(a.kpis.uniquePayingUsers).toBe(2);
       expect(a.kpis.activeUsers).toBe(5);
       expect(JSON.stringify(a)).not.toMatch(/Secret|u1|u2/);
@@ -155,8 +170,14 @@ describe("partner analytics (live)", () => {
     });
 
     it("status 'not-configured' when the account has no partner key / API key, and never calls the API", async () => {
-      const { acc, user } = await seed("pa-noconf", { configured: false });
-      const a = await getAccountAnalytics(testPrisma, user, acc.id, range);
+      // COMPANY_ADMIN so the zeroed MONEY half of the empty DTO is still asserted below; the
+      // status/no-fetch half of this test is role-independent.
+      const { acc, user } = await seed("pa-noconf", { configured: false, role: "COMPANY_ADMIN" });
+      const a = withMoney(
+        await getAccountAnalytics(testPrisma, user, acc.id, range),
+        accountAnalyticsHasMoney,
+        "account analytics",
+      );
       expect(a.status).toBe("not-configured");
       expect(a.kpis.paymentsAmount).toBe(0);
       expect(a.byMethod).toEqual([]);

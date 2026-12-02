@@ -103,7 +103,7 @@ const onboardingProps = {
   canManageOnboarding: true,
   canManageAssignments: false,
   canViewSettlements: false,
-  canSeePayments: false,
+  canSeeUsageAnalytics: false,
   canManagePartnerAccess: false,
   activities: [],
   tasks: [],

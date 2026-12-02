@@ -69,7 +69,12 @@ describe("tasks", () => {
   // planned meeting has to write one — exactly one, in the same transaction as the `done` flip.
   it("ticking a MEETING task done writes exactly one MEETING Activity, atomically", async () => {
     const { c, user, l } = await lead();
-    const t = await addTask(testPrisma, user, l.id, { title: "Site visit", kind: "MEETING", startAt: new Date("2026-12-02T09:00:00Z"), dueDate: new Date("2026-12-02T10:00:00Z") });
+    // RELATIVE, not a fixed date: this test's point is that occurredAt is the completion moment
+    // rather than startAt, which only holds while startAt is in the FUTURE. A hard-coded date
+    // silently becomes the past and the test starts failing on that day for no real reason.
+    const futureStart = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const futureEnd = new Date(futureStart.getTime() + 60 * 60 * 1000);
+    const t = await addTask(testPrisma, user, l.id, { title: "Site visit", kind: "MEETING", startAt: futureStart, dueDate: futureEnd });
     const before = new Date();
     const done = await toggleTask(testPrisma, user, t.id, true);
     expect(done.done).toBe(true);
@@ -80,7 +85,7 @@ describe("tasks", () => {
     expect(acts[0].authorId).toBe(user.id);
     // occurredAt is the COMPLETION MOMENT, not startAt (which is in the future here).
     expect(acts[0].occurredAt.getTime()).toBeGreaterThanOrEqual(before.getTime() - 1000);
-    expect(acts[0].occurredAt.getTime()).toBeLessThan(new Date("2026-12-02T09:00:00Z").getTime());
+    expect(acts[0].occurredAt.getTime()).toBeLessThan(futureStart.getTime());
   });
 
   it("un-ticking keeps the logged meeting, and re-ticking does not log a second one", async () => {

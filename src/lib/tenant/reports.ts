@@ -2,10 +2,15 @@ import type { PrismaClient, Account } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
 import { NotFoundError, can } from "@/lib/auth/guards";
 import { getAccount, listAccounts } from "./accounts";
-import { getDashboardStats, type DashboardStats } from "./dashboard";
+import {
+  getDashboardStats,
+  hasFinance,
+  type DashboardStats,
+  type DashboardStatsNoMoney,
+} from "./dashboard";
 import { listCompanySettlements } from "./settlements";
 import { fetchAllPayments } from "./partner-payments";
-import { getCompanyAnalytics } from "./company-analytics";
+import { getCompanyAnalytics, hasMoney, type PartnerRow as AnalyticsPartnerRow } from "./company-analytics";
 import { resolvePartnerCredentials, type PartnerCredentials } from "@/lib/partner-api/credentials";
 import {
   InvalidApiKeyError,
@@ -52,6 +57,24 @@ export type PartnerRow = {
   collectionMode?: "QONSHU" | "SELF";
 };
 
+// THE EXPORT MUST NOT BE THE BACK DOOR INTO WHAT THE PAGE HIDES. A caller with
+// `view_usage_analytics` but NOT `view_money_analytics` (today: MEMBER, the sales manager) gets a
+// report whose money keys are genuinely ABSENT — from the JSON, the RSC props AND the CSV. A 0
+// would be worse than useless here: it reads as "this building took no payments", and a
+// spreadsheet would total it.
+//
+// Derived with Omit over a Pick of the real row, so a money column added above cannot be
+// forgotten here (the src/lib/tenant/account-objects.ts UnitMoney pattern).
+export type PartnerRowMoney = Pick<PartnerRow, "paymentsCount" | "paymentsAmount">;
+export type PartnerRowNoMoney = Omit<PartnerRow, keyof PartnerRowMoney>;
+
+// Per-ROW narrowing, for a consumer holding one report row rather than the whole ReportResult
+// (`toCsv` already does this inline with `"paymentsCount" in r`). A property test, not a cast:
+// `paymentsAmount` is a PartnerRowMoney key, absent on the money-free row by construction.
+export function partnerRowHasMoney(r: PartnerRow | PartnerRowNoMoney): r is PartnerRow {
+  return "paymentsAmount" in r;
+}
+
 // One row per individual payment, flattened across every configured account (paginated live).
 export type PaymentRow = {
   accountId: string;
@@ -94,6 +117,23 @@ export type Report = {
   accountStatuses: AccountReportStatus[];
 };
 
+// The money-free report. `payments` cannot even be optional here: view_payment_detail and
+// view_money_analytics have the same roster, so a caller without the money half never holds
+// payment detail either, and the key is gone rather than absent-but-declared.
+export type ReportNoMoney = Omit<Report, "kpis" | "partnerRows" | "payments"> & {
+  kpis: DashboardStatsNoMoney;
+  partnerRows: PartnerRowNoMoney[];
+};
+
+export type ReportResult = Report | ReportNoMoney;
+
+// Runtime narrowing for toCsv (and any other consumer). A property test, not a cast: on the
+// money-free shape the key is absent by construction, and `finance` is the dashboard's own money
+// key — see DashboardStatsNoMoney.
+export function reportHasMoney(r: ReportResult): r is Report {
+  return "finance" in r.kpis;
+}
+
 // Map a per-account failure to a stable, secret-free reason.
 function skipReason(err: unknown): AccountReportReason {
   if (err instanceof InvalidApiKeyError) return "invalid_key";
@@ -106,7 +146,7 @@ export async function getReport(
   db: PrismaClient,
   user: SessionUser,
   opts: { range: { from: Date; to: Date }; label: string; accountId?: string },
-): Promise<Report> {
+): Promise<ReportResult> {
   // Decided once, here in the service: the server page calls getReport directly, so a route-level
   // gate would not protect the RSC props. Payment rows are never even assembled for a member.
   const withDetail = can(user, "view_payment_detail");
@@ -114,6 +154,10 @@ export async function getReport(
   // MEMBER does not hold, so calling it unconditionally made a member's whole report throw rather
   // than render the general statistics they may see. Skipped, not merely hidden.
   const withSettlements = can(user, "view_settlements");
+  // THE SAME STRIP THE ANALYTICS PAGE APPLIES, so the CSV cannot leak what the page hides: no
+  // per-partner payment count or amount, and KPIs that arrive money-free from getDashboardStats.
+  // Decided here for the same reason as the two above — the server page calls getReport directly.
+  const withMoney = can(user, "view_money_analytics");
   const scope: "ALL" | "PARTNER" = opts.accountId ? "PARTNER" : "ALL";
 
   // Access scoping is unchanged: PARTNER goes through the getAccount chokepoint (foreign id →
@@ -210,8 +254,11 @@ export async function getReport(
   // `rows` is empty for a caller without view_payment_detail — not a claim that the account took
   // no payments (the figures beside it are the page-1 summary totals, which cover the FULL range);
   // the rows are discarded for that caller further down regardless.
+  // `count`/`amount` are OPTIONAL because a money-free caller's fan-out never produced them (and
+  // must not have them invented as 0 further down): for that caller an outcome says only whether
+  // the account contributed.
   type AccountOutcome =
-    | { ok: true; count: number; amount: number; partial: boolean; rows: PartnerPayment[] }
+    | { ok: true; count?: number; amount?: number; partial: boolean; rows: PartnerPayment[] }
     | { ok: false; reason: AccountReportReason };
 
   // EXACTLY ONE UPSTREAM FAN-OUT PER RENDER, FOR EVERY ROLE.
@@ -228,8 +275,18 @@ export async function getReport(
   // account — two full fan-outs per report. At ~30 linked accounts that was already over the
   // Vercel function timeout before the paymentsByAccount reuse landed, and members (sales
   // managers) are the heaviest users of /reports. So the no-detail path must never refetch.
+  //
+  // UNCHANGED BY THE MONEY SPLIT: the reuse is what took /reports from ~1230 upstream calls to
+  // 630, and the money-free path makes it cheaper still rather than giving it up. A member's
+  // analytics fan-out is now summary-only (one request per account, see company-analytics.ts), and
+  // this function still issues NO fan-out of its own: the per-account outcome comes off
+  // `analytics.accountStatuses`, exactly as before.
   const cached = analytics.paymentsByAccount;
-  const analyticsPartnerById = new Map(analytics.partners.map((p) => [p.accountId, p]));
+  // Empty for a money-free caller: `analytics.partners` carries no amount columns for them, and
+  // the rows below must show the absence rather than a fabricated 0.
+  const analyticsPartnerById = new Map<string, AnalyticsPartnerRow>(
+    hasMoney(analytics) ? analytics.partners.map((p) => [p.accountId, p]) : [],
+  );
   const analyticsStatusById = new Map(analytics.accountStatuses.map((s) => [s.accountId, s]));
 
   const outcomes: AccountOutcome[] = await Promise.all(
@@ -255,12 +312,16 @@ export async function getReport(
         const p = analyticsPartnerById.get(account.id);
         return {
           ok: true,
-          count: p?.paymentsCount ?? 0,
-          amount: p?.paymentsAmount ?? 0,
+          // Absent, not 0, for a money-free caller — `analyticsPartnerById` is empty for them.
+          ...(p ? { count: p.paymentsCount, amount: p.paymentsAmount } : {}),
           partial: analytics.partialByAccount.get(account.id) ?? false,
           rows: [],
         };
       }
+      // A money-free caller NEVER REACHES THE UPSTREAM FROM HERE. The fallback below pages every
+      // payment of the account, which is precisely the fan-out their summary-only analytics call
+      // just avoided, and it would fetch payment figures this report then throws away.
+      if (!withMoney) return { ok: true, partial: false, rows: [] };
       // Last resort: an account the analytics scope did not cover at all. With opts.accountId now
       // forwarded, both go through the same scope readers, so this should be unreachable — it is
       // kept so a future scope divergence costs an extra request instead of dropping a row.
@@ -285,7 +346,7 @@ export async function getReport(
     }),
   );
 
-  const liveByAccount = new Map<string, { count: number; amount: number }>();
+  const liveByAccount = new Map<string, { count?: number; amount?: number }>();
   const payments: PaymentRow[] = [];
 
   outcomes.forEach((res, i) => {
@@ -321,14 +382,11 @@ export async function getReport(
   // skipped ones). Live payment figures merge in where available; skipped/errored accounts show 0
   // and are explained by accountStatuses / the CSV "Skipped accounts" section — never faked.
   const settlementByAccount = new Map((settlements?.rows ?? []).map((r) => [r.accountId, r]));
-  const partnerRows: PartnerRow[] = accounts.map((a) => {
-    const live = liveByAccount.get(a.id);
+  const partnerRowsNoMoney: PartnerRowNoMoney[] = accounts.map((a) => {
     const s = settlementByAccount.get(a.id);
     return {
       accountId: a.id,
       accountName: a.name,
-      paymentsCount: live?.count ?? 0,
-      paymentsAmount: live?.amount ?? 0,
       // Absent (not 0) for a caller without view_settlements, AND absent when the figure itself
       // could not be established. `s?.collected ?? 0` used to reinstate here exactly the
       // fabricated ₼0 the settlement service now refuses to produce: an account whose card total
@@ -345,14 +403,28 @@ export async function getReport(
     };
   });
 
-  return {
+  const base = {
     label: opts.label,
     scope,
     accountName,
-    kpis,
-    partnerRows,
-    ...(withDetail ? { payments } : {}),
     accountStatuses: statuses,
+  };
+
+  // THE MONEY-FREE REPORT IS THE DEFAULT and the money columns are added on top of it. `hasFinance`
+  // is what proves the KPI block is the full one — getDashboardStats strips it for the same roles,
+  // so the two halves of this payload can never disagree about which shape they are.
+  if (!withMoney || !hasFinance(kpis)) {
+    return { ...base, kpis, partnerRows: partnerRowsNoMoney };
+  }
+
+  return {
+    ...base,
+    kpis,
+    partnerRows: partnerRowsNoMoney.map((row) => {
+      const live = liveByAccount.get(row.accountId);
+      return { ...row, paymentsCount: live?.count ?? 0, paymentsAmount: live?.amount ?? 0 };
+    }),
+    ...(withDetail ? { payments } : {}),
   };
 }
 
@@ -380,12 +452,22 @@ const REASON_LABEL: Record<AccountReportReason, string> = {
   partial: "payment detail truncated",
 };
 
-export function toCsv(report: Report): string {
+// `PartnerRow[] | PartnerRowNoMoney[]` is a union of ARRAY types, which cannot be `.map`ped
+// directly; widened to one array of the union of elements so the row builder can narrow per row.
+function partnerRowsOf(report: ReportResult): (PartnerRow | PartnerRowNoMoney)[] {
+  return report.partnerRows;
+}
+
+export function toCsv(report: ReportResult): string {
   const k = report.kpis;
+  // THE EXPORT CARRIES EXACTLY WHAT THE PAYLOAD CARRIES. For a caller without
+  // view_money_analytics there are no money rows and no money columns at all — not blank ones,
+  // which a reader (and a spreadsheet) would take for zero.
+  const money = reportHasMoney(report) ? report : null;
   // A report assembled for a caller without view_settlements carries no cash figures at all, so
   // the export drops those rows/columns rather than printing blanks — an empty Collected cell
   // reads as "collected nothing", which is a different (and false) statement.
-  const withSettlements = k.finance.collected !== undefined;
+  const withSettlements = money !== null && money.kpis.finance.collected !== undefined;
   const lines: string[] = [
     `Report,${esc(report.label)}`,
     `Scope,${esc(report.scope)}`,
@@ -399,33 +481,42 @@ export function toCsv(report: Report): string {
     `Partner accounts,${esc(k.partners.accounts)}`,
     `App users,${esc(k.partners.appUsers)}`,
     `Active on app,${esc(k.partners.activeAppUsers)}`,
-    `Unique paying users,${esc(k.partners.uniquePayingUsers)}`,
-    `Users engaged,${esc(k.partners.engagedUsers)}`,
-    `Payments amount,${esc(k.partners.paymentsAmount)}`,
+    // Both of these are payment facts (see CompanyTotalsMoney in ./company-analytics.ts), so the
+    // ROWS disappear for a money-free caller rather than printing 0.
+    ...(money
+      ? [
+          `Unique paying users,${esc(money.kpis.partners.uniquePayingUsers)}`,
+          `Users engaged,${esc(k.partners.engagedUsers)}`,
+          `Payments amount,${esc(money.kpis.partners.paymentsAmount)}`,
+        ]
+      : [`Users engaged,${esc(k.partners.engagedUsers)}`]),
     `App installs,${esc(k.partners.appInstalls)}`,
     `Installs iOS,${esc(k.partners.installsIos)}`,
     `Installs Android,${esc(k.partners.installsAndroid)}`,
-    ...(withSettlements
+    // Read the finance block off `money`, not off `k`: `withSettlements` is a boolean, so it
+    // cannot narrow the ReportResult union, and a money-free report has no `kpis.finance` at all.
+    ...(withSettlements && money
       ? [
           // "Qonshu-held", not a bare "Collected": the figure excludes self-collecting buildings,
           // so an unqualified label invites a month-on-month comparison that reads a building
           // switching to SELF as lost revenue.
-          `Collected (Qonshu-held),${esc(k.finance.collected!)}`,
-          `Transferred,${esc(k.finance.transferred!)}`,
-          `Owed,${esc(k.finance.owed!)}`,
-          `Collected by self-collecting buildings,${esc(k.finance.selfCollected ?? 0)}`,
+          `Collected (Qonshu-held),${esc(money.kpis.finance.collected!)}`,
+          `Transferred,${esc(money.kpis.finance.transferred!)}`,
+          `Owed,${esc(money.kpis.finance.owed!)}`,
+          `Collected by self-collecting buildings,${esc(money.kpis.finance.selfCollected ?? 0)}`,
         ]
       : []),
-    `Service fees outstanding,${esc(k.finance.serviceFeesOutstanding)}`,
+    ...(money ? [`Service fees outstanding,${esc(money.kpis.finance.serviceFeesOutstanding)}`] : []),
     "",
     withSettlements
       ? "Partner,Payments,Payments Amount,Collected,Transferred,Owed,Settled via"
-      : "Partner,Payments,Payments Amount",
-    ...report.partnerRows.map((r) =>
+      : money
+        ? "Partner,Payments,Payments Amount"
+        : "Partner",
+    ...partnerRowsOf(report).map((r) =>
       [
         r.accountName,
-        r.paymentsCount,
-        r.paymentsAmount,
+        ...("paymentsCount" in r ? [r.paymentsCount, r.paymentsAmount] : []),
         ...(withSettlements
           ? [
               cashCell(r.collected),
@@ -446,13 +537,15 @@ export function toCsv(report: Report): string {
     ),
   ];
 
-  // Payments section only exists when the report carries it (view_payment_detail holders).
-  if (report.payments) {
+  // Payments section only exists when the report carries it (view_payment_detail holders). Go
+  // through `money`: a caller without view_money_analytics gets the money-free variant, which has
+  // no `payments` key, and reading it off the union would put the section back into their CSV.
+  if (money?.payments) {
     lines.push(
       "",
       "Payments",
       "Account,Payment ID,User ID,User Name,Date,Amount,Method,Category",
-      ...report.payments.map((p) =>
+      ...money.payments.map((p) =>
         [p.accountName, p.id, p.userId, p.userName, p.date, p.amount, p.method, p.category].map(esc).join(","),
       ),
     );

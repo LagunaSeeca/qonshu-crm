@@ -1,7 +1,10 @@
 import { describe, it, expect } from "vitest";
 import type { Role } from "@prisma/client";
 import { ForbiddenError, type SessionUser } from "@/lib/auth/guards";
-import { leadScopeWhere, accountScopeWhere, resolveAssignableOwner, resolveLeadOwner } from "./scope";
+import {
+  leadScopeWhere, leadReadScopeWhere, leadInWriteScope, accountScopeWhere,
+  resolveAssignableOwner, resolveLeadOwner,
+} from "./scope";
 
 // PURE UNIT, no database. leadScopeWhere/accountScopeWhere take no db at all, and
 // resolveAssignableOwner gets a hand-made user reader — so every rule, including the
@@ -101,6 +104,231 @@ describe("leadScopeWhere — ONBOARDING", () => {
     expect(() => leadScopeWhere(session("ONBOARDING", { companyId: CO }))).toThrow(ForbiddenError);
     // Not an accident of the missing team: even handed one, the answer is the same.
     expect(() => leadScopeWhere(session("ONBOARDING", { companyId: CO, teamId: T1 }))).toThrow(ForbiddenError);
+  });
+});
+
+// THE WIDENED **READ** SCOPE. The product decision: in the CRM everyone sees every building, with
+// the person in charge named on it. These assertions are the other half of the pair — every test
+// in `leadScopeWhere` above must STAY as it is, because the write scope did not move.
+describe("leadReadScopeWhere", () => {
+  it("is company-wide for a MEMBER: no teamId, no ownerId", () => {
+    // toEqual, not toMatchObject: an extra key here would re-narrow the read and silently undo
+    // the decision; a missing companyId would widen it past the tenant.
+    expect(leadReadScopeWhere(session("MEMBER", { id: "m1" }))).toEqual({ companyId: CO });
+  });
+
+  it("is the same company-wide scope for a COMPANY_ADMIN and a SUPER_ADMIN", () => {
+    expect(leadReadScopeWhere(session("COMPANY_ADMIN"))).toEqual({ companyId: CO });
+    expect(leadReadScopeWhere(session("SUPER_ADMIN", { companyId: CO }))).toEqual({ companyId: CO });
+  });
+
+  it("does NOT widen the write scope — the two disagree, on purpose", () => {
+    const u = session("MEMBER", { id: "m1" });
+    expect(leadScopeWhere(u)).toEqual({ companyId: CO, teamId: T1, ownerId: "m1" });
+    expect(leadReadScopeWhere(u)).toEqual({ companyId: CO });
+  });
+
+  // THE WIDENING MUST NEVER REACH THESE TWO. Both have no CRM at all, and both are refused here in
+  // exactly the same words leadScopeWhere uses — so there is no "read" door into the pipeline.
+  it("refuses PARTNER_VIEWER and ONBOARDING, with or without company/team context", () => {
+    expect(() => leadReadScopeWhere(session("PARTNER_VIEWER", { accountId: "a1" }))).toThrow(ForbiddenError);
+    expect(() => leadReadScopeWhere(session("ONBOARDING", { companyId: CO }))).toThrow(ForbiddenError);
+    expect(() => leadReadScopeWhere(session("ONBOARDING", { companyId: CO, teamId: T1 }))).toThrow(ForbiddenError);
+  });
+
+  // Same fail-closed set as the write scope. A wider read is not a reason to stop checking that the
+  // session is coherent: a teamless member is a broken session either way.
+  it("still fails closed for a teamless COMPANY_ADMIN or MEMBER, and with no company at all", () => {
+    expect(() => leadReadScopeWhere(session("COMPANY_ADMIN", { teamId: null }))).toThrow(ForbiddenError);
+    expect(() => leadReadScopeWhere(session("MEMBER", { teamId: null }))).toThrow(ForbiddenError);
+    expect(() => leadReadScopeWhere(session("MEMBER", { companyId: null }))).toThrow(ForbiddenError);
+    expect(() => leadReadScopeWhere(session("SUPER_ADMIN"))).toThrow(ForbiddenError);
+  });
+
+  it("leaves accountScopeWhere alone — a PARTNER_VIEWER stays pinned to their one account", () => {
+    const p = session("PARTNER_VIEWER", { accountId: "a1" });
+    expect(accountScopeWhere(p)).toEqual({ companyId: CO, id: "a1" });
+    // And a MEMBER's account scope is still the membership test, not a company-wide read.
+    const m = accountScopeWhere(session("MEMBER", { id: "m1" }));
+    expect(m.companyId).toBe(CO);
+    expect(m.teamId).toBe(T1);
+    expect(m.AND).toBeDefined();
+  });
+});
+
+// `leadInWriteScope` MUST AGREE WITH `leadScopeWhere`, branch for branch — it is the per-row
+// `canEdit` the UI draws from, and a predicate that disagreed with the query would put an edit
+// button on a row every mutation then refuses (or, worse, hide one the actor really owns).
+describe("leadInWriteScope", () => {
+  const lead = (over: Partial<{ companyId: string; teamId: string; ownerId: string }> = {}) =>
+    ({ companyId: CO, teamId: T1, ownerId: "m1", ...over });
+
+  it("MEMBER: its own lead only — not a teammate's, not another team's", () => {
+    const u = session("MEMBER", { id: "m1" });
+    expect(leadInWriteScope(u, lead())).toBe(true);
+    expect(leadInWriteScope(u, lead({ ownerId: "m2" }))).toBe(false);
+    expect(leadInWriteScope(u, lead({ teamId: T2, ownerId: "m1" }))).toBe(false);
+  });
+
+  it("COMPANY_ADMIN: its whole team, whoever owns the row — and no other team", () => {
+    const u = session("COMPANY_ADMIN");
+    expect(leadInWriteScope(u, lead({ ownerId: "anyone" }))).toBe(true);
+    expect(leadInWriteScope(u, lead({ teamId: T2 }))).toBe(false);
+  });
+
+  it("SUPER_ADMIN with a company context: every team in that company, and nothing outside it", () => {
+    const u = session("SUPER_ADMIN", { companyId: CO });
+    expect(leadInWriteScope(u, lead({ teamId: T2, ownerId: "m3" }))).toBe(true);
+    expect(leadInWriteScope(u, lead({ companyId: "co2" }))).toBe(false);
+  });
+
+  it("another company is never writable, whatever the role", () => {
+    for (const u of [session("MEMBER", { id: "m1" }), session("COMPANY_ADMIN"), session("SUPER_ADMIN", { companyId: CO })]) {
+      expect(leadInWriteScope(u, lead({ companyId: "co2" }))).toBe(false);
+    }
+  });
+
+  // RETURNS FALSE WHERE leadScopeWhere THROWS. A predicate that decides whether to draw a button
+  // must not be able to blow up a page the READ scope already allowed; the throw still happens at
+  // the write, through getLead.
+  it("returns false (never throws) for the roles and sessions the write scope refuses", () => {
+    expect(leadInWriteScope(session("PARTNER_VIEWER", { accountId: "a1" }), lead())).toBe(false);
+    expect(leadInWriteScope(session("ONBOARDING", { companyId: CO }), lead())).toBe(false);
+    expect(leadInWriteScope(session("MEMBER", { id: "m1", teamId: null }), lead())).toBe(false);
+    expect(leadInWriteScope(session("COMPANY_ADMIN", { teamId: null }), lead())).toBe(false);
+    expect(leadInWriteScope(session("MEMBER", { id: "m1", companyId: null }), lead())).toBe(false);
+    expect(leadInWriteScope(session("SUPER_ADMIN"), lead())).toBe(false);
+  });
+
+  // THE AGREEMENT PROOF, rather than two hand-written lists: for every actor/row pair, the
+  // predicate must say exactly what a query built from leadScopeWhere would return.
+  it("agrees with leadScopeWhere for every actor x row combination", () => {
+    const rows = [
+      lead(), lead({ ownerId: "m2" }), lead({ teamId: T2, ownerId: "m3" }), lead({ companyId: "co2" }),
+    ];
+    const actors = [
+      session("MEMBER", { id: "m1" }), session("MEMBER", { id: "m2" }),
+      session("COMPANY_ADMIN"), session("SUPER_ADMIN", { companyId: CO }),
+    ];
+    for (const a of actors) {
+      const s = leadScopeWhere(a);
+      for (const r of rows) {
+        const matchesQuery =
+          r.companyId === s.companyId &&
+          (s.teamId === undefined || r.teamId === s.teamId) &&
+          (s.ownerId === undefined || r.ownerId === s.ownerId);
+        expect(leadInWriteScope(a, r), `${a.role}/${a.id} vs ${JSON.stringify(r)}`).toBe(matchesQuery);
+      }
+    }
+  });
+});
+
+// =================================================================================================
+// THE READ/WRITE SPLIT. leadReadScopeWhere is company-wide on purpose; leadScopeWhere above is not,
+// and the tests in this file for it are the regression guard that the two never merged.
+// =================================================================================================
+describe("leadReadScopeWhere", () => {
+  it("is company-wide for a MEMBER — and is NOT the same object as the write scope", () => {
+    const u = session("MEMBER", { id: "m1" });
+    // toEqual, not toMatchObject: a stray teamId/ownerId here would mean the read never widened.
+    expect(leadReadScopeWhere(u)).toEqual({ companyId: CO });
+    // The write scope is untouched by the widening. This pair IS the feature.
+    expect(leadScopeWhere(u)).toEqual({ companyId: CO, teamId: T1, ownerId: "m1" });
+  });
+
+  it("is company-wide for a COMPANY_ADMIN and a SUPER_ADMIN too", () => {
+    expect(leadReadScopeWhere(session("COMPANY_ADMIN"))).toEqual({ companyId: CO });
+    expect(leadReadScopeWhere(session("SUPER_ADMIN", { companyId: CO }))).toEqual({ companyId: CO });
+  });
+
+  it("refuses PARTNER_VIEWER and ONBOARDING exactly as the write scope does", () => {
+    // Widening the CRM must never reach the two roles that have no CRM at all.
+    expect(() => leadReadScopeWhere(session("PARTNER_VIEWER", { accountId: "a1" }))).toThrow(ForbiddenError);
+    expect(() => leadReadScopeWhere(session("ONBOARDING", { companyId: CO }))).toThrow(ForbiddenError);
+    // Not an accident of the missing team: handed one, the answer is the same.
+    expect(() => leadReadScopeWhere(session("ONBOARDING", { companyId: CO, teamId: T1 }))).toThrow(ForbiddenError);
+  });
+
+  it("still fails closed on a broken session: no company, or a scoped role with no team", () => {
+    expect(() => leadReadScopeWhere(session("MEMBER", { companyId: null }))).toThrow(ForbiddenError);
+    expect(() => leadReadScopeWhere(session("SUPER_ADMIN"))).toThrow(ForbiddenError);
+    // requireTeam is kept even though teamId is not in the returned filter: a teamless member is a
+    // broken session, and "company-wide for everyone" is no excuse to stop checking.
+    expect(() => leadReadScopeWhere(session("MEMBER", { teamId: null }))).toThrow(ForbiddenError);
+    expect(() => leadReadScopeWhere(session("COMPANY_ADMIN", { teamId: null }))).toThrow(ForbiddenError);
+  });
+
+  it("accountScopeWhere is NOT widened — a PARTNER_VIEWER stays pinned to their one account", () => {
+    // Confirmed scope: CRM leads only. Accounts carry residents' data, payments and settlements.
+    const p = session("PARTNER_VIEWER", { accountId: "a1" });
+    expect(accountScopeWhere(p)).toEqual({ companyId: CO, id: "a1" });
+    const m = session("MEMBER", { id: "m1" });
+    expect(accountScopeWhere(m)).toEqual({
+      companyId: CO, teamId: T1,
+      AND: [{ OR: [{ accountManagerId: "m1" }, { assignments: { some: { userId: "m1" } } }] }],
+    });
+  });
+});
+
+describe("leadInWriteScope", () => {
+  const lead = (over: Partial<{ companyId: string; teamId: string; ownerId: string }> = {}) =>
+    ({ companyId: CO, teamId: T1, ownerId: "m1", ...over });
+
+  it("MEMBER: own lead only — not a teammate's, not another team's", () => {
+    const u = session("MEMBER", { id: "m1" });
+    expect(leadInWriteScope(u, lead())).toBe(true);
+    expect(leadInWriteScope(u, lead({ ownerId: "m2" }))).toBe(false);
+    expect(leadInWriteScope(u, lead({ teamId: T2, ownerId: "m1" }))).toBe(false);
+  });
+
+  it("COMPANY_ADMIN: own team, any owner — never a sibling team", () => {
+    const u = session("COMPANY_ADMIN");
+    expect(leadInWriteScope(u, lead({ ownerId: "anyone" }))).toBe(true);
+    expect(leadInWriteScope(u, lead({ teamId: T2 }))).toBe(false);
+  });
+
+  it("SUPER_ADMIN with a company context: every team in it, and nothing outside it", () => {
+    const u = session("SUPER_ADMIN", { companyId: CO });
+    expect(leadInWriteScope(u, lead({ teamId: T2, ownerId: "m3" }))).toBe(true);
+    expect(leadInWriteScope(u, lead({ companyId: "other-co" }))).toBe(false);
+  });
+
+  it("returns FALSE where leadScopeWhere throws, rather than throwing itself", () => {
+    // It decides whether to DRAW a button on a page the read scope already allowed, so it must not
+    // be able to blow that page up. The throw still happens — at the write, in getLead.
+    for (const u of [
+      session("PARTNER_VIEWER", { accountId: "a1" }),
+      session("ONBOARDING", { companyId: CO }),
+      session("MEMBER", { id: "m1", companyId: null }),
+      session("MEMBER", { id: "m1", teamId: null }),
+      session("SUPER_ADMIN"),
+    ]) {
+      expect(leadInWriteScope(u, lead()), `role ${u.role}`).toBe(false);
+    }
+  });
+
+  it("agrees with leadScopeWhere branch for branch (the predicate IS the write scope)", () => {
+    // Mechanical cross-check: for every actor/lead pair, the predicate must equal what a query
+    // built from leadScopeWhere would have returned.
+    const actors = [
+      session("MEMBER", { id: "m1" }), session("MEMBER", { id: "m2" }),
+      session("COMPANY_ADMIN", { id: "a1" }), session("COMPANY_ADMIN", { id: "a2", teamId: T2 }),
+      session("SUPER_ADMIN", { companyId: CO }),
+    ];
+    const rows = [
+      lead(), lead({ ownerId: "m2" }), lead({ teamId: T2, ownerId: "m3" }),
+      lead({ companyId: "other-co", ownerId: "x" }),
+    ];
+    for (const u of actors) {
+      const s = leadScopeWhere(u);
+      for (const r of rows) {
+        const matches =
+          r.companyId === s.companyId &&
+          (s.teamId === undefined || r.teamId === s.teamId) &&
+          (s.ownerId === undefined || r.ownerId === s.ownerId);
+        expect(leadInWriteScope(u, r), `${u.role} ${u.id} -> ${JSON.stringify(r)}`).toBe(matches);
+      }
+    }
   });
 });
 
