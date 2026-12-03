@@ -5,6 +5,7 @@ import { ForbiddenError, NotFoundError } from "@/lib/auth/guards";
 import { BuildingClaimedError } from "@/lib/tenant/building-claim";
 import { SelfCollectingError } from "@/lib/tenant/settlements";
 import { ContactRequiredError, NextActivityRequiredError } from "@/lib/tenant/leads";
+import { EmailTakenError } from "@/lib/tenant/users";
 export { ForbiddenError, NotFoundError };
 
 export class UnauthorizedError extends Error {}
@@ -50,6 +51,13 @@ export function errorResponse(e: unknown): NextResponse {
   // than the 500 an unknown error class gets. Thrown by moveLeadStage before any write.
   if (e instanceof NextActivityRequiredError)
     return NextResponse.json({ error: "next_activity_required", message: e.message }, { status: 400 });
+  // An admin moving someone's login email onto an address another user already holds: 409, with a
+  // machine-readable reason so the form can mark the email field rather than show the bare
+  // "conflict" the generic P2002 branch below produces. Listed BEFORE that branch for the same
+  // reason BuildingClaimedError is — both are unique-index violations wearing a specific meaning.
+  // The message is deliberately generic (see users.ts): it must not reveal who holds the address.
+  if (e instanceof EmailTakenError)
+    return NextResponse.json({ error: "email_taken", message: e.message }, { status: 409 });
   if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
     return NextResponse.json({ error: "conflict" }, { status: 409 });
   }

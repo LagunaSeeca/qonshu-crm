@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,7 +23,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { PageHeader } from "@/components/PageHeader";
-import { UserPlus, Loader2, Users } from "lucide-react";
+import { UserPlus, Loader2, Users, KeyRound, Mail } from "lucide-react";
 
 type Row = { id: string; email: string; name: string; role: string; status: string; teamName?: string | null };
 type Team = { id: string; name: string };
@@ -74,6 +75,7 @@ type Props = {
 };
 
 export function UserAdmin({ initial, accounts = [], isSuper = false, teams = [] }: Props) {
+  const router = useRouter();
   const [rows, setRows] = useState(initial);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
@@ -84,6 +86,99 @@ export function UserAdmin({ initial, accounts = [], isSuper = false, teams = [] 
   const [teamId, setTeamId] = useState("");
   const [creating, setCreating] = useState(false);
   const [toggling, setToggling] = useState<string | null>(null);
+
+  // Credential dialogs. The page itself is admin-only (page.tsx redirects everyone else), so every
+  // viewer of this component may use them; the only per-row refusal is the owner's login, which a
+  // team admin may not touch — that row simply gets no controls (see canManageCredentials).
+  const [pwTarget, setPwTarget] = useState<Row | null>(null);
+  const [pw, setPw] = useState("");
+  const [pwConfirm, setPwConfirm] = useState("");
+  const [pwSaving, setPwSaving] = useState(false);
+  const [emailTarget, setEmailTarget] = useState<Row | null>(null);
+  const [newEmail, setNewEmail] = useState("");
+  const [emailSaving, setEmailSaving] = useState(false);
+
+  const canManageCredentials = (u: Row) => isSuper || u.role !== "SUPER_ADMIN";
+
+  function closePasswordDialog() {
+    // Wipe the secret the moment the dialog closes — nothing of it may outlive the dialog.
+    setPwTarget(null);
+    setPw("");
+    setPwConfirm("");
+  }
+
+  const pwTooShort = pw.length > 0 && pw.length < 8;
+  const pwMismatch = pwConfirm.length > 0 && pw !== pwConfirm;
+
+  async function resetPassword() {
+    if (!pwTarget) return;
+    if (pw.length < 8) return toast.error("Password must be at least 8 characters");
+    if (pw !== pwConfirm) return toast.error("The two passwords don't match");
+    setPwSaving(true);
+    try {
+      const r = await fetch(`/api/users/${pwTarget.id}/password`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password: pw }),
+      });
+      if (r.ok) {
+        closePasswordDialog();
+        toast.success("Password reset — pass the new password to them directly");
+        router.refresh();
+      } else if (r.status === 400) {
+        toast.error("Password must be at least 8 characters");
+      } else if (r.status === 403) {
+        toast.error("You're not allowed to change this user's password");
+      } else if (r.status === 404) {
+        toast.error("That user no longer exists or is out of your scope");
+      } else {
+        toast.error("Password reset failed");
+      }
+    } finally {
+      setPwSaving(false);
+    }
+  }
+
+  function closeEmailDialog() {
+    setEmailTarget(null);
+    setNewEmail("");
+  }
+
+  const emailTrimmed = newEmail.trim();
+  const emailUnchanged = !!emailTarget && emailTrimmed.toLowerCase() === emailTarget.email.toLowerCase();
+
+  async function changeEmail() {
+    if (!emailTarget || !emailTrimmed || emailUnchanged) return;
+    const target = emailTarget;
+    setEmailSaving(true);
+    try {
+      const r = await fetch(`/api/users/${target.id}/email`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: emailTrimmed }),
+      });
+      if (r.ok) {
+        const updated = await r.json().catch(() => ({}));
+        const saved = typeof updated?.email === "string" ? updated.email : emailTrimmed;
+        setRows((rs) => rs.map((x) => (x.id === target.id ? { ...x, email: saved } : x)));
+        closeEmailDialog();
+        toast.success("Email updated — they sign in with the new address from now on");
+        router.refresh();
+      } else if (r.status === 400) {
+        toast.error("Enter a valid email address");
+      } else if (r.status === 403) {
+        toast.error("You're not allowed to change this user's email");
+      } else if (r.status === 404) {
+        toast.error("That user no longer exists or is out of your scope");
+      } else if (r.status === 409) {
+        toast.error("That email is already in use");
+      } else {
+        toast.error("Email change failed");
+      }
+    } finally {
+      setEmailSaving(false);
+    }
+  }
 
   function resetForm() {
     setName("");
@@ -182,7 +277,7 @@ export function UserAdmin({ initial, accounts = [], isSuper = false, teams = [] 
               <TableHead>Role</TableHead>
               {isSuper && <TableHead>Team</TableHead>}
               <TableHead>Status</TableHead>
-              <TableHead className="w-[120px]"></TableHead>
+              <TableHead className="w-[320px]"></TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -194,15 +289,37 @@ export function UserAdmin({ initial, accounts = [], isSuper = false, teams = [] 
                 {isSuper && <TableCell className="text-muted-foreground">{u.teamName ?? "—"}</TableCell>}
                 <TableCell>{statusBadge(u.status)}</TableCell>
                 <TableCell>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={toggling === u.id}
-                    onClick={() => toggle(u.id, u.status)}
-                  >
-                    {toggling === u.id && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
-                    {u.status === "ACTIVE" ? "Deactivate" : "Activate"}
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={toggling === u.id}
+                      onClick={() => toggle(u.id, u.status)}
+                    >
+                      {toggling === u.id && <Loader2 className="mr-1 h-3 w-3 animate-spin" />}
+                      {u.status === "ACTIVE" ? "Deactivate" : "Activate"}
+                    </Button>
+                    {canManageCredentials(u) && (
+                      <>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => { setPw(""); setPwConfirm(""); setPwTarget(u); }}
+                        >
+                          <KeyRound className="mr-1 h-3 w-3" />
+                          Reset password
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => { setNewEmail(u.email); setEmailTarget(u); }}
+                        >
+                          <Mail className="mr-1 h-3 w-3" />
+                          Change email
+                        </Button>
+                      </>
+                    )}
+                  </div>
                 </TableCell>
               </TableRow>
             ))}
@@ -327,6 +444,78 @@ export function UserAdmin({ initial, accounts = [], isSuper = false, teams = [] 
             >
               {creating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Create user
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={pwTarget !== null} onOpenChange={(o) => { if (!o) closePasswordDialog(); }}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Reset password</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <p className="text-sm text-muted-foreground">
+              Set a new password for {pwTarget?.name || pwTarget?.email}. You will need to pass it to them directly.
+            </p>
+            <div className="space-y-1.5">
+              <Label htmlFor="reset-pw">New password <span aria-hidden="true">*</span></Label>
+              <Input
+                id="reset-pw"
+                type="password"
+                autoComplete="new-password"
+                placeholder="Min 8 characters"
+                value={pw}
+                onChange={(e) => setPw(e.target.value)}
+                aria-invalid={pwTooShort}
+              />
+              {pwTooShort && <p className="text-xs text-destructive">Password must be at least 8 characters.</p>}
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="reset-pw-confirm">Confirm password <span aria-hidden="true">*</span></Label>
+              <Input
+                id="reset-pw-confirm"
+                type="password"
+                autoComplete="new-password"
+                value={pwConfirm}
+                onChange={(e) => setPwConfirm(e.target.value)}
+                aria-invalid={pwMismatch}
+              />
+              {pwMismatch && <p className="text-xs text-destructive">The two passwords don&apos;t match.</p>}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={closePasswordDialog}>Cancel</Button>
+            <Button onClick={resetPassword} disabled={pwSaving || pw.length < 8 || pw !== pwConfirm}>
+              {pwSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Reset password
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={emailTarget !== null} onOpenChange={(o) => { if (!o) closeEmailDialog(); }}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Change email</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="change-email">Email address <span aria-hidden="true">*</span></Label>
+              <Input
+                id="change-email"
+                type="email"
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+              />
+              {emailUnchanged && <p className="text-xs text-muted-foreground">That is already their email.</p>}
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={closeEmailDialog}>Cancel</Button>
+            <Button onClick={changeEmail} disabled={emailSaving || !emailTrimmed || emailUnchanged}>
+              {emailSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Change email
             </Button>
           </DialogFooter>
         </DialogContent>

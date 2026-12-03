@@ -1,9 +1,20 @@
-import type { PrismaClient, User, UserStatus, Role, Prisma } from "@prisma/client";
+// `Prisma` is imported as a VALUE here, not just a type: setUserEmail needs
+// `Prisma.PrismaClientKnownRequestError` at runtime to recognise a P2002 unique violation.
+import { Prisma } from "@prisma/client";
+import type { PrismaClient, User, UserStatus, Role } from "@prisma/client";
 import { ForbiddenError, NotFoundError, isAdmin, type SessionUser } from "@/lib/auth/guards";
 import { hashPassword } from "@/lib/auth/password";
 import { pruneAssignmentsOutsideTeam } from "./account-assignments";
 
 export class InvalidUserRoleError extends Error {}
+
+// A new email that another user already holds. Lives HERE rather than in http.ts, matching the
+// three error classes http.ts already imports from tenant modules (BuildingClaimedError,
+// SelfCollectingError, ContactRequiredError): the refusal is a domain fact, and keeping it next to
+// the write that raises it is also what guarantees no import cycle back into the HTTP layer.
+// Mapped to 409 in src/lib/http.ts. It carries NO detail about the colliding row — an admin who
+// may not see another team's users must not learn one of their addresses from a 409 body.
+export class EmailTakenError extends Error {}
 
 // WHAT THIS REPLACES: every function here used to be scoped by COMPANY (a TenantContext of
 // `{ companyId }`), which in a one-company org means "everybody". The isolation boundary is now
@@ -326,4 +337,96 @@ export async function setUserTeam(
     await pruneAssignmentsOutsideTeam(tx, { userId: moved.id, role: moved.role, teamId: moved.teamId });
     return moved;
   });
+}
+
+// ADMIN-INITIATED CREDENTIAL CHANGES. Shared refusal for both of them, and the only thing either
+// of them checks beyond the write itself.
+//
+// WHAT IT IS NOT: it is NOT setUserStatus's pair of refusals, and the differences are deliberate.
+//
+//   - SELF IS ALLOWED. setUserStatus/setUserTeam refuse `id === user.id` because the only
+//     reachable self-change there is self-harm: deactivating yourself logs you out mid-request and
+//     can strand a team with no admin. Changing your own password or email does neither — it is
+//     the ordinary case, and the "change my password" form is the same route. Do not add a self
+//     guard here.
+//   - THE SUPER_ADMIN IS PROTECTED FROM NON-OWNERS ONLY. setUserStatus forbids deactivating the
+//     owner for EVERYONE, including another owner, because the owner account is the recovery path
+//     for every other mistake in this file. Credentials are different: the owner must be able to
+//     rotate their own password and move their own email, so the refusal is scoped to a
+//     non-SUPER_ADMIN actor. Taking over the owner account is the single highest-value escalation
+//     available to a team admin, which is why this is an explicit check and not left to scope.
+//
+// ON BEING BELT-AND-BRACES: with today's data shape a COMPANY_ADMIN cannot even SEE a SUPER_ADMIN
+// (userAdminWhere filters on companyId + teamId, both null on the owner), so that caller gets
+// NotFoundError from getUser above and never reaches this line. The check stays because it is
+// guarding against privilege escalation, and "the scope query happens to exclude it" is a property
+// of a WHERE clause three functions away that a future role or a stray companyId could change.
+function assertCredentialTarget(user: SessionUser, found: User): void {
+  if (found.role === "SUPER_ADMIN" && user.role !== "SUPER_ADMIN") {
+    throw new ForbiddenError("only the super admin can change the super admin's credentials");
+  }
+}
+
+// Set someone's password to a new one, without knowing the old one.
+//
+// The plaintext reaches bcrypt and nothing else: it is never written to a column, never logged, and
+// the returned User carries only `passwordHash` (which the routes do not serialize — the password
+// route answers `{ id }` alone). Hashing goes through hashPassword, the same helper createUser
+// uses, so the cost factor is defined in exactly one place (src/lib/auth/password.ts, bcrypt
+// rounds=10) and a rotation there applies to admin resets too.
+//
+// LENGTH IS THE ROUTE'S JOB, not this function's: the zod body (min 8) mirrors the create route's
+// rule, and keeping it there means the two password entry points state the same policy in the same
+// shape instead of one of them hiding it in a service.
+export async function setUserPassword(
+  db: PrismaClient,
+  user: SessionUser,
+  id: string,
+  password: string,
+): Promise<User> {
+  const found = await getUser(db, user, id);
+  if (!found) throw new NotFoundError("user not in scope");
+  assertCredentialTarget(user, found);
+  const passwordHash = await hashPassword(password);
+  return db.user.update({ where: { id: found.id }, data: { passwordHash } });
+}
+
+// Move someone's login email.
+//
+// NOT NORMALIZED, AND THAT IS A DELIBERATE MATCH RATHER THAN AN OVERSIGHT. createUser writes
+// `args.email` exactly as given, and authorizeCredentials signs in with
+// `findUnique({ where: { email } })` on the raw string, so the whole system treats an address as a
+// case-sensitive literal. Lower-casing only on this path would mean an admin who retyped an
+// address with a capital silently changed what the person has to type at the login box, and would
+// put rows written by this function in a different shape from rows written by createUser. The
+// no-op check below compares literally for the same reason. If addresses should be folded, that is
+// one change across createUser + authorizeCredentials + a backfill, not a divergence introduced
+// here. (Trimming is moot: the route's `z.string().email()` already rejects surrounding
+// whitespace.)
+//
+// UNIQUENESS IS THE DATABASE'S ANSWER, NOT A PRE-READ. User.email is `@unique`; a
+// findUnique-then-update would be a check-then-act race that two concurrent requests can both pass.
+// So the update runs and P2002 is translated. The translation is a DEDICATED error rather than
+// http.ts's generic P2002 -> 409 branch so the 409 provably comes from the email index on this
+// write and not from some unrelated constraint the handler happened to trip.
+export async function setUserEmail(
+  db: PrismaClient,
+  user: SessionUser,
+  id: string,
+  email: string,
+): Promise<User> {
+  const found = await getUser(db, user, id);
+  if (!found) throw new NotFoundError("user not in scope");
+  assertCredentialTarget(user, found);
+  // Same address: answer 200 without a write. Avoids an audit-visible UPDATE for a form that was
+  // submitted unchanged, and sidesteps the pointless self-collision question entirely.
+  if (found.email === email) return found;
+  try {
+    return await db.user.update({ where: { id: found.id }, data: { email } });
+  } catch (e) {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+      throw new EmailTakenError("that email is already in use");
+    }
+    throw e;
+  }
 }

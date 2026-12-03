@@ -10,6 +10,9 @@ import {
   listAssignableUsers,
   listUsers,
   setUserStatus,
+  setUserEmail,
+  setUserPassword,
+  EmailTakenError,
   InvalidUserRoleError,
 } from "./users";
 
@@ -349,5 +352,138 @@ describe("setUserStatus", () => {
     const { member, suMember, admin } = await makeTeamWithUsers();
     expect(member.id).not.toBe(admin.id);
     await expect(setUserStatus(testPrisma, suMember, admin.id, "INACTIVE")).rejects.toThrow(ForbiddenError);
+  });
+});
+
+// Admin-initiated credential changes. The interesting assertions are the ones that distinguish
+// these two functions from setUserStatus: self is ALLOWED, and the super-admin refusal applies to
+// a non-owner actor rather than to everyone.
+describe("setUserPassword / setUserEmail", () => {
+  beforeEach(resetDb);
+  afterAll(() => testPrisma.$disconnect());
+
+  it("the stored hash actually verifies against the new password, and is not the plaintext", async () => {
+    const { member, suAdmin } = await makeTeamWithUsers();
+    await setUserPassword(testPrisma, suAdmin, member.id, "brand-new-pw");
+    const row = await testPrisma.user.findUniqueOrThrow({ where: { id: member.id } });
+    expect(row.passwordHash).not.toBe("brand-new-pw");
+    expect(await verifyPassword("brand-new-pw", row.passwordHash)).toBe(true);
+    expect(await verifyPassword("wrong-password", row.passwordHash)).toBe(false);
+  });
+
+  it("the SUPER_ADMIN changes a MEMBER's password and email", async () => {
+    const { member } = await makeTeamWithUsers();
+    const owner = su(await makeUser("SUPER_ADMIN"));
+    await setUserPassword(testPrisma, owner, member.id, "owner-set-pw");
+    const moved = await setUserEmail(testPrisma, owner, member.id, `${uniq("moved-")}@test.local`);
+    const row = await testPrisma.user.findUniqueOrThrow({ where: { id: member.id } });
+    expect(row.email).toBe(moved.email);
+    expect(await verifyPassword("owner-set-pw", row.passwordHash)).toBe(true);
+  });
+
+  // The DIFFERENCE from setUserStatus/setUserTeam, which both refuse `id === user.id`: the
+  // "change my own password" form posts to this same route, so a self guard here would break it.
+  it("changing your OWN password and email is allowed", async () => {
+    const { admin, suAdmin } = await makeTeamWithUsers();
+    await setUserPassword(testPrisma, suAdmin, admin.id, "my-own-new-pw");
+    const mine = `${uniq("self-")}@test.local`;
+    await setUserEmail(testPrisma, suAdmin, admin.id, mine);
+    const row = await testPrisma.user.findUniqueOrThrow({ where: { id: admin.id } });
+    expect(row.email).toBe(mine);
+    expect(await verifyPassword("my-own-new-pw", row.passwordHash)).toBe(true);
+  });
+
+  // In PRODUCTION data a team admin never even SEES the owner (null companyId + null teamId put it
+  // outside userAdminWhere), so the reachable answer is the 404 asserted in the route tests. This
+  // builds the row the scope query WOULD return — a SUPER_ADMIN carrying the admin's company and
+  // team — to prove the refusal is a real second line of defence rather than dead code resting on
+  // a WHERE clause three functions away.
+  it("a COMPANY_ADMIN is refused a SUPER_ADMIN target even when the row is inside its scope", async () => {
+    const { team, suAdmin } = await makeTeamWithUsers();
+    const reachableOwner = await testPrisma.user.create({
+      data: {
+        companyId: team.companyId,
+        teamId: team.id,
+        email: `${uniq("owner-")}@test.local`,
+        passwordHash: "x",
+        name: "Reachable Owner",
+        role: "SUPER_ADMIN",
+      },
+    });
+    expect(await getUser(testPrisma, suAdmin, reachableOwner.id)).not.toBeNull();
+    await expect(setUserPassword(testPrisma, suAdmin, reachableOwner.id, "takeover-pw"))
+      .rejects.toThrow(ForbiddenError);
+    await expect(setUserEmail(testPrisma, suAdmin, reachableOwner.id, "takeover@test.local"))
+      .rejects.toThrow(ForbiddenError);
+    const still = await testPrisma.user.findUniqueOrThrow({ where: { id: reachableOwner.id } });
+    expect(still.passwordHash).toBe("x");
+    expect(still.email).toBe(reachableOwner.email);
+  });
+
+  // The other half of the super-admin rule, and where it parts company with setUserStatus (which
+  // refuses the owner to EVERYONE): the owner must be able to rotate its own credentials.
+  it("a SUPER_ADMIN may change a SUPER_ADMIN's credentials, including its own", async () => {
+    const owner = await makeUser("SUPER_ADMIN");
+    await setUserPassword(testPrisma, su(owner), owner.id, "rotated-own-pw");
+    const row = await testPrisma.user.findUniqueOrThrow({ where: { id: owner.id } });
+    expect(await verifyPassword("rotated-own-pw", row.passwordHash)).toBe(true);
+  });
+
+  it("another team's user is NotFoundError, and nothing is written", async () => {
+    const mine = await makeTeamWithUsers();
+    const theirs = await makeTeamWithUsers({ companyId: mine.team.companyId });
+    await expect(setUserPassword(testPrisma, mine.suAdmin, theirs.member.id, "cross-team-pw"))
+      .rejects.toThrow(NotFoundError);
+    await expect(setUserEmail(testPrisma, mine.suAdmin, theirs.member.id, "crossteam@test.local"))
+      .rejects.toThrow(NotFoundError);
+    const still = await testPrisma.user.findUniqueOrThrow({ where: { id: theirs.member.id } });
+    expect(still.passwordHash).toBe("x");
+    expect(still.email).toBe(theirs.member.email);
+  });
+
+  it("a MEMBER cannot change anyone's credentials", async () => {
+    const { member, admin, suMember } = await makeTeamWithUsers();
+    await expect(setUserPassword(testPrisma, suMember, member.id, "member-set-pw"))
+      .rejects.toThrow(ForbiddenError);
+    await expect(setUserEmail(testPrisma, suMember, admin.id, "memberset@test.local"))
+      .rejects.toThrow(ForbiddenError);
+  });
+
+  it("an email another user already holds is EmailTakenError, not a raw P2002", async () => {
+    const { team, member, suAdmin } = await makeTeamWithUsers();
+    const other = await makeUser("MEMBER", team);
+    await expect(setUserEmail(testPrisma, suAdmin, member.id, other.email))
+      .rejects.toThrow(EmailTakenError);
+    const still = await testPrisma.user.findUniqueOrThrow({ where: { id: member.id } });
+    expect(still.email).toBe(member.email);
+  });
+
+  // Unchanged address: returns the row without an UPDATE. User carries no updatedAt column, so
+  // "no write" is proved by handing the function a db whose user.update refuses to be called —
+  // which also documents that the early return happens BEFORE any write is attempted.
+  it("the same email is a no-op, with no write", async () => {
+    const { member, suAdmin } = await makeTeamWithUsers();
+    const noWriteDb = {
+      user: {
+        findFirst: (args: unknown) => testPrisma.user.findFirst(args as never),
+        update: () => {
+          throw new Error("setUserEmail attempted a write for an unchanged address");
+        },
+      },
+    } as unknown as typeof testPrisma;
+    const same = await setUserEmail(noWriteDb, suAdmin, member.id, member.email);
+    expect(same.email).toBe(member.email);
+  });
+
+  // Addresses are case-sensitive literals throughout this codebase: createUser writes the string
+  // as given and authorizeCredentials signs in with findUnique on the raw value. This function
+  // matches that rather than silently folding case on one path only — see the note on setUserEmail.
+  it("the address is stored exactly as given, with no case folding", async () => {
+    const { member, suAdmin } = await makeTeamWithUsers();
+    const mixed = `${uniq("Mixed-Case-")}@Test.Local`;
+    const updated = await setUserEmail(testPrisma, suAdmin, member.id, mixed);
+    expect(updated.email).toBe(mixed);
+    const row = await testPrisma.user.findUniqueOrThrow({ where: { id: member.id } });
+    expect(row.email).toBe(mixed);
   });
 });
