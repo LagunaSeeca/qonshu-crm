@@ -55,5 +55,13 @@ export async function resetDb() {
   // Must follow Lead, Account, Stage, AccountFieldDef and User: Lead.teamId and Account.teamId
   // are RESTRICT, so a team still holding either cannot be deleted.
   await testPrisma.team.deleteMany();
+  // Must precede Company, and both lines are explicit for the same reason OnboardingStep and
+  // AccountAssignment above are: OkrKeyResult cascades from OkrObjective and both cascade from
+  // Company, so the company.deleteMany() below would clear them — but an OKR row is a COMPANY-WIDE
+  // row with no team, owner or account to tie it to a fixture, so a leaked one is invisible until
+  // it turns up in another file's board as a phantom objective with somebody else's score. Key
+  // results first: relying on the objective cascade here would make the order look arbitrary.
+  await testPrisma.okrKeyResult.deleteMany();
+  await testPrisma.okrObjective.deleteMany();
   await testPrisma.company.deleteMany();
 }

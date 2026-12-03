@@ -1,9 +1,12 @@
+import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth/session";
 import { prisma } from "@/db/client";
 import { getCompanyAnalytics } from "@/lib/tenant/company-analytics";
 import { listAccounts } from "@/lib/tenant/accounts";
 import { resolvePeriod } from "@/lib/reports/period";
+import { Skeleton } from "@/components/ui/skeleton";
+import { OkrBoardSection } from "@/components/okr/OkrBoardSection";
 import { AnalyticsView } from "./AnalyticsView";
 
 export default async function AnalyticsPage() {
@@ -21,6 +24,7 @@ export default async function AnalyticsPage() {
   ]);
 
   return (
+    <div className="space-y-6">
     <AnalyticsView
       initialData={data}
       initialPeriod="MONTHLY"
@@ -28,5 +32,10 @@ export default async function AnalyticsPage() {
       showCompanyFilter={!isPartner}
       isPartner={isPartner}
     />
+      {/* Streams in on its own: a slow or failing board never delays or blanks the analytics above. */}
+      <Suspense fallback={<Skeleton className="h-40 w-full" />}>
+        <OkrBoardSection user={user} />
+      </Suspense>
+    </div>
   );
 }

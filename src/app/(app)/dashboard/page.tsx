@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth/session";
 import { isAdmin } from "@/lib/auth/guards";
@@ -7,6 +8,8 @@ import { countOverdueMeetings, getUpcomingMeetings } from "@/lib/tenant/work";
 import { leadScopeWhere } from "@/lib/tenant/scope";
 import { resolvePeriod } from "@/lib/reports/period";
 import { PageHeader } from "@/components/PageHeader";
+import { Skeleton } from "@/components/ui/skeleton";
+import { OkrDashboardCard } from "@/components/okr/OkrDashboardCard";
 import { DashboardView } from "./DashboardView";
 import type { UpcomingMeetingsData } from "./UpcomingMeetings";
 
@@ -64,6 +67,10 @@ export default async function Dashboard() {
       />
 
       <DashboardView initialStats={stats} initialPeriod="MONTHLY" upcoming={upcoming} />
+
+      <Suspense fallback={<Skeleton className="h-32 w-full" />}>
+        <OkrDashboardCard user={user} />
+      </Suspense>
     </div>
   );
 }

@@ -22,7 +22,7 @@ export function isPeriodPreset(v: unknown): v is PeriodPreset {
 
 // Absolute instant of Baku-local midnight at the start of (year, month0, day). Date.UTC normalises
 // month overflow/underflow, so month0 = -1 is December of the previous year.
-const bakuStart = (year: number, month0: number, day = 1) => new Date(Date.UTC(year, month0, day) - OFFSET_MS);
+export const bakuStart = (year: number, month0: number, day = 1) => new Date(Date.UTC(year, month0, day) - OFFSET_MS);
 
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MIN_YEAR = 2000;

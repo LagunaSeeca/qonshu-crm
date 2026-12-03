@@ -54,5 +54,6 @@ export const config = {
     "/reports/:path*",
     "/settlements/:path*",
     "/service-fees/:path*",
+    "/okrs/:path*",
   ],
 };

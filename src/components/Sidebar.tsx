@@ -16,6 +16,7 @@ import {
   ListTodo,
   ReceiptText,
   ClipboardCheck,
+  Target,
 } from "lucide-react";
 import { isAdmin, can } from "@/lib/auth/guards";
 import { Badge } from "@/components/ui/badge";
@@ -31,6 +32,7 @@ const NAV = [
   { href: "/service-fees", label: "Service fees", icon: ReceiptText },
   { href: "/reports", label: "Reports", icon: FileBarChart },
   { href: "/analytics", label: "Analytics", icon: BarChart3 },
+  { href: "/okrs", label: "OKRs", icon: Target },
 ];
 
 // Partner logins are read-only and scoped to a single account: they only ever see
@@ -73,9 +75,14 @@ export function Sidebar({ role, companyName, teamName, onNavigate }: SidebarProp
   // behind — and a PARTNER_VIEWER, who must never see the internal checklist, is refused here as
   // well as by PARTNER_NAV_HREFS above.
   const canOnboard = can(navUser, "manage_onboarding");
+  // /okrs redirects callers without view_okrs, so the entry follows the capability (a PARTNER_VIEWER
+  // and ONBOARDING never reach it anyway: PARTNER_NAV_HREFS / ONBOARDING_NAV_HREFS omit it).
+  const canOkrs = can(navUser, "view_okrs");
   const visibleNav = nav.filter(
     (item) =>
-      (item.href !== "/settlements" || canSettle) && (item.href !== "/onboarding" || canOnboard),
+      (item.href !== "/settlements" || canSettle) &&
+      (item.href !== "/onboarding" || canOnboard) &&
+      (item.href !== "/okrs" || canOkrs),
   );
 
   // Team admins and the owner administer users AND decide partner links — a team admin confirms

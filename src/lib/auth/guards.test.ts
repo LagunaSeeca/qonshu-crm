@@ -99,6 +99,16 @@ const EXPECTED: Record<A, Record<Role, boolean>> = {
   manage_onboarding:   { SUPER_ADMIN: true, COMPANY_ADMIN: true,  MEMBER: true,  ONBOARDING: true,  PARTNER_VIEWER: false },
   // Granting access to a building is an administrative act, because an assignment IS data access.
   manage_account_assignments: { SUPER_ADMIN: true, COMPANY_ADMIN: true, MEMBER: false, ONBOARDING: false, PARTNER_VIEWER: false },
+  // A person who can rewrite the target they are measured against is not measured, so MEMBER is
+  // false for the write and true for the read. PARTNER_VIEWER IS FALSE ON BOTH ROWS and that is
+  // the point of the pair existing: OKRs are Qonshu's internal intent about the buildings (how
+  // many to sign, what penetration to reach, what to collect), and the building's own
+  // representative is on the other side of it. If PARTNER_VIEWER ever turns true in `view_okrs`,
+  // the partner portal starts shipping our sales targets to our customers — which is also why
+  // these are NEW actions rather than a reuse of view_usage_analytics, whose roster includes
+  // PARTNER_VIEWER. ONBOARDING is false on both: activation staff have no CRM surface at all.
+  manage_okrs:         { SUPER_ADMIN: true, COMPANY_ADMIN: true,  MEMBER: false, ONBOARDING: false, PARTNER_VIEWER: false },
+  view_okrs:           { SUPER_ADMIN: true, COMPANY_ADMIN: true,  MEMBER: true,  ONBOARDING: false, PARTNER_VIEWER: false },
 };
 const ACTIONS = Object.keys(EXPECTED) as A[];
 const USERS: Record<Role, SessionUser> = {
@@ -121,6 +131,10 @@ const ONBOARDING_MUST_NOT_HOLD: A[] = [
   "view_money_analytics",
   "edit_accounts",
   "manage_account_assignments",
+  // Both OKR halves: the company's sales and collection goals are not part of the post-contract
+  // checklist an activation user runs, and the read action is what keeps them off the board.
+  "view_okrs",
+  "manage_okrs",
 ];
 
 describe("capability matrix (role x action)", () => {

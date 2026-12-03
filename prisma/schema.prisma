@@ -60,6 +60,8 @@ model Company {
   prospects          Prospect[]
   prospectAttempts   ProspectAttempt[]
   prospectPlans      ProspectPlan[]
+  okrObjectives      OkrObjective[]
+  okrKeyResults      OkrKeyResult[]
 }
 
 // A sales team inside the one org (Qonshu). Each team has one COMPANY_ADMIN ("Team Admin" in the
@@ -920,4 +922,74 @@ model ProspectAttempt {
   createdAt  DateTime        @default(now())
 
   @@index([companyId, prospectId])
+}
+
+// ---- OKRs (company-wide in v1: no team scoping) ----
+// Quarterly objectives on a custom fiscal calendar (Q1 Sep-Nov, Q2 Dec-Feb, Q3 Mar-May,
+// Q4 Jun-Aug). An objective holds key results whose weights sum to 100 (enforced in code).
+
+enum OkrAggregation {
+  SUM
+  MONTHLY_RATE
+  LEVEL
+}
+
+enum OkrUnit {
+  COUNT
+  PERCENT
+  MONEY
+}
+
+model OkrObjective {
+  id          String         @id @default(cuid())
+  companyId   String
+  company     Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  // The calendar year containing that fiscal year's September.
+  fiscalYear  Int
+  // CHECK constraint "OkrObjective_quarter_check" exists in the migration
+  // 20261204090000_okrs enforcing: quarter BETWEEN 1 AND 4. Prisma does not model CHECK
+  // constraints, so it will NOT show up in this schema or in `migrate diff`; a future
+  // `prisma migrate dev` must not be allowed to drop it.
+  quarter     Int
+  name        String
+  sortOrder   Int            @default(0)
+  // Bare user id, NO foreign key: deleting a user must not block or cascade.
+  createdById String?
+  keyResults  OkrKeyResult[]
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  @@index([companyId, fiscalYear, quarter])
+}
+
+model OkrKeyResult {
+  id             String         @id @default(cuid())
+  companyId      String
+  company        Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  objectiveId    String
+  objective      OkrObjective   @relation(fields: [objectiveId], references: [id], onDelete: Cascade)
+  name           String
+  // A metric key from code, or "MANUAL". A STRING, not an enum, so adding a metric needs no migration.
+  metric         String
+  aggregation    OkrAggregation
+  unit           OkrUnit
+  money          Boolean        @default(false)
+  // Holds counts, percentages and money in one column; bare Decimal (= DECIMAL(65,30)), the same
+  // shape as ServiceFee.amount / Account.monthlyServiceFee.
+  // CHECK constraint "OkrKeyResult_target_check" exists in the migration 20261204090000_okrs
+  // enforcing: target >= 0 (not modelled by Prisma; see OkrObjective.quarter).
+  target         Decimal
+  baseline       Decimal?
+  // CHECK constraint "OkrKeyResult_weight_check" exists in the same migration enforcing:
+  // weight BETWEEN 0 AND 100 (not modelled by Prisma). Sum-to-100 per objective is enforced in code.
+  weight         Int            @default(0)
+  manualActual   Decimal?
+  manualActualAt DateTime?
+  // Written when the quarter is closed; closed quarters read this instead of live values.
+  frozenActual   Decimal?
+  sortOrder      Int            @default(0)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@index([companyId, objectiveId])
 }

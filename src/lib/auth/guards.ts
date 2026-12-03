@@ -19,7 +19,9 @@ export type Action =
   | "view_object_detail"
   | "edit_accounts"
   | "manage_onboarding"
-  | "manage_account_assignments";
+  | "manage_account_assignments"
+  | "manage_okrs"
+  | "view_okrs";
 export class ForbiddenError extends Error {}
 export class NotFoundError extends Error {}
 
@@ -121,6 +123,35 @@ const MATRIX: Record<Action, readonly Role[]> = {
   // assign could hand their own book to anyone, and an ONBOARDING user who could assign could
   // grant themselves every building in the company.
   manage_account_assignments: ["COMPANY_ADMIN", "SUPER_ADMIN"],
+  // WHO MAY SET THE COMPANY'S GOALS. An OKR is a management instrument: the objectives, the
+  // weights and the targets are what the quarter is judged against, so writing them is an act of
+  // direction, not of data entry.
+  //
+  // COMPANY_ADMIN is the team owner who runs the quarter, and SUPER_ADMIN is listed explicitly
+  // because this matrix does no automatic widening (see the note above) — omitting it here is what
+  // locked the owner out of `write_settlements`-style gates before.
+  //
+  // MEMBER IS ABSENT: a sales manager is measured by the board, and a person who can rewrite the
+  // target they are measured against is not measured at all. They still READ it (view_okrs).
+  // ONBOARDING is absent for the same reason it is absent from every CRM write — activation staff
+  // run a checklist, they do not set company goals. PARTNER_VIEWER is absent because an OKR board
+  // is internal; see view_okrs.
+  manage_okrs: ["COMPANY_ADMIN", "SUPER_ADMIN"],
+  // WHO MAY READ THE BOARD. A MEMBER is on it: the whole point of publishing a quarter's OKRs is
+  // that the people doing the work can see where the company stands against them, and the board is
+  // deliberately COMPANY-WIDE for them (not their own scoped subset — a personal slice of a
+  // company target is a different, misleading number). The money key results inside it are still
+  // filtered by `view_money_analytics`, which a MEMBER lacks, so reading the board is not a way
+  // around the analytics money split.
+  //
+  // PARTNER_VIEWER IS ABSENT AND MUST STAY ABSENT. OKRs are Qonshu's internal goals — how many
+  // buildings we intend to sign, what penetration we want, what we intend to collect. A building's
+  // own representative must never see them, and that is why this is a NEW action rather than a
+  // reuse of `view_usage_analytics`, whose roster includes PARTNER_VIEWER.
+  //
+  // ONBOARDING is absent: activation staff have no CRM surface at all (see scope.ts), and company
+  // sales/collection goals are not part of the post-contract checklist they run.
+  view_okrs: ["MEMBER", "COMPANY_ADMIN", "SUPER_ADMIN"],
 };
 
 // Fails closed: an unknown/future role or an unknown action yields false, never a default-allow.
