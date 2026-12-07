@@ -8,6 +8,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { bakuToday, fmtBaku, isOverdue } from "@/lib/baku-time";
 import type { PlannedItem } from "@/lib/tenant/work";
+import { RangeEmpty, countLabel } from "./RangeFilter";
+import { DEFAULT_RANGE, type Range } from "./range";
 
 // THE PLANNER'S OWN CARD: what is booked, when, and against whom — and the one place a booking
 // can be closed off.
@@ -163,10 +165,16 @@ export function PlannedCard({
   items,
   nowIso,
   planButton,
+  range = DEFAULT_RANGE,
+  total = items.length,
 }: {
+  /** Already narrowed to `range` by the page (overdue rows are never narrowed out). */
   items: PlannedItem[];
   nowIso: string;
   planButton: ReactNode;
+  range?: Range;
+  /** How many planned rows exist before the range filter, to tell "none this week" from "none". */
+  total?: number;
 }) {
   const router = useRouter();
   const now = new Date(nowIso);
@@ -246,16 +254,24 @@ export function PlannedCard({
         <div className="flex items-center gap-2">
           <CalendarClock className="size-4 text-muted-foreground" />
           <CardTitle className="text-base font-semibold">Planned</CardTitle>
+          <Badge variant="outline" className="font-normal text-xs tabular-nums">
+            {countLabel(items.length, total, range)}
+          </Badge>
         </div>
       </CardHeader>
       <CardContent className="pt-4">
         {items.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
             <CalendarClock className="size-8 mb-2 opacity-40" />
-            <p className="text-sm mb-3">
-              Nothing planned. Use Plan to add time for a lead, a building, or your own work.
-            </p>
-            {planButton}
+            <div className="mb-3">
+              <RangeEmpty
+                range={range}
+                total={total}
+                noun="planned items"
+                nothingAtAll="Nothing planned. Use Plan to add time for a lead, a building, or your own work."
+              />
+            </div>
+            {total === 0 && planButton}
           </div>
         ) : (
           <div className="space-y-4">

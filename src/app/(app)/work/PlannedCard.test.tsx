@@ -82,3 +82,25 @@ describe("PlannedCard done control", () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 });
+
+describe("PlannedCard range awareness", () => {
+  it("distinguishes 'nothing this week' from 'nothing at all' and offers All", () => {
+    render(<PlannedCard items={[]} range="week" total={4} nowIso={NOW_ISO} planButton={<button>Plan</button>} />);
+    expect(screen.getByText(/No planned items this week\./)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Show all 4" })).toHaveAttribute("href", "/work");
+    expect(screen.queryByRole("button", { name: "Plan" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the original empty state and Plan button when there is truly nothing", () => {
+    render(<PlannedCard items={[]} range="week" total={0} nowIso={NOW_ISO} planButton={<button>Plan</button>} />);
+    expect(screen.getByText(/Nothing planned\. Use Plan/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Plan" })).toBeInTheDocument();
+  });
+
+  it("shows 'n of total' under a range and keeps the Earlier group", () => {
+    const past = item({ id: "old", title: "Missed call", startAt: new Date("2026-11-20T06:00:00Z"), dueDate: new Date("2026-11-20T07:00:00Z") });
+    render(<PlannedCard items={[past]} range="today" total={3} nowIso={NOW_ISO} planButton={null} />);
+    expect(screen.getByText("1 of 3")).toBeInTheDocument();
+    expect(screen.getByText("Earlier (1)")).toBeInTheDocument();
+  });
+});

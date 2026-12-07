@@ -106,4 +106,26 @@ describe("My Work page", () => {
     // Rows 1-6 are overdue; 7 is promoted and 8 has an attempt, so neither counts.
     expect(screen.getByRole("link", { name: /Buildings.*6 overdue/ })).toBeInTheDocument();
   });
+
+  it("names the first tab Upcoming and shows everything by default", async () => {
+    render(await WorkPage({ searchParams: Promise.resolve({}) }));
+    expect(screen.getByRole("link", { name: "Upcoming" })).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByRole("link", { name: "Today", current: "page" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "All" })).toHaveAttribute("aria-current", "true");
+  });
+
+  it("?range=today hides tomorrow's rows and says so, with a way back to All", async () => {
+    render(await WorkPage({ searchParams: Promise.resolve({ range: "today" }) }));
+    expect(screen.queryByText("Meeting — Park Azure")).not.toBeInTheDocument();
+    expect(screen.queryByText("Send the draft contract")).not.toBeInTheDocument();
+    expect(screen.getByText(/No planned items today./)).toBeInTheDocument();
+    expect(screen.getByText(/No tasks today./)).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: /Show all/ })[0]).toHaveAttribute("href", "/work");
+    expect(screen.getByRole("link", { name: "Today" })).toHaveAttribute("aria-current", "true");
+  });
+
+  it("an unknown ?range= falls back to all", async () => {
+    render(await WorkPage({ searchParams: Promise.resolve({ range: "bogus" }) }));
+    expect(screen.getAllByText("Meeting — Park Azure")).toHaveLength(1);
+  });
 });

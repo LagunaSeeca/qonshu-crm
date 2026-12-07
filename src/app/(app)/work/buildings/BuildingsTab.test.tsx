@@ -168,7 +168,7 @@ describe("overdue badge", () => {
   });
 
   it("shows on the Buildings tab label only when there is something overdue", () => {
-    const { unmount } = render(<WorkTabs view="today" overdue={3} />);
+    const { unmount } = render(<WorkTabs view="upcoming" overdue={3} />);
     expect(screen.getByRole("link", { name: /Buildings.*3 overdue/ })).toHaveAttribute("href", "/work?view=buildings");
     unmount();
     render(<WorkTabs view="buildings" overdue={0} />);

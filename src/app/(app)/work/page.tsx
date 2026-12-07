@@ -29,6 +29,8 @@ import { BuildingsTab } from "./buildings/BuildingsTab";
 import { parseFilters } from "./buildings/filters";
 import { PlanBuildings } from "./buildings/PlanBuildings";
 import { WorkTabs } from "./buildings/WorkTabs";
+import { RangeEmpty, RangeFilter, countLabel } from "./RangeFilter";
+import { filterMeetings, filterOpenWork, parseRange } from "./range";
 import { areaOptions, dueSoonRows, isRowOverdue, overdueCount } from "./buildings/types";
 
 // `"LEAD" | "ACCOUNT"` ON PURPOSE, not WorkTaskParentType: a "NONE" row has no parent and no
@@ -48,7 +50,7 @@ export default async function WorkPage({
   if (!user) redirect("/login");
 
   const sp = await searchParams;
-  const view = sp.view === "buildings" ? "buildings" : "today";
+  const view = sp.view === "buildings" ? "buildings" : "upcoming";
   const teams = await loadTeams(user);
   const [{ tasks, meetings }, planned, leads, accounts, assignable, prospectGroups, plans] = await Promise.all([
     getMyWork(prisma, user),
@@ -89,7 +91,12 @@ export default async function WorkPage({
   // to do. Planned owns anything with a time box (it is the card that can show the box and close
   // it off); Tasks keeps everything else.
   const plannedIds = new Set(planned.map((p) => p.id));
-  const untimedTasks = tasks.filter((t) => !plannedIds.has(t.id));
+  const range = parseRange(sp);
+  const allUntimed = tasks.filter((t) => !plannedIds.has(t.id));
+  // Overdue rows survive every range (see filterOpenWork); meetings are plain history.
+  const untimedTasks = filterOpenWork(allUntimed, range, nowIso);
+  const shownPlanned = filterOpenWork(planned, range, nowIso);
+  const shownMeetings = filterMeetings(meetings, range, nowIso);
   const leadOptions = leads.map((l) => ({ id: l.id, title: l.title }));
   const accountOptions = accounts.map((a) => ({ id: a.id, name: a.name }));
   const buildingRows = service.map((r) => toClientRow(r, byProspect.get(r.id) ?? []));
@@ -146,9 +153,13 @@ export default async function WorkPage({
         />
       ) : (
       <>
+      <RangeFilter range={range} />
+
       {/* Planned */}
       <PlannedCard
-        items={planned}
+        items={shownPlanned}
+        range={range}
+        total={planned.length}
         nowIso={nowIso}
         planButton={<PlanEntry leads={leadOptions} accounts={accountOptions} />}
       />
@@ -193,13 +204,16 @@ export default async function WorkPage({
           <div className="flex items-center gap-2">
             <ListTodo className="size-4 text-muted-foreground" />
             <CardTitle className="text-base font-semibold">Tasks</CardTitle>
+            <Badge variant="outline" className="font-normal text-xs tabular-nums">
+              {countLabel(untimedTasks.length, allUntimed.length, range)}
+            </Badge>
           </div>
         </CardHeader>
         <CardContent className="pt-4">
           {untimedTasks.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
               <CheckCircle2 className="size-8 mb-2 opacity-40" />
-              <p className="text-sm">No open tasks</p>
+              <RangeEmpty range={range} total={allUntimed.length} noun="tasks" nothingAtAll="No open tasks" />
             </div>
           ) : (
             <div className="rounded-lg border border-border overflow-x-auto">
@@ -257,17 +271,20 @@ export default async function WorkPage({
           <div className="flex items-center gap-2">
             <CalendarCheck className="size-4 text-muted-foreground" />
             <CardTitle className="text-base font-semibold">Recent Meetings</CardTitle>
+            <Badge variant="outline" className="font-normal text-xs tabular-nums">
+              {countLabel(shownMeetings.length, meetings.length, range)}
+            </Badge>
           </div>
         </CardHeader>
         <CardContent className="pt-4">
-          {meetings.length === 0 ? (
+          {shownMeetings.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
               <MessageSquare className="size-8 mb-2 opacity-40" />
-              <p className="text-sm">No meetings yet</p>
+              <RangeEmpty range={range} total={meetings.length} noun="meetings" nothingAtAll="No meetings yet" />
             </div>
           ) : (
             <ul className="space-y-3">
-              {meetings.map((m) => (
+              {shownMeetings.map((m) => (
                 <li key={`${m.parentType}-${m.id}`} className="flex gap-3 text-sm">
                   <div className="mt-0.5 flex-none flex items-center justify-center size-6 rounded-full bg-muted">
                     <CalendarIcon className="size-3.5 text-violet-600 dark:text-violet-400" />

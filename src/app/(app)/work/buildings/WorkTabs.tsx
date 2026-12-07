@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 
-export type WorkView = "today" | "buildings";
+export type WorkView = "upcoming" | "buildings";
 
 // TABS AS LINKS, not client state: `?view=` is the source of truth and the server renders the
 // right half, so a reload or a shared URL lands on the same tab. The overdue count sits on the
-// Buildings label so urgency is visible from the Today tab too.
+// Buildings label so urgency is visible from the Upcoming tab too.
 export function WorkTabs({ view, overdue }: { view: WorkView; overdue: number }) {
   const tab = (active: boolean) =>
     cn(
@@ -14,8 +14,8 @@ export function WorkTabs({ view, overdue }: { view: WorkView; overdue: number })
     );
   return (
     <nav aria-label="My Work views" className="flex gap-1 border-b border-border">
-      <Link href="/work" aria-current={view === "today" ? "page" : undefined} className={tab(view === "today")}>
-        Today
+      <Link href="/work" aria-current={view === "upcoming" ? "page" : undefined} className={tab(view === "upcoming")}>
+        Upcoming
       </Link>
       <Link
         href="/work?view=buildings"
