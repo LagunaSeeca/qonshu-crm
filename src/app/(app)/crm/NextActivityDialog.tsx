@@ -1,17 +1,16 @@
 "use client";
 
-// THE REQUIRED NEXT ACTIVITY. A lead that sits in an OPEN stage with nothing scheduled against it
-// is the pipeline's only real failure mode, so the server now REFUSES a move into any stage whose
-// type is OPEN unless the same request carries the follow-up (moveLeadStage in
-// src/lib/tenant/leads.ts; POST /api/leads/[id]/move answers 400 `next_activity_required`).
+// THE OPTIONAL NEXT ACTIVITY (+ NOTE). A lead that sits in an OPEN stage with nothing scheduled
+// against it is the pipeline's classic failure mode, so the dialog still defaults to a two-click
+// confirm (Meeting, a per-kind title, the Baku date two days out) — but the owner decided the
+// follow-up must not BLOCK a move, so the server no longer requires it and this dialog offers
+// "Skip" (moveLeadStage in src/lib/tenant/leads.ts; POST /api/leads/[id]/move).
 //
-// This dialog is the one place that collects it, shared by the board's drag-and-drop and the lead
-// detail page's stage Select, so the two cannot drift apart. It is deliberately NOT skippable: the
-// defaults (Meeting, a per-kind title, the Baku date two days out) make it a two-click confirm, and
-// a Skip button would have turned the server's rule back into a suggestion.
+// It is shared by the board's drag-and-drop and the lead detail page's stage Select, so the two
+// cannot drift apart.
 //
-// WON AND LOST NEVER OPEN IT. The server ignores `nextActivity` for those, and a lead that is won
-// or lost has nothing left to follow up.
+// WON AND LOST OPEN IT TOO, in a note-only form: no follow-up fields (the server ignores
+// `nextActivity` for those), just the optional note that is recorded against the stage change.
 //
 // ZONES. Every date/time here is BAKU WALL CLOCK, read straight off `<input type=date|time>` and
 // converted with `bakuToInstant`. No `new Date(dateString)` anywhere: that parses an input value as
@@ -29,6 +28,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { bakuToInstant, bakuToday, fmtBaku } from "@/lib/baku-time";
 
@@ -174,26 +174,66 @@ export function moveSuccessMessage(stageName: string, activity: NextActivityPayl
 
 export const MOVE_FAILED_MESSAGE = "Couldn't move the lead. Please try again.";
 
+/**
+ * Mirror of MOVE_NOTE_MAX in src/lib/tenant/leads.ts. NOT imported: that module pulls Prisma and
+ * the file store into whatever imports it, which a client component must never do. A test pins the
+ * two together (NextActivityDialog.test.tsx), so they cannot drift silently.
+ */
+export const MOVE_NOTE_MAX_CLIENT = 2000;
+
+/** The message for a note that is too long, or null when it fits. Counted on the TRIMMED text, as the server does. */
+export function moveNoteError(note: string): string | null {
+  const n = note.trim().length;
+  return n > MOVE_NOTE_MAX_CLIENT
+    ? `Keep the note under ${MOVE_NOTE_MAX_CLIENT} characters (it is ${n}).`
+    : null;
+}
+
+/**
+ * One specific message per refusal, shared by the board and the lead page. `serverMessage` is used
+ * verbatim where only the server can write it (409 names who holds the building; 400 names the
+ * rule that was broken).
+ */
+export function moveFailureMessage(status: number, serverMessage?: string | null): string {
+  const msg = serverMessage?.trim() || null;
+  switch (status) {
+    case 400: return msg ?? "The server rejected this move. Check the details and try again.";
+    case 401: return "Your session has expired. Sign in again and retry.";
+    case 403: return "You don't have permission to move this lead.";
+    case 404: return "This lead or stage no longer exists. Refresh the page and try again.";
+    case 409: return msg ?? "Another salesperson already has this building, so the lead cannot move.";
+    default: return MOVE_FAILED_MESSAGE;
+  }
+}
+
 export interface NextActivityDialogProps {
   open: boolean;
   /** Name of the stage being moved into, for the heading and the success toast. */
   stageName: string;
+  /** The target stage's type. OPEN asks for a follow-up too; WON and LOST are note-only. */
+  stageType?: "OPEN" | "WON" | "LOST";
   /** Owned by the caller, which is also what performs the request. */
   submitting: boolean;
   /** Inline failure text. A 409's server message is rendered here verbatim. */
   error?: string | null;
   onCancel(): void;
-  onConfirm(activity: NextActivityPayload): void;
+  /** `activity` is undefined for a WON/LOST move, which has no follow-up. `note` is already trimmed. */
+  onConfirm(activity: NextActivityPayload | undefined, note?: string): void;
+  /** Move with nothing added: no follow-up, no note. */
+  onSkip(): void;
 }
 
 export function NextActivityDialog({
   open,
   stageName,
+  stageType = "OPEN",
   submitting,
   error,
   onCancel,
   onConfirm,
+  onSkip,
 }: NextActivityDialogProps) {
+  const noteOnly = stageType !== "OPEN";
   const [kind, setKind] = React.useState<NextActivityKind>(DEFAULT_NEXT_ACTIVITY_KIND);
   const [title, setTitle] = React.useState(kindSpec(DEFAULT_NEXT_ACTIVITY_KIND).defaultTitle);
   // Lazily initialised: `defaultNextActivityDate` reads the clock, and the dialog only mounts after
@@ -201,6 +241,8 @@ export function NextActivityDialog({
   const [date, setDate] = React.useState(() => defaultNextActivityDate());
   const [time, setTime] = React.useState("10:00");
   const [endTime, setEndTime] = React.useState("");
+  const [note, setNote] = React.useState("");
+  const [noteErr, setNoteErr] = React.useState<string | null>(null);
   const [errors, setErrors] = React.useState<NextActivityErrors>({});
 
   const spec = kindSpec(kind);
@@ -217,6 +259,13 @@ export function NextActivityDialog({
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (submitting) return;
+    const tooLong = moveNoteError(note);
+    setNoteErr(tooLong);
+    const cleanNote = note.trim() || undefined;
+    if (noteOnly) {
+      if (!tooLong) onConfirm(undefined, cleanNote);
+      return;
+    }
     // The clock is read HERE, at submit, not at mount: the dialog can sit open for minutes and
     // "has that time passed?" has to be answered against the moment the person pressed the button.
     const result = buildNextActivity({ kind, title, date, time, endTime }, today, new Date());
@@ -225,7 +274,8 @@ export function NextActivityDialog({
       return;
     }
     setErrors({});
-    onConfirm(result.value);
+    if (tooLong) return;
+    onConfirm(result.value, cleanNote);
   }
 
   return (
@@ -247,11 +297,16 @@ export function NextActivityDialog({
             one wording. */}
         <form onSubmit={handleSubmit} noValidate className="grid gap-4">
           <DialogHeader>
-            <DialogTitle>Schedule the next step</DialogTitle>
+            <DialogTitle>{noteOnly ? `Move to ${stageName}` : "Schedule the next step"}</DialogTitle>
             <DialogDescription>
-              Moving this lead to {stageName}. Every open lead needs a next activity.
+              {noteOnly
+                ? `Moving this lead to ${stageName}. Add a note if you like, or skip.`
+                : `Moving this lead to ${stageName}. Schedule a follow-up if you want one, or skip.`}
             </DialogDescription>
           </DialogHeader>
+
+          {!noteOnly && (
+            <>
 
           {/* Four chips, not a Select: there are only four options and the choice drives which
               fields below are even visible, so hiding them behind a popup costs a click and the
@@ -358,6 +413,27 @@ export function NextActivityDialog({
             )}
           </div>
 
+            </>
+          )}
+
+          <div className="space-y-1.5">
+            <Label htmlFor="move-note">Note (optional)</Label>
+            <Textarea
+              id="move-note"
+              value={note}
+              rows={3}
+              disabled={submitting}
+              placeholder="Anything worth remembering about this move"
+              aria-invalid={!!noteErr}
+              aria-describedby={noteErr ? "move-note-error" : undefined}
+              onChange={(e) => {
+                setNote(e.target.value);
+                if (noteErr) setNoteErr(moveNoteError(e.target.value));
+              }}
+            />
+            {noteErr && <p id="move-note-error" className="text-xs text-destructive">{noteErr}</p>}
+          </div>
+
           {/* Failures land here, not in a toast: the values are still on screen and still editable,
               which is the whole point of keeping the dialog open. A 409 building-claim message is
               rendered verbatim because only the server knows who holds the building. */}
@@ -368,6 +444,9 @@ export function NextActivityDialog({
           <DialogFooter>
             <Button type="button" variant="outline" disabled={submitting} onClick={onCancel}>
               Cancel
+            </Button>
+            <Button type="button" variant="ghost" disabled={submitting} onClick={onSkip}>
+              Skip
             </Button>
             <Button type="submit" disabled={submitting}>
               {submitting ? "Moving…" : "Move lead"}

@@ -31,13 +31,28 @@ import {
 import { OwnerSelectItems } from "@/components/OwnerSelectItems";
 import { PageHeader } from "@/components/PageHeader";
 import {
-  MOVE_FAILED_MESSAGE,
+  moveFailureMessage,
   moveSuccessMessage,
   NextActivityDialog,
   type NextActivityPayload,
 } from "../NextActivityDialog";
+import { WonDetailsDialog, type WonDetailsPayload } from "../WonDetailsDialog";
+import {
+  ContactDialog,
+  needsContactGate,
+  parseContactRefusal,
+  type ContactField,
+  type ContactPayload,
+} from "../ContactGate";
 
-type Stage = { id: string; name: string; type: string };
+type Stage = {
+  id: string; name: string; type: string;
+  /** This stage will not hold a lead with no contact name or phone. See ContactGate. */
+  requiresContact?: boolean;
+};
+/** Everything a move can carry beyond the stage id. An empty object is a complete answer ("skip"). */
+type MovePayload = { activity?: NextActivityPayload; note?: string; wonDetails?: WonDetailsPayload };
+type MoveFailure = { message: string; contactFields?: ContactField[] };
 type Activity = { id: string; kind: string; body: string; outcome: string | null; occurredAt: string; authorId: string | null };
 type Task = { id: string; title: string; dueDate: string | null; done: boolean };
 type Attachment = { id: string; filename: string; size: number; mime: string };
@@ -175,29 +190,50 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
     router.refresh();
   }
 
-  // A stage change that is waiting on its next activity. Same rule as the board: a move into an
-  // OPEN stage is REFUSED server-side without a follow-up, so the dialog opens BEFORE the request.
-  const [pendingStage, setPendingStage] = useState<{ id: string; name: string } | null>(null);
+  // THE MOVE FLOW, same order as the board: contact details FIRST (a refusal after the user has
+  // typed a follow-up wastes the typing), then the two Won questions for a WON stage, then the
+  // note / optional follow-up dialog. Nothing is sent until the last one is confirmed or skipped.
+  const [pendingStage, setPendingStage] = useState<{ stage: Stage; wonDetails?: WonDetailsPayload } | null>(null);
+  const [wonAsk, setWonAsk] = useState<Stage | null>(null);
+  const [contactGate, setContactGate] = useState<{
+    stage: Stage; payload?: MovePayload;
+    // The reason already typed for a LOST move, carried through the stale-gate retry so it is not lost.
+    lostReason?: string | null;
+    error?: string | null; fields?: ContactField[];
+  } | null>(null);
+  const [savingContact, setSavingContact] = useState(false);
+  // Contact details saved from the gate in THIS session, before router.refresh() brings the
+  // server's copy back; without it the gate would re-open on the move it just unblocked.
+  const [savedContact, setSavedContact] = useState<{ contactName: string; phone: string } | null>(null);
   const [moving, setMoving] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
 
-  // Posts the move. `nextActivity` rides in the SAME request as the stage change — the server
-  // writes both in one transaction. Returns the error to show, or null on success.
+  // Posts the move. Everything rides in the SAME request as the stage change — the server writes
+  // it in one transaction. Returns the failure to act on, or null on success.
   async function postMove(
     toStageId: string,
     lostReason: string | null,
-    nextActivity?: NextActivityPayload,
-  ): Promise<string | null> {
+    payload: MovePayload,
+  ): Promise<MoveFailure | null> {
+    const { activity: nextActivity, note, wonDetails } = payload;
     const res = await fetch(`/api/leads/${lead.id}/move`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ toStageId, lostReason, ...(nextActivity ? { nextActivity } : {}) }),
+      body: JSON.stringify({
+        toStageId,
+        lostReason,
+        ...(nextActivity ? { nextActivity } : {}),
+        ...(note ? { note } : {}),
+        ...(wonDetails ? { wonDetails } : {}),
+      }),
     });
     if (!res.ok) {
-      // 409 building_claimed names the salesperson who already holds the building; only the server
-      // knows that, so its message is shown verbatim instead of the generic retry text.
       const body = (await res.json().catch(() => ({}))) as { message?: string };
-      return res.status === 409 && body?.message ? body.message : MOVE_FAILED_MESSAGE;
+      // 400 contact_required: the client's `requiresContact` was stale. Re-routed into the contact
+      // dialog rather than reported as a failure, because the user can fix it in two fields.
+      const contact = parseContactRefusal(res.status, body);
+      if (contact) return { message: contact.message, contactFields: contact.fields };
+      return { message: moveFailureMessage(res.status, body?.message) };
     }
     // Body is `{ lead, autoConverted }` — see moveResultToast above for why this matters for
     // Won moves specifically.
@@ -210,50 +246,125 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
     return null;
   }
 
+  function clearMove() {
+    setPendingStage(null);
+    setWonAsk(null);
+    setContactGate(null);
+    setMoveError(null);
+  }
+
+  /** Once the contact question is settled: the Won questions, or straight to the note dialog. */
+  function continueMove(target: Stage) {
+    setMoveError(null);
+    if (target.type === "WON") setWonAsk(target);
+    else setPendingStage({ stage: target });
+  }
+
   async function handleMove(toStageId: string) {
     setStageId(toStageId);
-    const targetStage = stages.find((s) => s.id === toStageId);
-    // Won and Lost are terminal and carry no follow-up; they keep the existing path, lost-reason
-    // prompt included.
-    if (targetStage && targetStage.type !== "WON" && targetStage.type !== "LOST") {
-      setMoveError(null);
-      setPendingStage({ id: targetStage.id, name: targetStage.name });
+    const target = stages.find((s) => s.id === toStageId);
+    if (!target) {
+      const failure = await postMove(toStageId, null, {});
+      if (failure) {
+        toast.error(failure.message);
+        setStageId(lead.stageId);
+        return;
+      }
+      router.refresh();
       return;
     }
-    let lostReason: string | null = null;
-    if (targetStage?.type === "LOST") {
-      lostReason = window.prompt("Reason for losing this lead?") ?? null;
-    }
-    const error = await postMove(toStageId, lostReason);
-    if (error) {
-      toast.error(error);
-      setStageId(lead.stageId);
+    const effective = savedContact ?? lead;
+    if (needsContactGate(target, effective)) {
+      setContactGate({ stage: target });
       return;
     }
+    continueMove(target);
+  }
+
+  async function submitPending(payload: MovePayload) {
+    if (!pendingStage) return;
+    const { stage } = pendingStage;
+    // The prompt is asked at CONFIRM time, so cancelling the dialog does not lose a typed reason.
+    const lostReason = stage.type === "LOST" ? (window.prompt("Reason for losing this lead?") ?? null) : null;
+    setMoving(true);
+    const failure = await postMove(stage.id, lostReason, payload);
+    setMoving(false);
+    if (failure?.contactFields) {
+      setPendingStage(null);
+      setContactGate({ stage, payload, lostReason, error: failure.message, fields: failure.contactFields });
+      return;
+    }
+    if (failure) {
+      // Dialog stays open with the values kept; the Select keeps showing the target stage because
+      // the lead has not moved yet and retrying is the expected next action.
+      setMoveError(failure.message);
+      return;
+    }
+    clearMove();
     router.refresh();
   }
 
-  async function handleConfirmMove(activity: NextActivityPayload) {
-    if (!pendingStage) return;
-    setMoving(true);
-    const error = await postMove(pendingStage.id, null, activity);
-    setMoving(false);
-    if (error) {
-      // Dialog stays open with the values kept; the Select keeps showing the target stage because
-      // the lead has not moved yet and retrying is the expected next action.
-      setMoveError(error);
+  function handleConfirmMove(activity: NextActivityPayload | undefined, note?: string) {
+    return submitPending({ activity, note, wonDetails: pendingStage?.wonDetails });
+  }
+
+  function handleSkipMove() {
+    return submitPending({ wonDetails: pendingStage?.wonDetails });
+  }
+
+  function handleConfirmWon(wonDetails: WonDetailsPayload) {
+    if (!wonAsk) return;
+    // Nothing is sent yet: the note dialog is the last step and carries these answers along.
+    setPendingStage({ stage: wonAsk, wonDetails });
+    setWonAsk(null);
+  }
+
+  async function handleConfirmContact(contact: ContactPayload) {
+    if (!contactGate) return;
+    const { stage, payload, lostReason } = contactGate;
+    setSavingContact(true);
+    const res = await fetch(`/api/leads/${lead.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ contactName: contact.contactName, phone: contact.phone, ...(contact.email ? { email: contact.email } : {}) }),
+    });
+    setSavingContact(false);
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      // Inline, with the typed values still on screen. The lead has NOT moved.
+      const message =
+        res.status === 403 ? "You don't have permission to edit this lead's contact details."
+        : res.status === 404 ? "This lead no longer exists. Refresh the page."
+        : res.status === 409 && body?.message ? body.message
+        : body?.message || "Couldn't save the contact details. Please try again.";
+      setContactGate({ ...contactGate, error: message, fields: [] });
       return;
     }
-    setPendingStage(null);
-    setMoveError(null);
-    router.refresh();
+    setSavedContact({ contactName: contact.contactName, phone: contact.phone });
+    setContactName(contact.contactName);
+    setPhone(contact.phone);
+    setContactGate(null);
+    if (payload) {
+      // Stale-gate retry: every other answer is already in hand.
+      setMoving(true);
+      const failure = await postMove(stage.id, lostReason ?? null, payload);
+      setMoving(false);
+      if (failure) {
+        toast.error(failure.message);
+        setStageId(lead.stageId);
+        return;
+      }
+      clearMove();
+      router.refresh();
+      return;
+    }
+    continueMove(stage);
   }
 
   function handleCancelMove() {
-    if (moving) return;
-    setPendingStage(null);
-    setMoveError(null);
-    // The same revert the failure path uses. Nothing was sent, so there is nothing to undo.
+    if (moving || savingContact) return;
+    clearMove();
+    // Nothing was sent, so there is nothing to undo.
     setStageId(lead.stageId);
   }
 
@@ -748,16 +859,37 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
         </div>
       </div>
 
+      {/* THE CONTACT GATE COMES FIRST; while it is open the later dialogs stay unmounted so two
+          stacked dialogs never hide which question is being asked. */}
+      {contactGate && (
+        <ContactDialog
+          open
+          stageName={contactGate.stage.name}
+          lead={savedContact ?? lead}
+          submitting={savingContact}
+          error={contactGate.error}
+          errorFields={contactGate.fields}
+          onCancel={handleCancelMove}
+          onConfirm={handleConfirmContact}
+        />
+      )}
+
+      {wonAsk && !contactGate && (
+        <WonDetailsDialog open stageName={wonAsk.name} onCancel={handleCancelMove} onConfirm={handleConfirmWon} />
+      )}
+
       {/* Mounted only while a move is pending, so its clock reads (today, the default date) never
           happen during the server render and cannot flash on hydration. */}
-      {pendingStage && (
+      {pendingStage && !contactGate && (
         <NextActivityDialog
           open
-          stageName={pendingStage.name}
+          stageName={pendingStage.stage.name}
+          stageType={pendingStage.stage.type === "WON" || pendingStage.stage.type === "LOST" ? pendingStage.stage.type : "OPEN"}
           submitting={moving}
           error={moveError}
           onCancel={handleCancelMove}
           onConfirm={handleConfirmMove}
+          onSkip={handleSkipMove}
         />
       )}
     </div>

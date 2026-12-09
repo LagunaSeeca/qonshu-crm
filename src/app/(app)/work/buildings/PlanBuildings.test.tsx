@@ -82,15 +82,41 @@ describe("PlanBuildings", () => {
   it("save and add another keeps plan and area and clears the name", async () => {
     setup();
     await pick(screen.getByLabelText("Plan"), "Bayil trip");
-    expect((screen.getByLabelText("Area") as HTMLInputElement).value).toBe("Bayil");
+    // Inherited from the plan and shown, not asked again.
+    expect(screen.queryByLabelText("Area")).toBeNull();
+    expect(screen.getByText("Bayil")).toBeTruthy();
     fireEvent.change(nameInput(), { target: { value: "Park Azure" } });
     fireEvent.click(screen.getByRole("button", { name: "Save and add another" }));
     await waitFor(() => expect(nameInput().value).toBe(""));
     expect(bodyOf().planId).toBe("p1");
     expect(bodyOf().dueDate).toBe("2026-12-12");
-    expect((screen.getByLabelText("Area") as HTMLInputElement).value).toBe("Bayil");
+    expect(screen.getByText("Bayil")).toBeTruthy();
     expect(screen.getByLabelText("Plan").textContent).toContain("Bayil trip");
     expect(document.activeElement).toBe(nameInput());
+  });
+
+  it("sends the plan's area on the building and lets Change override it", async () => {
+    setup();
+    await pick(screen.getByLabelText("Plan"), "Bayil trip");
+    fireEvent.change(nameInput(), { target: { value: "Park Azure" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(bodyOf().area).toBe("Bayil");
+    expect(bodyOf().sourceUrl).toBeUndefined();
+  });
+
+  it("shows the area picker (no plan area to inherit) and the Change link reveals it", async () => {
+    setup({ plans: [] });
+    expect(screen.getByLabelText("Area")).toBeTruthy();
+    expect(screen.queryByText("Source URL")).toBeNull();
+  });
+
+  it("has no Source URL field and Street/Landmark sit under More details", () => {
+    setup();
+    fireEvent.click(screen.getByRole("button", { name: /More details/ }));
+    expect(screen.queryByLabelText(/Source URL/)).toBeNull();
+    expect(screen.getByLabelText("Street")).toBeTruthy();
+    expect(screen.getByLabelText("Landmark")).toBeTruthy();
   });
 
   it("renders a 409 on the name field and keeps the values", async () => {

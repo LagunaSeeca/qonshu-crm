@@ -34,9 +34,23 @@ export function parseRange(sp: Record<string, string | string[] | undefined>): R
   return typeof v === "string" && (RANGES as readonly string[]).includes(v) ? (v as Range) : DEFAULT_RANGE;
 }
 
-/** The `/work` URL for a range; the default is omitted so a clean URL means the default view. */
-export function rangeHref(range: Range): string {
-  return range === DEFAULT_RANGE ? "/work" : `/work?range=${range}`;
+export type Who = "me" | "team";
+
+/** `?who=` -> audience. Anything but "team" is "me"; the server re-checks the role regardless. */
+export function parseWho(v: string | string[] | undefined): Who {
+  return v === "team" ? "team" : "me";
+}
+
+/**
+ * The `/work` URL for a range + audience. Defaults are omitted so a clean URL means the default
+ * view, and the two params compose: changing the range keeps `who`, and vice versa.
+ */
+export function rangeHref(range: Range, who: Who = "me"): string {
+  const sp = new URLSearchParams();
+  if (range !== DEFAULT_RANGE) sp.set("range", range);
+  if (who === "team") sp.set("who", "team");
+  const qs = sp.toString();
+  return qs ? `/work?${qs}` : "/work";
 }
 
 const DAY_MS = 86400000;

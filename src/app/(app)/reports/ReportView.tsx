@@ -5,8 +5,6 @@ import { Download, FileBarChart } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -24,12 +22,12 @@ import {
 } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import {
-  PERIODS,
-  type PeriodType,
   type DashboardStats,
   type DashboardStatsNoMoney,
 } from "../dashboard/DashboardView";
 import { formatMoney } from "@/lib/money";
+import type { PeriodKey } from "@/lib/reports/period";
+import { PeriodControl, INVALID_RANGE_MESSAGE } from "@/components/PeriodControl";
 
 // A caller without `view_money_analytics` (a sales manager) gets rows with no payment columns at
 // all — the keys are absent, not zero, so a money figure cannot be rendered as a real "₼0".
@@ -114,7 +112,7 @@ const NA = (
   </span>
 );
 
-function buildQuery(period: PeriodType, from: string, to: string, accountId: string): URLSearchParams {
+function buildQuery(period: PeriodKey, from: string, to: string, accountId: string): URLSearchParams {
   const sp = new URLSearchParams({ period });
   if (period === "CUSTOM") {
     sp.set("from", from);
@@ -126,23 +124,29 @@ function buildQuery(period: PeriodType, from: string, to: string, accountId: str
 
 export function ReportView({ accounts, initialReport }: Props) {
   const [report, setReport] = useState<ReportResult>(initialReport);
-  const [period, setPeriod] = useState<PeriodType>("MONTHLY");
+  const [period, setPeriod] = useState<PeriodKey>("MONTH");
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
   const [accountId, setAccountId] = useState("ALL");
+  const [rangeError, setRangeError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
 
-  async function load(p: PeriodType, from: string, to: string, acct: string) {
+  async function load(p: PeriodKey, from: string, to: string, acct: string) {
     if (p === "CUSTOM" && (!from || !to)) return;
     setLoading(true);
     try {
       const sp = buildQuery(p, from, to, acct);
       const res = await fetch(`/api/reports?${sp}`);
+      if (res.status === 400) {
+        setRangeError(INVALID_RANGE_MESSAGE);
+        return;
+      }
       if (!res.ok) {
         toast.error("Failed to load report.");
         return;
       }
+      setRangeError(null);
       setReport(await res.json());
     } catch {
       toast.error("Failed to load report.");
@@ -151,10 +155,11 @@ export function ReportView({ accounts, initialReport }: Props) {
     }
   }
 
-  function handlePeriod(p: Exclude<PeriodType, "CUSTOM">) {
+  function handlePeriod(p: Exclude<PeriodKey, "CUSTOM">) {
     setPeriod(p);
     setCustomFrom("");
     setCustomTo("");
+    setRangeError(null);
     void load(p, "", "", accountId);
   }
 
@@ -177,6 +182,10 @@ export function ReportView({ accounts, initialReport }: Props) {
     try {
       const sp = buildQuery(period, customFrom, customTo, accountId);
       const res = await fetch(`/api/reports/csv?${sp}`);
+      if (res.status === 400) {
+        setRangeError(INVALID_RANGE_MESSAGE);
+        return;
+      }
       if (!res.ok) {
         toast.error("Failed to download CSV.");
         return;
@@ -216,7 +225,7 @@ export function ReportView({ accounts, initialReport }: Props) {
   // statement about money. The CSV does the same via cashCell() in reports.ts.
   const cash = (n: number | undefined) => (n === undefined ? "unknown" : formatMoney(n));
   const accountItems: Record<string, string> = {
-    ALL: "All partners",
+    ALL: "All buildings",
     ...Object.fromEntries(accounts.map((a) => [a.id, a.name])),
   };
 
@@ -224,54 +233,23 @@ export function ReportView({ accounts, initialReport }: Props) {
     <div className="space-y-6">
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-3">
-        <div role="group" aria-label="Period" className="flex items-center gap-1">
-          {PERIODS.map((p) => {
-            const active = period === p.key;
-            return (
-              <Button
-                key={p.key}
-                type="button"
-                size="sm"
-                variant={active ? "default" : "outline"}
-                aria-pressed={active}
-                disabled={loading}
-                onClick={() => handlePeriod(p.key)}
-              >
-                {p.label}
-              </Button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <Label htmlFor="repFrom" className="text-xs text-muted-foreground">
-            From
-          </Label>
-          <Input
-            id="repFrom"
-            type="date"
-            value={customFrom}
-            onChange={(e) => handleCustomDate("from", e.target.value)}
-            className="h-7 w-36 text-xs"
-          />
-          <Label htmlFor="repTo" className="text-xs text-muted-foreground">
-            To
-          </Label>
-          <Input
-            id="repTo"
-            type="date"
-            value={customTo}
-            onChange={(e) => handleCustomDate("to", e.target.value)}
-            className="h-7 w-36 text-xs"
-          />
-        </div>
+        <PeriodControl
+          idPrefix="rep"
+          period={period}
+          from={customFrom}
+          to={customTo}
+          loading={loading}
+          error={rangeError}
+          onPreset={handlePeriod}
+          onDate={handleCustomDate}
+        />
 
         <Select items={accountItems} value={accountId} onValueChange={(v) => { if (v) handleAccount(v); }}>
           <SelectTrigger size="sm" className="w-44">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="ALL">All partners</SelectItem>
+            <SelectItem value="ALL">All buildings</SelectItem>
             {accounts.map((a) => (
               <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
             ))}
@@ -298,7 +276,7 @@ export function ReportView({ accounts, initialReport }: Props) {
       <div>
         <h2 className="text-lg font-semibold tracking-tight">{report.label}</h2>
         {report.accountName && (
-          <p className="text-sm text-muted-foreground mt-0.5">Partner: {report.accountName}</p>
+          <p className="text-sm text-muted-foreground mt-0.5">Building: {report.accountName}</p>
         )}
       </div>
 
@@ -321,8 +299,8 @@ export function ReportView({ accounts, initialReport }: Props) {
               <SummaryRow label="Overdue" value={k.activity.overdueTasks.toLocaleString()} warning />
             </div>
             <div className="space-y-2">
-              <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Partners</h3>
-              <SummaryRow label="Partner accounts" value={k.partners.accounts.toLocaleString()} />
+              <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Buildings</h3>
+              <SummaryRow label="Buildings" value={k.partners.accounts.toLocaleString()} />
               <SummaryRow
                 label="App users (active/total)"
                 value={`${k.partners.activeAppUsers.toLocaleString()}/${k.partners.appUsers.toLocaleString()}`}
@@ -356,23 +334,23 @@ export function ReportView({ accounts, initialReport }: Props) {
         </CardContent>
       </Card>
 
-      {/* Partner table */}
+      {/* Buildings table */}
       <Card>
         <CardHeader className="border-b border-border pb-4">
-          <CardTitle className="text-base font-semibold">Partners</CardTitle>
+          <CardTitle className="text-base font-semibold">Buildings</CardTitle>
         </CardHeader>
         <CardContent className="pt-4">
           {rows.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
               <FileBarChart className="size-8 mb-2 opacity-40" />
-              <p className="text-sm">No partner activity for this period</p>
+              <p className="text-sm">No building activity for this period</p>
             </div>
           ) : (
             <div className="rounded-lg border border-border overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
-                    <TableHead className="font-semibold text-foreground">Partner</TableHead>
+                    <TableHead className="font-semibold text-foreground">Building</TableHead>
                     {money && <TableHead className="text-right font-semibold text-foreground">Payments</TableHead>}
                     {money && <TableHead className="text-right font-semibold text-foreground">Payments Amount</TableHead>}
                     {showCash && <TableHead className="text-right font-semibold text-foreground">Collected (Qonshu-held)</TableHead>}

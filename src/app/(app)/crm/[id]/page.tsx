@@ -53,7 +53,7 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
         ownerId: lead.ownerId,
         teamId: lead.teamId,
       }}
-      stages={stages.map((s) => ({ id: s.id, name: s.name, type: s.type }))}
+      stages={stages.map((s) => ({ id: s.id, name: s.name, type: s.type, requiresContact: s.requiresContact }))}
       activities={activities.map((a) => ({
         id: a.id,
         kind: a.kind,

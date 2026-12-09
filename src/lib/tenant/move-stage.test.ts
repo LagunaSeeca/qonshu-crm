@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { NotFoundError } from "@/lib/auth/guards";
 import { testPrisma, resetDb } from "@/test/db";
-import { buildingKey, makeTeamWithUsers, uniq } from "@/test/fixtures";
+import { buildingKey, makeTeamWithUsers, makeUser, su, uniq } from "@/test/fixtures";
 import { listStages, seedTeamStages } from "./stages";
-import { createLead, moveLeadStage, NextActivityRequiredError } from "./leads";
+import { createLead, moveLeadStage, ContactRequiredError } from "./leads";
 import { startTrialFromLead } from "./lead-conversion";
 // Asserted against the template's own length, never a literal: the checklist grew from 6 steps to
 // 10 when the five per-category data-entry steps replaced one combined step, and a hardcoded count
@@ -205,21 +205,196 @@ describe("moveLeadStage: the next activity", () => {
     });
   }
 
-  it("is REQUIRED for an OPEN target, and refused BEFORE any write", async () => {
+  it("is OPTIONAL for an OPEN target: the move lands with no follow-up task", async () => {
     const t = await fixture();
     const lead = await openLead(t);
     const second = await testPrisma.stage.create({
       data: { companyId: t.companyId, teamId: t.team.id, name: "Qualified", type: "OPEN", order: 2 },
     });
 
-    await expect(moveLeadStage(testPrisma, t.suMember, lead.id, second.id))
-      .rejects.toThrow(NextActivityRequiredError);
+    const moved = await moveLeadStage(testPrisma, t.suMember, lead.id, second.id);
 
-    // NOTHING MOVED. The throw is above the transaction, so there is no half-done state: no stage
-    // change, no STAGE_CHANGE activity, no task.
+    expect(moved.lead.stageId).toBe(second.id);
+    expect(await testPrisma.activity.count({ where: { leadId: lead.id, kind: "STAGE_CHANGE" } })).toBe(1);
+    expect(await testPrisma.task.count({ where: { leadId: lead.id } })).toBe(0);
+  });
+
+  it("STILL refuses a requiresContact stage for a lead with no contact (gate untouched)", async () => {
+    const t = await fixture();
+    const lead = await createLead(testPrisma, t.suMember, {
+      title: "D", stageId: t.open.id, companyName: uniq("Building "),
+    });
+    const second = await testPrisma.stage.create({
+      data: {
+        companyId: t.companyId, teamId: t.team.id, name: "Qualified", type: "OPEN", order: 2,
+        requiresContact: true,
+      },
+    });
+
+    // No next activity either, and the answer is still the contact refusal, before any write.
+    await expect(moveLeadStage(testPrisma, t.suMember, lead.id, second.id))
+      .rejects.toThrow(ContactRequiredError);
     expect((await testPrisma.lead.findUniqueOrThrow({ where: { id: lead.id } })).stageId).toBe(t.open.id);
     expect(await testPrisma.activity.count({ where: { leadId: lead.id, kind: "STAGE_CHANGE" } })).toBe(0);
-    expect(await testPrisma.task.count({ where: { leadId: lead.id } })).toBe(0);
+  });
+
+  it("writes an optional note as a NOTE activity with the move; whitespace-only is no note", async () => {
+    const t = await fixture();
+    const lead = await openLead(t);
+    const other = await openLead(t);
+    const second = await testPrisma.stage.create({
+      data: { companyId: t.companyId, teamId: t.team.id, name: "Qualified", type: "OPEN", order: 2 },
+    });
+
+    await moveLeadStage(testPrisma, t.suMember, lead.id, second.id, undefined, undefined, { note: "  spoke to manager  " });
+    await moveLeadStage(testPrisma, t.suMember, other.id, second.id, undefined, undefined, { note: "   " });
+
+    const note = await testPrisma.activity.findFirstOrThrow({ where: { leadId: lead.id, kind: "NOTE" } });
+    expect(note.body).toBe("spoke to manager");
+    expect(note.authorId).toBe(t.suMember.id);
+    expect(await testPrisma.activity.count({ where: { leadId: other.id, kind: "NOTE" } })).toBe(0);
+  });
+
+  it("Won details: written onto a NEW account; null (not sure) stays distinct from false", async () => {
+    const t = await fixture();
+    const lead = await openLead(t);
+    await moveLeadStage(testPrisma, t.suMember, lead.id, t.won.id, undefined, undefined, {
+      wonDetails: { takesOnlinePayments: null, collectionMode: "SELF" },
+    });
+    const acc = await testPrisma.account.findUniqueOrThrow({ where: { sourceLeadId: lead.id } });
+    expect(acc.takesOnlinePayments).toBeNull();
+    expect(acc.collectionMode).toBe("SELF");
+
+    const lead2 = await openLead(t);
+    await moveLeadStage(testPrisma, t.suMember, lead2.id, t.won.id, undefined, undefined, {
+      wonDetails: { takesOnlinePayments: false, collectionMode: "QONSHU" },
+    });
+    const acc2 = await testPrisma.account.findUniqueOrThrow({ where: { sourceLeadId: lead2.id } });
+    expect(acc2.takesOnlinePayments).toBe(false);
+    expect(acc2.collectionMode).toBe("QONSHU");
+  });
+
+  // ==============================================================================================
+  // WON DETAILS ON A BUILDING THAT ALREADY EXISTS — the FIRST-ANSWER rule.
+  //
+  // What this block used to assert was the VULNERABILITY, pinned as intended behaviour: an
+  // unconditional `account.update` behind `edit_accounts` (which includes MEMBER) with NO account
+  // scope check at all, so the actor here — `t.suMember`, a MEMBER — could set AND later change
+  // `collectionMode`, the column that decides whether Qonshu owes a building money, on any
+  // building whose lead they owned, in or out of their scope. The dedicated route refuses that
+  // exact write to anyone but a SUPER_ADMIN (api/accounts/[id]/collection-mode/route.ts).
+  //
+  // The rule now: the account resolves through getWritableAccount (so accountScopeWhere applies),
+  // only fields still at their SCHEMA DEFAULT are written, and changing a non-default
+  // `collectionMode` needs `write_settlements`. See applyWonDetailsToExisting.
+  // ==============================================================================================
+  async function trialFor(t: Awaited<ReturnType<typeof fixture>>) {
+    const lead = await openLead(t);
+    const { account } = await startTrialFromLead(testPrisma, t.suMember, lead.id, {
+      trialEndsAt: new Date(Date.UTC(2030, 0, 1)),
+    });
+    return { lead, account };
+  }
+
+  it("Won details: the FIRST answer is written onto an EXISTING trial account, which still activates", async () => {
+    const t = await fixture();
+    const { lead, account } = await trialFor(t);
+    // Both columns are at their schema default on a fresh trial: takesOnlinePayments null
+    // ("not asked"), collectionMode QONSHU.
+    expect(account.takesOnlinePayments).toBeNull();
+    expect(account.collectionMode).toBe("QONSHU");
+
+    const moved = await moveLeadStage(testPrisma, t.suMember, lead.id, t.won.id, undefined, undefined, {
+      wonDetails: { takesOnlinePayments: true, collectionMode: "SELF" },
+    });
+
+    // The conversion still runs: the member owns the lead AND manages the building (the account
+    // manager comes from the lead's owner), so getWritableAccount resolves it.
+    expect(moved.autoConverted).toBe(true);
+    const after = await testPrisma.account.findUniqueOrThrow({ where: { id: account.id } });
+    expect(after.status).toBe("ACTIVE");
+    expect(after.takesOnlinePayments).toBe(true);
+    expect(after.collectionMode).toBe("SELF");
+  });
+
+  it("Won details: a MEMBER is refused on a building OUTSIDE their account scope", async () => {
+    const t = await fixture();
+    const { lead, account } = await trialFor(t);
+    // The member keeps the LEAD but loses the BUILDING: it is handed to the team admin and the
+    // member holds no AccountAssignment row. Before this fix the only authorization on this write
+    // was getLeadInScope, so the member wrote collectionMode anyway — the one account write in the
+    // codebase that skipped the membership test.
+    await testPrisma.account.update({ where: { id: account.id }, data: { accountManagerId: t.admin.id } });
+
+    const moved = await moveLeadStage(testPrisma, t.suMember, lead.id, t.won.id, undefined, undefined, {
+      wonDetails: { takesOnlinePayments: true, collectionMode: "SELF" },
+    });
+
+    // The MOVE itself stands (it is the user's action and commits first); the conversion is the
+    // part that is refused, and moveLeadStage reports that rather than throwing — leads.ts:798.
+    expect(moved.lead.stageId).toBe(t.won.id);
+    expect(moved.autoConverted).toBe(false);
+    expect(moved.reason).toBe("error");
+    const after = await testPrisma.account.findUniqueOrThrow({ where: { id: account.id } });
+    expect(after.takesOnlinePayments).toBeNull();
+    expect(after.collectionMode).toBe("QONSHU");
+  });
+
+  it("Won details: a non-default collectionMode is NOT overwritten without write_settlements", async () => {
+    const t = await fixture();
+    const { lead, account } = await trialFor(t);
+    // Somebody with the capability has already decided this building collects its own money.
+    await testPrisma.account.update({ where: { id: account.id }, data: { collectionMode: "SELF" } });
+
+    const moved = await moveLeadStage(testPrisma, t.suMember, lead.id, t.won.id, undefined, undefined, {
+      wonDetails: { takesOnlinePayments: true, collectionMode: "QONSHU" },
+    });
+
+    // The refused field is DROPPED, not thrown: throwing would abandon the DEMO -> ACTIVE
+    // promotion and the checklist seed as collateral damage. Everything the member IS entitled to
+    // answer still lands.
+    expect(moved.autoConverted).toBe(true);
+    const after = await testPrisma.account.findUniqueOrThrow({ where: { id: account.id } });
+    expect(after.status).toBe("ACTIVE");
+    expect(after.collectionMode).toBe("SELF");   // untouched
+    expect(after.takesOnlinePayments).toBe(true); // still at its default, so still writable
+  });
+
+  it("Won details: a SUPER_ADMIN (write_settlements) MAY move an established building off SELF", async () => {
+    const t = await fixture();
+    const { lead, account } = await trialFor(t);
+    await testPrisma.account.update({ where: { id: account.id }, data: { collectionMode: "SELF" } });
+    // A SUPER_ADMIN row carries companyId null; the session it acts under names the company it is
+    // working inside, which is what leadScopeWhere's SUPER_ADMIN branch requires.
+    const superUser = su(await makeUser("SUPER_ADMIN"));
+    const sa = { ...superUser, companyId: t.companyId };
+
+    await moveLeadStage(testPrisma, sa, lead.id, t.won.id, undefined, undefined, {
+      wonDetails: { takesOnlinePayments: null, collectionMode: "QONSHU" },
+    });
+
+    const after = await testPrisma.account.findUniqueOrThrow({ where: { id: account.id } });
+    expect(after.collectionMode).toBe("QONSHU");
+  });
+
+  it("Won details: a CONFIRMED takesOnlinePayments is never reset to null by a re-move through Won", async () => {
+    const t = await fixture();
+    const { lead, account } = await trialFor(t);
+    // `false` is a real answer ("this building takes no card payments"), distinct from null
+    // ("nobody has asked yet") — and it must survive the dialog's "Not sure".
+    await testPrisma.account.update({ where: { id: account.id }, data: { takesOnlinePayments: false } });
+
+    await moveLeadStage(testPrisma, t.suMember, lead.id, t.won.id, undefined, undefined, {
+      wonDetails: { takesOnlinePayments: null, collectionMode: "QONSHU" },
+    });
+    // And again, the way a real re-move through Won happens: out of Won, then back in.
+    await moveLeadStage(testPrisma, t.suMember, lead.id, t.open.id, undefined, NEXT);
+    await moveLeadStage(testPrisma, t.suMember, lead.id, t.won.id, undefined, undefined, {
+      wonDetails: { takesOnlinePayments: null, collectionMode: "QONSHU" },
+    });
+
+    const after = await testPrisma.account.findUniqueOrThrow({ where: { id: account.id } });
+    expect(after.takesOnlinePayments).toBe(false);
   });
 
   it("writes the task ATOMICALLY with the move and its activity", async () => {

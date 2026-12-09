@@ -1069,7 +1069,7 @@ describe("accounts: DEMO trials and onboarding seeding", () => {
     expect(before.partners.activeAccounts).toBe(1);
     expect(after.partners.activeAccounts).toBe(before.partners.activeAccounts);
     // It IS in the account list, though — that is the whole point of making it an account.
-    expect(after.partners.accounts).toBe(before.partners.accounts + 1);
+    expect(after.partners.allAccounts).toBe(before.partners.allAccounts + 1);
   });
 
   // REASSIGNMENT CLEANUP. The old keep-list (new manager + target team's admins) pre-dates

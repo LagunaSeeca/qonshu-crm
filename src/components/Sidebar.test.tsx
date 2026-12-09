@@ -49,7 +49,7 @@ describe("Sidebar", () => {
     expect(screen.queryByText("Dashboard")).toBeNull();
     expect(screen.queryByText("My Work")).toBeNull();
     expect(screen.queryByText("Sales CRM")).toBeNull();
-    expect(screen.queryByText("Accounts")).toBeNull();
+    expect(screen.queryByText("Buildings")).toBeNull();
     expect(screen.queryByText("Reports")).toBeNull();
     expect(screen.queryByText("Users")).toBeNull();
   });
@@ -65,12 +65,12 @@ describe("Sidebar", () => {
   // silently teleports them back to /onboarding. So these assert the nav against that allow-list.
   // ---------------------------------------------------------------------------------------------
 
-  it("ONBOARDING sees ONLY Onboarding and Accounts", () => {
+  it("ONBOARDING sees ONLY Onboarding and Buildings", () => {
     render(<Sidebar role="ONBOARDING" />);
     // By role, not by text: "Onboarding" is also the footer badge, so a bare getByText matches two
     // nodes and says nothing about whether the NAV offers the page.
     expect(screen.getByRole("link", { name: "Onboarding" })).toHaveAttribute("href", "/onboarding");
-    expect(screen.getByRole("link", { name: "Accounts" })).toHaveAttribute("href", "/accounts");
+    expect(screen.getByRole("link", { name: "Buildings" })).toHaveAttribute("href", "/accounts");
     expect(screen.getAllByRole("link")).toHaveLength(2);
     // Every one of these would be an uncaught ForbiddenError — a 500, not a 403 — for this role:
     // the first four resolve their scope through leadScopeWhere, /service-fees needs

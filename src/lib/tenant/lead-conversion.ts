@@ -1,10 +1,11 @@
 import { Prisma } from "@prisma/client";
 import type { PrismaClient, Account, Lead } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
-import { assertCan, NotFoundError } from "@/lib/auth/guards";
+import { assertCan, can, NotFoundError } from "@/lib/auth/guards";
 import { leadScopeWhere } from "./scope";
-import { createAccount, isPartnerKeyConflict, InvalidTrialError } from "./accounts";
+import { createAccount, getWritableAccount, isPartnerKeyConflict, InvalidTrialError } from "./accounts";
 import { seedOnboardingChecklist } from "./onboarding-seed";
+import type { WonDetails } from "./leads";
 
 // Lead -> Account conversion, extracted out of accounts.ts.
 //
@@ -160,19 +161,100 @@ async function promoteDemoAccount(
 // created=false (no throw, no duplicate), whatever stage it sits in now. That covers
 // double-clicks, retries, and moving out of Won and back in. `Account.sourceLeadId` is
 // @unique, so a true race loses at the DB and is resolved by re-reading the winner's row.
-export async function convertLeadToAccount(db: PrismaClient, user: SessionUser, leadId: string): Promise<{ account: Account; created: boolean }> {
+//
+// THE WON DIALOG'S ANSWER, APPLIED TO A BUILDING THAT ALREADY EXISTS (a trial being signed).
+//
+// The owner asked for this question at Won time and it stays. What it may NOT be is a second,
+// weaker door onto `Account.collectionMode` — the column that decides whether Qonshu owes a
+// building money at all. Three defects lived in the one unconditional `db.account.update` this
+// replaces:
+//
+//  1. GATE TOO WEAK. It asserted `edit_accounts`, which INCLUDES MEMBER (guards.ts:110). The
+//     dedicated route refuses exactly this write to anyone but SUPER_ADMIN and says why — see
+//     src/app/api/accounts/[id]/collection-mode/route.ts and settlements.ts setCollectionMode.
+//  2. NO ACCOUNT SCOPE CHECK. The only authorization was on the LEAD (getLeadInScope); the account
+//     came from findAccountForLead, which is unscoped BY DESIGN (sourceLeadId is globally unique).
+//     So a member who owned the lead but neither managed nor was assigned to the building wrote it
+//     anyway — the only account write in the codebase that skipped the membership test.
+//  3. SILENT OVERWRITE. Moving a lead out of Won and back in with "Not sure" reset an
+//     onboarding-confirmed `true`/`false` to null and an established SELF back to QONSHU.
+//
+// THE RULE NOW, and the whole rule:
+//
+//   * The account is resolved through getWritableAccount, so `edit_accounts` AND accountScopeWhere
+//     both apply. Out of scope is NotFoundError, the same answer a missing id gets, so the pair is
+//     not an existence oracle.
+//   * `takesOnlinePayments` is written ONLY while it is still NULL (the schema default, "not asked
+//     yet"). A confirmed true/false is never reset.
+//   * `collectionMode` is written freely while it is still QONSHU (the schema default — and what
+//     every account was before the column existed). CHANGING a NON-DEFAULT value — moving a
+//     building off SELF — requires `write_settlements`, i.e. SUPER_ADMIN, the same capability
+//     setCollectionMode demands.
+//
+// So a member may still answer the question the FIRST time a building is Won, and cannot flip an
+// established building or reach one outside their scope. An answer that changes nothing (the same
+// value already stored) is a no-op and needs no capability.
+//
+// WHY AN UNAUTHORIZED collectionMode CHANGE IS SKIPPED AND NOT THROWN, while an out-of-scope
+// account IS a throw. moveLeadStage calls this AFTER its stage transaction commits and swallows
+// any error as `reason: "error"` (leads.ts:798-808) — so throwing here would abandon the
+// DEMO -> ACTIVE promotion and the onboarding-checklist seed as collateral damage, every time a
+// member closed a Won deal on a building that happens to collect its own money. Dropping one field
+// the actor was never entitled to set keeps the lever intact AND the conversion working; a
+// building outside the actor's scope is a different matter, because then NOTHING here is theirs to
+// touch. HANDOFF: the Won dialog should tell a non-super-admin that "who collects" is fixed on an
+// already-answered building, rather than accepting a value that is then dropped.
+async function applyWonDetailsToExisting(
+  db: PrismaClient, user: SessionUser, existing: Account, wonDetails: WonDetails,
+): Promise<Account> {
+  // assertCan("edit_accounts") happens inside getWritableAccount, BEFORE the lookup, exactly as
+  // updateAccount and createPartnerLogin do it.
+  const writable = await getWritableAccount(db, user, existing.id);
+  if (!writable) throw new NotFoundError("account not in scope");
+
+  const data: { takesOnlinePayments?: boolean | null; collectionMode?: WonDetails["collectionMode"] } = {};
+  // FIRST ANSWER ONLY. `=== null` and not a falsy test: `false` ("no card payments") is a real,
+  // confirmed answer and must survive a re-move through Won.
+  if (writable.takesOnlinePayments === null && wonDetails.takesOnlinePayments !== null) {
+    data.takesOnlinePayments = wonDetails.takesOnlinePayments;
+  }
+  if (
+    wonDetails.collectionMode !== writable.collectionMode &&
+    // Only reached when the value would actually CHANGE. At the QONSHU default this is the
+    // onboarding answer the owner asked for; off it, it is the settlement lever, and changing the
+    // lever costs write_settlements (SUPER_ADMIN). `can`, not `assertCan` — see the header.
+    (writable.collectionMode === "QONSHU" || can(user, "write_settlements"))
+  ) {
+    data.collectionMode = wonDetails.collectionMode;
+  }
+  // Nothing left at its default and nothing to change: skip the round trip and the `updatedAt`
+  // bump, and return the row we already read.
+  if (Object.keys(data).length === 0) return writable;
+  return db.account.update({ where: { id: writable.id }, data });
+}
+
+// `wonDetails` (from the Won move dialog): whether the building takes online payments (null = "not
+// sure", distinct from false) and who collects. Written in full at CREATION; onto an EXISTING
+// account (a building that was on trial) only under the first-answer rule in
+// applyWonDetailsToExisting above, BEFORE promoteDemoAccount runs.
+export async function convertLeadToAccount(
+  db: PrismaClient, user: SessionUser, leadId: string, wonDetails?: WonDetails,
+): Promise<{ account: Account; created: boolean }> {
   const lead = await getLeadInScope(db, user, leadId);
   if (!lead) throw new NotFoundError("lead not in scope");
   const existing = await findAccountForLead(db, leadId);
   // A lead whose building is already an account converts no second time. The account may however
   // be a TRIAL that this conversion is the signature on — see promoteDemoAccount.
-  if (existing) return { account: await promoteDemoAccount(db, user, lead, existing), created: false };
+  if (existing) {
+    const current = wonDetails ? await applyWonDetailsToExisting(db, user, existing, wonDetails) : existing;
+    return { account: await promoteDemoAccount(db, user, lead, current), created: false };
+  }
   // lead.companyId, not user.companyId: the stage belongs to the lead's company, and a SUPER_ADMIN
   // converting a lead has no company of its own to filter by.
   const stage = await leadStage(db, lead);
   if (!stage || stage.type !== "WON") throw new Error("lead is not in a Won stage");
   try {
-    const account = await createAccount(db, user, accountDataFromLead(lead), {
+    const account = await createAccount(db, user, { ...accountDataFromLead(lead), ...wonDetails }, {
       // THE TEAM COMES FROM THE LEAD, never from the actor. A SUPER_ADMIN has no team at all, so
       // deriving it from the session would be null; and a team admin may legitimately convert a
       // member's lead, which must not re-home the building under the admin. The building belongs

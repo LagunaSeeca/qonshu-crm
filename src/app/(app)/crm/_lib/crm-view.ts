@@ -2,6 +2,7 @@ import { prisma } from "@/db/client";
 import type { SessionUser } from "@/lib/auth/guards";
 import { leadReadScopeWhere } from "@/lib/tenant/scope";
 import { listStageNamesForView, type StageNameView } from "@/lib/tenant/stages";
+import { LIST_MINE_DEFAULT, mineParam, type MineDefault } from "./mine";
 
 // THE CRM IS NOW READ-OPEN AND WRITE-CLOSED: every CRM user sees every building in the company
 // (leadReadScopeWhere), and may still only edit their own book (leadScopeWhere). Two consequences
@@ -91,23 +92,39 @@ function fallbackTeam(teams: CrmTeam[], user: SessionUser): TeamView {
   return { kind: "all" };
 }
 
-/**
- * THE "ONLY MINE" CHIP IS ON BY DEFAULT, and `?mine=0` is the only way to turn it off.
- *
- * Why the default matters: the CRM read is company-wide now, so a rep landing on an unfiltered
- * board would have their own handful of buildings buried under every building in the company.
- * Defaulting to "mine" keeps the CRM a working tool and makes seeing everyone else's book a
- * deliberate, one-click act — and it is in the URL, so it survives a refresh and can be shared.
- */
-export function resolveMineOnly(raw: string | undefined): boolean {
-  return raw !== "0";
+// "Only mine" has a different default on the board and the list; see ./mine.ts before touching it.
+export { BOARD_MINE_DEFAULT, LIST_MINE_DEFAULT, mineParam, resolveMineOnly, resolveBoardMineOnly, resolveListMineOnly } from "./mine";
+
+export type CrmStatus = "open" | "won" | "lost" | "all";
+export const CRM_STATUSES: readonly { value: CrmStatus; label: string }[] = [
+  { value: "all", label: "All statuses" },
+  { value: "open", label: "Open" },
+  { value: "won", label: "Won" },
+  { value: "lost", label: "Lost" },
+];
+
+/** `?status=` of the list. Absent or unrecognised is "all": the owner widens, never the reverse. */
+export function resolveStatus(raw: string | undefined): CrmStatus {
+  return CRM_STATUSES.some((s) => s.value === raw) ? (raw as CrmStatus) : "all";
+}
+
+/** `?teamId=` of the list: a real team id, else "all" (the list, unlike the board, can span teams). */
+export function resolveListTeam(raw: string | undefined, teams: CrmTeam[]): string {
+  return raw && raw !== ALL_TEAMS && teams.some((t) => t.id === raw) ? raw : ALL_TEAMS;
 }
 
 /** Keeps `?teamId=`/`?mine=` together when one of them changes. */
-export function crmQuery(opts: { teamId?: string; mine?: boolean; q?: string; stageId?: string }): string {
+export function crmQuery(
+  opts: { teamId?: string; mine?: boolean; status?: string; q?: string; stageId?: string },
+  mineDefault: MineDefault = LIST_MINE_DEFAULT,
+): string {
   const sp = new URLSearchParams();
   if (opts.teamId) sp.set("teamId", opts.teamId);
-  if (opts.mine === false) sp.set("mine", "0");
+  if (opts.mine !== undefined) {
+    const m = mineParam(opts.mine, mineDefault);
+    if (m) sp.set("mine", m);
+  }
+  if (opts.status && opts.status !== "all") sp.set("status", opts.status);
   if (opts.q) sp.set("q", opts.q);
   if (opts.stageId) sp.set("stageId", opts.stageId);
   const s = sp.toString();

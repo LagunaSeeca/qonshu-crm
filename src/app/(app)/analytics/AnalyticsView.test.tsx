@@ -34,31 +34,31 @@ const data = {
 
 describe("AnalyticsView", () => {
   it("renders a KPI label/value from initialData", () => {
-    render(<AnalyticsView initialData={data} initialPeriod="MONTHLY" />);
-    expect(screen.getByText(/partner accounts/i)).toBeInTheDocument();
+    render(<AnalyticsView initialData={data} initialPeriod="MONTH" />);
+    expect(screen.getAllByText(/^buildings$/i).length).toBeGreaterThan(0);
     expect(screen.getByText("2")).toBeInTheDocument();
   });
 
   it("renders a partner row from initialData, linked to the account", () => {
-    render(<AnalyticsView initialData={data} initialPeriod="MONTHLY" />);
+    render(<AnalyticsView initialData={data} initialPeriod="MONTH" />);
     const link = screen.getByRole("link", { name: /acme partner/i });
     expect(link).toHaveAttribute("href", "/accounts/a1");
   });
 
   it("renders the partner name as plain text (no dead account link) for partner logins", () => {
-    render(<AnalyticsView initialData={data} initialPeriod="MONTHLY" isPartner />);
+    render(<AnalyticsView initialData={data} initialPeriod="MONTH" isPartner />);
     expect(screen.queryByRole("link", { name: /acme partner/i })).toBeNull();
     expect(screen.getAllByText("Acme Partner").length).toBeGreaterThan(0);
   });
 
   it("renders empty states for breakdowns without crashing", () => {
-    render(<AnalyticsView initialData={data} initialPeriod="MONTHLY" />);
+    render(<AnalyticsView initialData={data} initialPeriod="MONTH" />);
     expect(screen.getAllByText(/no data for this range/i).length).toBeGreaterThan(0);
   });
 
   it("renders the fan-out summary with no skipped accounts", () => {
-    render(<AnalyticsView initialData={data} initialPeriod="MONTHLY" />);
-    expect(screen.getByText(/of 1 partner account contributed live data/i)).toBeInTheDocument();
+    render(<AnalyticsView initialData={data} initialPeriod="MONTH" />);
+    expect(screen.getByText(/of 1 building contributed live data/i)).toBeInTheDocument();
     expect(screen.queryByText(/skipped/i)).toBeNull();
   });
 
@@ -72,7 +72,7 @@ describe("AnalyticsView", () => {
       contributed: 1,
       skipped: 1,
     };
-    render(<AnalyticsView initialData={withSkips} initialPeriod="MONTHLY" />);
+    render(<AnalyticsView initialData={withSkips} initialPeriod="MONTH" />);
     expect(screen.getByText(/1 skipped/i)).toBeInTheDocument();
     expect(screen.getByText("Beta Partner")).toBeInTheDocument();
     expect(screen.getByText(/Invalid API key/i)).toBeInTheDocument();
@@ -80,7 +80,7 @@ describe("AnalyticsView", () => {
 
   it("shows an empty state when the company has no accounts", () => {
     const empty = { ...data, totals: { ...data.totals, accounts: 0 }, partners: [] };
-    render(<AnalyticsView initialData={empty} initialPeriod="MONTHLY" />);
-    expect(screen.getByText(/no partner accounts yet/i)).toBeInTheDocument();
+    render(<AnalyticsView initialData={empty} initialPeriod="MONTH" />);
+    expect(screen.getByText(/no buildings yet/i)).toBeInTheDocument();
   });
 });

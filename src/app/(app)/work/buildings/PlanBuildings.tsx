@@ -91,8 +91,14 @@ export function PlanBuildings({
   const [open, setOpen] = React.useState(openOnMount);
   const canPickOwner = role === "SUPER_ADMIN" || role === "COMPANY_ADMIN";
 
-  const [localPlans, setLocalPlans] = React.useState<PlanOption[]>(plans);
-  React.useEffect(() => setLocalPlans(plans), [plans]);
+  // Plans created inside this dialog, so "Save and add another" can join them before the server
+  // refresh delivers them in `plans`. Derived, not synced through an effect: the prop stays the
+  // source of truth and a created plan drops out here as soon as the prop contains it.
+  const [createdPlans, setCreatedPlans] = React.useState<PlanOption[]>([]);
+  const localPlans = React.useMemo(
+    () => [...plans, ...createdPlans.filter((c) => !plans.some((p) => p.id === c.id))],
+    [plans, createdPlans],
+  );
 
   const [planChoice, setPlanChoice] = React.useState<string>(NONE);
   const [planName, setPlanName] = React.useState("");
@@ -108,9 +114,9 @@ export function PlanBuildings({
   const [address, setAddress] = React.useState("");
   const [due, setDue] = React.useState<string | null>(null); // null = follow the plan's end date
   const [showMore, setShowMore] = React.useState(false);
+  const [editArea, setEditArea] = React.useState(false); // reveal the area picker despite a plan area
   const [floors, setFloors] = React.useState("");
   const [units, setUnits] = React.useState("");
-  const [sourceUrl, setSourceUrl] = React.useState("");
   const [contactName, setContactName] = React.useState("");
   const [phone, setPhone] = React.useState("");
   const [email, setEmail] = React.useState("");
@@ -166,7 +172,6 @@ export function PlanBuildings({
     setAddress("");
     setFloors("");
     setUnits("");
-    setSourceUrl("");
     setContactName("");
     setPhone("");
     setEmail("");
@@ -186,6 +191,7 @@ export function PlanBuildings({
     setBuildingType(NO_TYPE);
     setDue(null);
     setShowMore(false);
+    setEditArea(false);
     setFormError(null);
     setWarnings([]);
   }
@@ -207,7 +213,6 @@ export function PlanBuildings({
       address: t(address),
       floors: f ?? undefined,
       units: u ?? undefined,
-      sourceUrl: t(sourceUrl),
       contactName: t(contactName),
       phone: t(phone),
       email: t(email),
@@ -267,7 +272,7 @@ export function PlanBuildings({
       if (addAnother) {
         if (createdPlan) {
           // The plan now exists: later rows join it instead of creating it again.
-          setLocalPlans((p) => [...p, createdPlan!]);
+          setCreatedPlans((p) => [...p, createdPlan!]);
           setPlanChoice(createdPlan.id);
           setArea(areaValue);
           setDue(dueValue || null);
@@ -350,6 +355,7 @@ export function PlanBuildings({
               onValueChange={(v) => {
                 setPlanChoice(v ?? NONE);
                 setArea(null);
+                setEditArea(false);
                 setDue(null);
               }}
             >
@@ -452,7 +458,28 @@ export function PlanBuildings({
             <FieldError message={errors.buildingName} />
           </div>
 
-          <AreaPicker options={areaOptions} value={areaValue} onSelect={setArea} />
+          {/* The plan already asked "where are you going", so the building inherits that area and
+              only shows it. The picker appears when there is no plan area to inherit, or on
+              "Change" for a building that is somewhere else. Never optional-to-required: an empty
+              area is still fine. */}
+          {defaultAreaLabel && !editArea && area === null ? (
+            <div className="flex items-center justify-between rounded-md border border-border px-3 py-2 text-sm">
+              <span>
+                <span className="text-muted-foreground">Area: </span>
+                <span className="font-medium">{defaultAreaLabel}</span>
+                <span className="text-muted-foreground"> (from plan)</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setEditArea(true)}
+                className="text-xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+              >
+                Change
+              </button>
+            </div>
+          ) : (
+            <AreaPicker options={areaOptions} value={areaValue} onSelect={setArea} />
+          )}
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
@@ -483,15 +510,6 @@ export function PlanBuildings({
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="pb-street">Street</Label>
-            <Input id="pb-street" maxLength={200} value={street} onChange={(e) => setStreet(e.target.value)} />
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="pb-address">Address / landmark</Label>
-            <Input id="pb-address" maxLength={200} value={address} onChange={(e) => setAddress(e.target.value)} />
-          </div>
-
           <div>
             <button
               type="button"
@@ -505,6 +523,16 @@ export function PlanBuildings({
             </button>
             {showMore && (
               <div id="pb-more" className="mt-3 space-y-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pb-street">Street</Label>
+                    <Input id="pb-street" maxLength={200} value={street} onChange={(e) => setStreet(e.target.value)} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pb-address">Landmark</Label>
+                    <Input id="pb-address" maxLength={200} value={address} onChange={(e) => setAddress(e.target.value)} />
+                  </div>
+                </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <Label htmlFor="pb-floors">Floors</Label>
@@ -534,10 +562,6 @@ export function PlanBuildings({
                     />
                     <FieldError message={errors.units} />
                   </div>
-                </div>
-                <div className="space-y-1.5">
-                  <Label htmlFor="pb-url">Source URL</Label>
-                  <Input id="pb-url" maxLength={500} value={sourceUrl} onChange={(e) => setSourceUrl(e.target.value)} />
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="pb-contact">Contact name</Label>

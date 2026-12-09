@@ -2,6 +2,8 @@ import type { PrismaClient, Account } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
 import { NotFoundError, can } from "@/lib/auth/guards";
 import { getAccount, listAccounts } from "./accounts";
+import { bakuToday } from "@/lib/baku-time";
+import { inclusiveEnd, inclusiveEndDate } from "@/lib/reports/period";
 import {
   getDashboardStats,
   hasFinance,
@@ -180,8 +182,8 @@ export async function getReport(
   }
 
   // The Partner API takes plain YYYY-MM-DD bounds.
-  const dateFrom = opts.range.from.toISOString().slice(0, 10);
-  const dateTo = opts.range.to.toISOString().slice(0, 10);
+  const dateFrom = bakuToday(opts.range.from);
+  const dateTo = inclusiveEndDate(opts.range.to);
 
   // ONE live fan-out for the whole report. getDashboardStats would otherwise run
   // getCompanyAnalytics itself, and the row-level pass below used to page every partner a SECOND
@@ -211,7 +213,11 @@ export async function getReport(
     // a period, listCompanySettlements defaults to currentSettlementPeriod(), which put this
     // month's Collected/Transferred/Owed next to (say) Q1's payment columns in one unlabelled row.
     withSettlements
-      ? listCompanySettlements(db, user, { from: opts.range.from, to: opts.range.to })
+      // CONVERTED THROUGH inclusiveEnd, not copied: `opts.range.to` is the EXCLUSIVE end of the
+      // period while a SettlementPeriod's `to` is INCLUSIVE (settlements.ts:59-61). The raw value
+      // made `isoDate` name the day AFTER the period, so the report's Collected column covered one
+      // extra day of card payments. Same seam the dashboard uses — see inclusiveEnd's doc comment.
+      ? listCompanySettlements(db, user, inclusiveEnd(opts.range))
       : null,
   ]);
 
@@ -476,9 +482,9 @@ export function toCsv(report: ReportResult): string {
     `Open leads,${esc(k.sales.openLeads)}`,
     `Won in period,${esc(k.sales.wonInPeriod)}`,
     `Meetings done,${esc(k.activity.meetingsDone)}`,
-    `Open tasks,${esc(k.activity.openTasks)}`,
-    `Overdue tasks,${esc(k.activity.overdueTasks)}`,
-    `Partner accounts,${esc(k.partners.accounts)}`,
+    `Open tasks (as of today),${esc(k.activity.openTasks)}`,
+    `Overdue tasks (as of today),${esc(k.activity.overdueTasks)}`,
+    `Buildings (live),${esc(k.partners.accounts)}`,
     `App users,${esc(k.partners.appUsers)}`,
     `Active on app,${esc(k.partners.activeAppUsers)}`,
     // Both of these are payment facts (see CompanyTotalsMoney in ./company-analytics.ts), so the

@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, afterAll } from "vitest";
 import { testPrisma, resetDb } from "@/test/db";
 import { makeTeam, makeUser, su, uniq, buildingKey } from "@/test/fixtures";
-import { getMyWork, getMyPlanned, getUpcomingMeetings, countOverdueMeetings } from "./work";
+import {
+  getMyWork, getMyPlanned, getUpcomingMeetings, countOverdueMeetings, getOpenWork, openWorkWhere,
+} from "./work";
 import type { Team, User } from "@prisma/client";
 
 async function lead(team: Team, owner: User, title: string) {
@@ -581,5 +583,159 @@ describe("countOverdueMeetings", () => {
     const onb = await makeUser("ONBOARDING", team, { teamId: null });
     await expect(countOverdueMeetings(testPrisma, su(p))).rejects.toThrow();
     await expect(countOverdueMeetings(testPrisma, su(onb))).rejects.toThrow();
+  });
+});
+
+// ================================================================================================
+// openWorkWhere / getOpenWork -- THE ONE DEFINITION OF "OPEN WORK", shared by the /work list and
+// by the dashboard's "Open tasks" / "Overdue" tiles.
+//
+// WHAT THESE GUARD. Two separate failures used to be possible here:
+//   1. DIVERGENCE. The dashboard and /work counted different populations, so the tile could never
+//      be reconciled with the page it summarized. Hence the agreement tests: getMyWork's task list
+//      must BE getOpenWork(user, "me"), identically, and dashboard.test.ts asserts the count side.
+//   2. A FAIL-OPEN SCOPE. This builder composes the scope with assignee/owner alternatives, which
+//      is exactly the shape scope.ts:220-240 warns about: `{ ...scope, OR }` or `{ ...scope, AND }`
+//      beside an accountScopeWhere object clobbers the scope's own `AND` (which carries the MEMBER
+//      membership test) and returns the WHOLE TEAM. The tests below assert a MEMBER never sees a
+//      colleague's row -- in the "team" audience too, where there is NO ownership narrowing on top
+//      and the scope is therefore the only thing standing in the way.
+// ================================================================================================
+describe("openWorkWhere / getOpenWork", () => {
+  beforeEach(resetDb);
+  afterAll(() => testPrisma.$disconnect());
+
+  it("getMyWork's tasks ARE getOpenWork(user, \"me\"), row for row", async () => {
+    const team = await makeTeam();
+    const me = await makeUser("MEMBER", team);
+    const mate = await makeUser("MEMBER", team);
+    const myLead = await lead(team, me, "Mine");
+    const acc = await account(team, me, "MyAcc");
+    const c = team.companyId;
+    await testPrisma.task.create({ data: { companyId: c, leadId: myLead.id, title: "lead task", dueDate: soon() } });
+    await testPrisma.task.create({ data: { companyId: c, leadId: myLead.id, title: "delegated", assigneeId: mate.id } });
+    await testPrisma.accountTask.create({ data: { companyId: c, accountId: acc.id, title: "acct task" } });
+    await plan(team, me, "plan row", { dueDate: soon(72e5) });
+    await plan(team, me, "done row", { done: true });
+
+    const [work, rows] = await Promise.all([
+      getMyWork(testPrisma, su(me)),
+      getOpenWork(testPrisma, su(me), "me"),
+    ]);
+    expect(work.tasks).toEqual(rows);
+    expect(rows.map((r) => r.title)).toEqual(["lead task", "plan row", "acct task"]);
+  });
+
+  // THE SCOPE-LEAK TEST. "team" applies no ownership filter at all, so for a MEMBER the scope is
+  // the ONLY thing between them and their colleague's work. If the builder ever spreads a scope
+  // instead of nesting it, this is the test that fails.
+  it("a MEMBER never sees a colleague's row, in EITHER audience", async () => {
+    const team = await makeTeam();
+    const me = await makeUser("MEMBER", team);
+    const mate = await makeUser("MEMBER", team);
+    const c = team.companyId;
+    const mateLead = await lead(team, mate, "Mate lead");
+    const mateAcc = await account(team, mate, "MateAcc");
+    await testPrisma.task.create({ data: { companyId: c, leadId: mateLead.id, title: "mate lead task" } });
+    // Assigned to ME on the colleague's record: still invisible. The assignment is not a key to
+    // the parent, and My Work renders the parent's TITLE -- that was the original leak.
+    await testPrisma.task.create({ data: { companyId: c, leadId: mateLead.id, title: "mate task assigned to me", assigneeId: me.id } });
+    await testPrisma.accountTask.create({ data: { companyId: c, accountId: mateAcc.id, title: "mate acct task", assigneeId: me.id } });
+    await plan(team, mate, "mate plan");
+    await plan(team, mate, "mate plan assigned to me", { assigneeId: me.id });
+    // One row that IS mine, so an empty result cannot pass this test by accident.
+    await plan(team, me, "my own plan");
+
+    for (const who of ["me", "team"] as const) {
+      const rows = await getOpenWork(testPrisma, su(me), who);
+      expect(rows.map((r) => r.title)).toEqual(["my own plan"]);
+      // The colleague's record NAMES are what leaked before: assert they never appear either.
+      expect(rows.map((r) => r.parentTitle)).not.toContain(mateLead.title);
+      expect(rows.map((r) => r.parentTitle)).not.toContain(mateAcc.name);
+    }
+    // And the team admin, whose "team" audience is meant to be wide, does see all six.
+    const admin = await makeUser("COMPANY_ADMIN", team);
+    expect((await getOpenWork(testPrisma, su(admin), "team")).length).toBe(6);
+    // The same admin's "me" audience is still their own -- which is nothing here.
+    expect(await getOpenWork(testPrisma, su(admin), "me")).toEqual([]);
+  });
+
+  it("cross-company isolation holds for both audiences", async () => {
+    const A = await makeTeam();
+    const B = await makeTeam();
+    const a = await makeUser("COMPANY_ADMIN", A);
+    const b = await makeUser("COMPANY_ADMIN", B);
+    await plan(B, b, "B plan");
+    expect(await getOpenWork(testPrisma, su(a), "team")).toEqual([]);
+    expect(await getOpenWork(testPrisma, su(a), "me")).toEqual([]);
+  });
+
+  it("the overdue filter is a plain AND and cannot clobber the scope", async () => {
+    const team = await makeTeam();
+    const me = await makeUser("MEMBER", team);
+    const mate = await makeUser("MEMBER", team);
+    const past = new Date(Date.now() - 36e5);
+    await plan(team, mate, "mate overdue", { dueDate: past });
+    await plan(team, me, "my overdue", { dueDate: past });
+    await plan(team, me, "my future", { dueDate: soon() });
+    await plan(team, me, "my undated");
+
+    const w = openWorkWhere(su(me), "team", { dueDate: { lt: new Date() } });
+    const rows = await testPrisma.planEntry.findMany({ where: w.planEntry });
+    expect(rows.map((r) => r.title)).toEqual(["my overdue"]);
+  });
+
+  it("assigneeName: the assignee when there is one, else the parent record's owner", async () => {
+    const team = await makeTeam();
+    const owner = await makeUser("MEMBER", team, { name: "Owner Olga" });
+    const other = await makeUser("MEMBER", team, { name: "Other Omar" });
+    const admin = await makeUser("COMPANY_ADMIN", team, { name: "Admin Ada" });
+    const c = team.companyId;
+    const l = await lead(team, owner, "L");
+    const acc = await account(team, owner, "A");
+    await testPrisma.task.create({ data: { companyId: c, leadId: l.id, title: "lead unassigned" } });
+    await testPrisma.task.create({ data: { companyId: c, leadId: l.id, title: "lead assigned", assigneeId: other.id } });
+    await testPrisma.accountTask.create({ data: { companyId: c, accountId: acc.id, title: "acct unassigned" } });
+    await testPrisma.accountTask.create({ data: { companyId: c, accountId: acc.id, title: "acct assigned", assigneeId: other.id } });
+    await plan(team, owner, "plan unassigned");
+    await plan(team, owner, "plan assigned", { assigneeId: other.id });
+
+    const rows = await getOpenWork(testPrisma, su(admin), "team");
+    const byTitle = new Map(rows.map((r) => [r.title, r.assigneeName]));
+    expect(byTitle.get("lead unassigned")).toBe("Owner Olga");   // lead.owner
+    expect(byTitle.get("acct unassigned")).toBe("Owner Olga");   // account.accountManager
+    expect(byTitle.get("plan unassigned")).toBe("Owner Olga");   // planEntry.owner
+    expect(byTitle.get("lead assigned")).toBe("Other Omar");
+    expect(byTitle.get("acct assigned")).toBe("Other Omar");
+    expect(byTitle.get("plan assigned")).toBe("Other Omar");
+  });
+
+  it("an unresolvable assignee falls back to the owner rather than a blank column", async () => {
+    const team = await makeTeam();
+    const owner = await makeUser("MEMBER", team, { name: "Owner Olga" });
+    const admin = await makeUser("COMPANY_ADMIN", team);
+    // assigneeId is a bare column with no FK (schema.prisma), so a stale id is representable --
+    // a user deactivated and moved out of the company leaves exactly this state.
+    await plan(team, owner, "stale assignee", { assigneeId: "no-such-user" });
+    const rows = await getOpenWork(testPrisma, su(admin), "team");
+    expect(rows.map((r) => r.assigneeName)).toEqual(["Owner Olga"]);
+  });
+
+  // NOTE on the "—" placeholder in `displayName`: `User.name` is NOT NULL in the schema, so the
+  // name-less branch is unreachable through a real User row and there is no test for it. It stays
+  // because the shared helper's NamedUser type admits null (relation selects can be optional) and
+  // because `assigneeName` is documented as never null; an unresolvable assignee -- the reachable
+  // version of this -- is covered by the test above.
+
+  it("PARTNER_VIEWER and ONBOARDING are refused before any query runs", async () => {
+    const team = await makeTeam();
+    const p = await makeUser("PARTNER_VIEWER", team);
+    const onb = await makeUser("ONBOARDING", team, { teamId: null });
+    for (const who of ["me", "team"] as const) {
+      expect(() => openWorkWhere(su(p), who)).toThrow();
+      expect(() => openWorkWhere(su(onb), who)).toThrow();
+      await expect(getOpenWork(testPrisma, su(p), who)).rejects.toThrow();
+      await expect(getOpenWork(testPrisma, su(onb), who)).rejects.toThrow();
+    }
   });
 });

@@ -23,6 +23,9 @@ import { DEFAULT_RANGE, type Range } from "./range";
 // A CLIENT COMPONENT, for the done checkbox alone. Everything else here is static markup; the
 // clock still comes from the server via `nowIso`, and `planButton` is rendered as given.
 
+/** A planned row plus whose it is. The name is joined in by the page from the open-work read. */
+export type PlannedRow = PlannedItem & { assigneeName?: string };
+
 const DAY_MS = 86400000;
 
 // Amber, borrowed verbatim from the Tasks card below so the planner introduces no new colour.
@@ -31,7 +34,7 @@ const AMBER_BADGE =
 const AMBER_TEXT = "text-amber-700 dark:text-amber-400";
 
 /** One key per row, since an id is only unique within its own table. */
-function rowKey(item: PlannedItem): string {
+function rowKey(item: PlannedRow): string {
   return `${item.parentType}-${item.id}`;
 }
 
@@ -93,13 +96,13 @@ function Row({
   busy,
   onDone,
 }: {
-  item: PlannedItem;
+  item: PlannedRow;
   now: Date;
   overdue: boolean;
   /** Optimistically marked done: struck through and locked until the refresh removes the row. */
   done: boolean;
   busy: boolean;
-  onDone(item: PlannedItem): void;
+  onDone(item: PlannedRow): void;
 }) {
   const end = item.dueDate ?? item.startAt;
   const endpoint = doneEndpoint(item);
@@ -133,6 +136,12 @@ function Row({
           {item.title}
         </span>
         <TargetChip item={item} />
+        {item.assigneeName && (
+          <span className="text-xs text-muted-foreground">
+            <span className="sr-only">Assignee: </span>
+            {item.assigneeName}
+          </span>
+        )}
         {overdue && !done && (
           <>
             {/* The WORD "Overdue" is always present: the amber border and amber text are a second
@@ -169,7 +178,7 @@ export function PlannedCard({
   total = items.length,
 }: {
   /** Already narrowed to `range` by the page (overdue rows are never narrowed out). */
-  items: PlannedItem[];
+  items: PlannedRow[];
   nowIso: string;
   planButton: ReactNode;
   range?: Range;
@@ -187,7 +196,7 @@ export function PlannedCard({
   const [doneKeys, setDoneKeys] = useState<readonly string[]>([]);
   const [busyKeys, setBusyKeys] = useState<readonly string[]>([]);
 
-  async function markDone(item: PlannedItem) {
+  async function markDone(item: PlannedRow) {
     const endpoint = doneEndpoint(item);
     if (!endpoint) return;
     const key = rowKey(item);
@@ -214,10 +223,10 @@ export function PlannedCard({
     }
   }
 
-  const overdue: PlannedItem[] = [];
+  const overdue: PlannedRow[] = [];
   // One bucket per Baku calendar day, insertion-ordered: the rows arrive sorted by startAt, so a
   // Map keeps the days in order too and nothing has to be re-sorted.
-  const byDay = new Map<string, PlannedItem[]>();
+  const byDay = new Map<string, PlannedRow[]>();
   for (const item of items) {
     // `dueDate` is the END of the box and the only column overdue is computed from (work-plan.ts).
     if (isOverdue(item.dueDate ?? item.startAt, now)) {
@@ -233,7 +242,7 @@ export function PlannedCard({
   const dayLabel = (key: string) =>
     key === today ? "Today" : key === tomorrow ? "Tomorrow" : fmtBaku(`${key}T00:00:00Z`, "date");
 
-  const row = (item: PlannedItem, isOverdueRow: boolean) => {
+  const row = (item: PlannedRow, isOverdueRow: boolean) => {
     const key = rowKey(item);
     return (
       <Row

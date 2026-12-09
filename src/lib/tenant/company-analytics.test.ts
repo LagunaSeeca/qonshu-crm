@@ -13,7 +13,8 @@ import { makeTeam, makeUser, su, uniq, buildingKey, confirmedPartnerLink } from 
 // external client is mocked here — a real network call would make these tests flaky and slow.
 vi.mock("@/lib/partner-api/client", () => ({ fetchPartnerStats: vi.fn() }));
 
-const range = { from: new Date("2026-07-01T00:00:00Z"), to: new Date("2026-07-31T23:59:59Z") };
+// Half-open Baku July: [Jul 1 00:00 +04, Aug 1 00:00 +04), as resolvePeriod now produces.
+const range = { from: new Date("2026-06-30T20:00:00Z"), to: new Date("2026-07-31T20:00:00Z") };
 const KEY_SECRET = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const SHARED_API_KEY = "test-shared-partner-api-key";
 

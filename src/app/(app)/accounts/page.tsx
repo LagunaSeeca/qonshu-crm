@@ -48,7 +48,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Accounts" subtitle="Buildings you manage" />
+      <PageHeader title="Buildings" subtitle="Buildings you manage" />
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-3">

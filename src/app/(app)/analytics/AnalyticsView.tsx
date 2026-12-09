@@ -17,9 +17,6 @@ import {
   BarChart3,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -37,7 +34,8 @@ import {
 } from "@/components/ui/table";
 import { PageHeader } from "@/components/PageHeader";
 import { cn } from "@/lib/utils";
-import { PERIODS, type PeriodType } from "../dashboard/DashboardView";
+import type { PeriodKey } from "@/lib/reports/period";
+import { PeriodControl, INVALID_RANGE_MESSAGE } from "@/components/PeriodControl";
 import { CATEGORY_LABELS, CATEGORY_ORDER, CATEGORY_COLORS } from "@/lib/analytics/categories";
 import { formatMoney } from "@/lib/money";
 
@@ -109,7 +107,7 @@ type AccountOption = { id: string; name: string };
 
 type Props = {
   initialData: CompanyAnalyticsData;
-  initialPeriod: PeriodType;
+  initialPeriod: PeriodKey;
   // Company-filter is admin/member only — partner logins are locked server-side to their
   // own account, so both of these are omitted/empty for them and the filter never renders.
   accounts?: AccountOption[];
@@ -128,7 +126,7 @@ function colorFor(kind: "method" | "category", key: string) {
   return CATEGORY_COLORS[idx >= 0 ? idx : 0];
 }
 
-function buildQuery(period: PeriodType, from: string, to: string, accountId: string): URLSearchParams {
+function buildQuery(period: PeriodKey, from: string, to: string, accountId: string): URLSearchParams {
   const sp = new URLSearchParams({ period });
   if (period === "CUSTOM") {
     sp.set("from", from);
@@ -168,7 +166,7 @@ function AccountStatusSummary({
       <p className="text-sm text-foreground">
         <span className="font-semibold tabular-nums">{contributed}</span>
         <span className="text-muted-foreground">
-          {" "}of {total} partner account{total === 1 ? "" : "s"} contributed live data
+          {" "}of {total} building{total === 1 ? "" : "s"} contributed live data
           {skipped > 0 ? ` · ${skipped} skipped` : ""}
         </span>
       </p>
@@ -289,22 +287,28 @@ function KpiTile({
 
 export function AnalyticsView({ initialData, initialPeriod, accounts = [], showCompanyFilter = false, isPartner = false }: Props) {
   const [data, setData] = useState<CompanyAnalyticsData>(initialData);
-  const [period, setPeriod] = useState<PeriodType>(initialPeriod);
+  const [period, setPeriod] = useState<PeriodKey>(initialPeriod);
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
   const [accountId, setAccountId] = useState("ALL");
+  const [rangeError, setRangeError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  async function load(p: PeriodType, from: string, to: string, acct: string) {
+  async function load(p: PeriodKey, from: string, to: string, acct: string) {
     if (p === "CUSTOM" && (!from || !to)) return;
     setLoading(true);
     try {
       const sp = buildQuery(p, from, to, acct);
       const res = await fetch(`/api/analytics?${sp}`);
+      if (res.status === 400) {
+        setRangeError(INVALID_RANGE_MESSAGE);
+        return;
+      }
       if (!res.ok) {
         toast.error("Failed to load analytics.");
         return;
       }
+      setRangeError(null);
       setData(await res.json());
     } catch {
       toast.error("Failed to load analytics.");
@@ -313,10 +317,11 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
     }
   }
 
-  function handlePeriod(p: Exclude<PeriodType, "CUSTOM">) {
+  function handlePeriod(p: Exclude<PeriodKey, "CUSTOM">) {
     setPeriod(p);
     setCustomFrom("");
     setCustomTo("");
+    setRangeError(null);
     void load(p, "", "", accountId);
   }
 
@@ -344,51 +349,20 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Analytics" subtitle="Across all partner companies" />
+      <PageHeader title="Analytics" subtitle="Across all buildings" />
 
       {/* Period selector */}
       <div className="flex flex-wrap items-center gap-3">
-        <div role="group" aria-label="Period" className="flex items-center gap-1">
-          {PERIODS.map((p) => {
-            const active = period === p.key;
-            return (
-              <Button
-                key={p.key}
-                type="button"
-                size="sm"
-                variant={active ? "default" : "outline"}
-                aria-pressed={active}
-                disabled={loading}
-                onClick={() => handlePeriod(p.key)}
-              >
-                {p.label}
-              </Button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <Label htmlFor="analyticsFrom" className="text-xs text-muted-foreground">
-            From
-          </Label>
-          <Input
-            id="analyticsFrom"
-            type="date"
-            value={customFrom}
-            onChange={(e) => handleCustomDate("from", e.target.value)}
-            className="h-7 w-36 text-xs"
-          />
-          <Label htmlFor="analyticsTo" className="text-xs text-muted-foreground">
-            To
-          </Label>
-          <Input
-            id="analyticsTo"
-            type="date"
-            value={customTo}
-            onChange={(e) => handleCustomDate("to", e.target.value)}
-            className="h-7 w-36 text-xs"
-          />
-        </div>
+        <PeriodControl
+          idPrefix="analytics"
+          period={period}
+          from={customFrom}
+          to={customTo}
+          loading={loading}
+          error={rangeError}
+          onPreset={handlePeriod}
+          onDate={handleCustomDate}
+        />
 
         {showCompanyFilter && (
           <Select items={accountItems} value={accountId} onValueChange={(v) => { if (v) handleAccount(v); }}>
@@ -408,15 +382,15 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
       {/* Result content — dimmed while a refetch is in flight so the previous period's
           numbers stay visible instead of flashing blank. */}
       <div className={cn("space-y-6", loading && "opacity-60 pointer-events-none transition-opacity")} aria-busy={loading}>
-      {/* Live fan-out status — which partner accounts contributed vs. were skipped this range. */}
+      {/* Live fan-out status — which buildings contributed vs. were skipped this range. */}
       <AccountStatusSummary
         statuses={data.accountStatuses}
         contributed={data.contributed}
         skipped={data.skipped}
       />
       {/* KPI tiles */}
-      <KpiGroup title="Partners" cols={money ? 4 : 3}>
-        <KpiTile label="Partner Accounts" value={t.accounts.toLocaleString()} icon={Building2} />
+      <KpiGroup title="Buildings" cols={money ? 4 : 3}>
+        <KpiTile label="Buildings" value={t.accounts.toLocaleString()} icon={Building2} />
         <KpiTile
           label="App Users (active/total)"
           value={`${t.activeUsers.toLocaleString()}/${t.appUsers.toLocaleString()}`}
@@ -513,7 +487,7 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
         <CardHeader className="border-b border-border pb-4">
           <CardTitle className="text-base font-semibold flex items-center gap-2">
             <BarChart3 className="size-4 text-muted-foreground" />
-            Payments by Partner
+            Payments by Building
           </CardTitle>
         </CardHeader>
         <CardContent className="pt-4">
@@ -526,20 +500,20 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
       {/* Per-partner table */}
       <Card>
         <CardHeader className="border-b border-border pb-4">
-          <CardTitle className="text-base font-semibold">Partners</CardTitle>
+          <CardTitle className="text-base font-semibold">Buildings</CardTitle>
         </CardHeader>
         <CardContent className="pt-4">
           {data.partners.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
               <Building2 className="size-8 mb-2 opacity-40" />
-              <p className="text-sm">No partner accounts yet</p>
+              <p className="text-sm">No buildings yet</p>
             </div>
           ) : (
             <div className="rounded-lg border border-border overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
-                    <TableHead className="font-semibold text-foreground">Partner</TableHead>
+                    <TableHead className="font-semibold text-foreground">Building</TableHead>
                     <TableHead className="text-right font-semibold text-foreground">App Users</TableHead>
                     <TableHead className="text-right font-semibold text-foreground">Installs</TableHead>
                     <TableHead className="text-right font-semibold text-foreground">Engaged Users</TableHead>

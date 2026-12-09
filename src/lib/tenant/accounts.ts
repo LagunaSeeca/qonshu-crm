@@ -111,6 +111,9 @@ export type NewAccountData = {
   // THE TRIAL WINDOW, and only meaningful with `status: "DEMO"`. Dates, never strings: the routes
   // parse the ISO they receive so the service has one representation (see resolveTrialWindow).
   trialStartsAt?: Date; trialEndsAt?: Date;
+  // From the Won dialog. null = "not sure" (distinct from false); both default to the column
+  // defaults (null / QONSHU) when absent.
+  takesOnlinePayments?: boolean | null; collectionMode?: "QONSHU" | "SELF";
 };
 
 // The trial window to WRITE for a new account, derived from its status.
@@ -264,6 +267,8 @@ async function insertAccount(
     website: data.website, industry: data.industry,
     status: data.status ?? "ACTIVE",
     ...trial,
+    takesOnlinePayments: data.takesOnlinePayments ?? null,
+    collectionMode: data.collectionMode ?? "QONSHU",
     accountManagerId: owner.ownerId,
     primaryContactName: data.primaryContactName,
     primaryContactEmail: data.primaryContactEmail, primaryContactPhone: data.primaryContactPhone,

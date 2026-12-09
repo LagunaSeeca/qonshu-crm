@@ -15,4 +15,16 @@ describe("LeadTable", () => {
     expect(screen.getByText("Jun 8")).toBeInTheDocument();
     expect(screen.getByText("Jul 15")).toBeInTheDocument();
   });
+
+  it("shows the team and last note, and a dash when the note key is absent", () => {
+    const base = { contactName: "J", phone: null, stageName: "New", priority: "LOW", ownerName: "M1", teamName: "Sales A", lastActivityAt: null, nextDate: null };
+    render(<LeadTable rows={[
+      { ...base, id: "a", title: "Mine", lastNote: "called, call back Monday" },
+      { ...base, id: "b", title: "Theirs" },
+    ]} />);
+    expect(screen.getAllByText("Sales A")).toHaveLength(2);
+    expect(screen.getByText("called, call back Monday")).toBeInTheDocument();
+    // Next-date dash x2 + one absent-note dash: the absent note is not an empty string.
+    expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(3);
+  });
 });

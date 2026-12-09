@@ -26,7 +26,7 @@ const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/work", label: "My Work", icon: ListTodo },
   { href: "/crm", label: "Sales CRM", icon: Briefcase },
-  { href: "/accounts", label: "Accounts", icon: Building2 },
+  { href: "/accounts", label: "Buildings", icon: Building2 },
   { href: "/onboarding", label: "Onboarding", icon: ClipboardCheck },
   { href: "/settlements", label: "Settlements", icon: Landmark },
   { href: "/service-fees", label: "Service fees", icon: ReceiptText },

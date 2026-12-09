@@ -13,7 +13,7 @@ export default async function AnalyticsPage() {
   const user = await getSessionUser();
   if (!user) redirect("/login");
 
-  const period = resolvePeriod({ type: "MONTHLY" });
+  const period = resolvePeriod({ type: "MONTH" });
   const isPartner = user.role === "PARTNER_VIEWER";
 
   const [data, accounts] = await Promise.all([
@@ -27,7 +27,7 @@ export default async function AnalyticsPage() {
     <div className="space-y-6">
     <AnalyticsView
       initialData={data}
-      initialPeriod="MONTHLY"
+      initialPeriod="MONTH"
       accounts={isPartner ? [] : accounts.map((a) => ({ id: a.id, name: a.name }))}
       showCompanyFilter={!isPartner}
       isPartner={isPartner}

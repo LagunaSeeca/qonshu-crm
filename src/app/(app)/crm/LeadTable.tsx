@@ -18,6 +18,13 @@ export type LeadRow = {
   stageName: string;
   priority: string;
   ownerName: string;
+  /** The lead's team. The CRM read is company-wide, so a list can span several. */
+  teamName?: string;
+  /**
+   * Newest note, truncated by the server. ABSENT (not empty) for a colleague's lead — their notes
+   * are deliberately unreachable — and for a lead with no note; both render "—".
+   */
+  lastNote?: string;
   lastActivityAt: string | null;
   nextDate: string | null;
 };
@@ -100,9 +107,11 @@ export function LeadTable({ rows }: { rows: LeadRow[] }) {
             <TableHead className="font-semibold text-foreground">Contact</TableHead>
             <TableHead className="font-semibold text-foreground">Stage</TableHead>
             <TableHead className="font-semibold text-foreground">Owner</TableHead>
+            <TableHead className="font-semibold text-foreground">Team</TableHead>
             <TableHead className="font-semibold text-foreground">Priority</TableHead>
             <TableHead className="font-semibold text-foreground whitespace-nowrap">Last activity</TableHead>
             <TableHead className="font-semibold text-foreground whitespace-nowrap">Next</TableHead>
+            <TableHead className="font-semibold text-foreground">Last note</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -129,12 +138,23 @@ export function LeadTable({ rows }: { rows: LeadRow[] }) {
                 <StageBadge name={r.stageName} />
               </TableCell>
               <TableCell className="text-muted-foreground">{r.ownerName}</TableCell>
+              <TableCell className="text-muted-foreground">{r.teamName || "—"}</TableCell>
               <TableCell>
                 <PriorityBadge priority={r.priority} />
               </TableCell>
               <TableCell className="text-muted-foreground whitespace-nowrap tabular-nums">{fmtDate(r.lastActivityAt)}</TableCell>
               <TableCell className="whitespace-nowrap tabular-nums">
                 {r.nextDate ? <span className="text-foreground">{fmtDate(r.nextDate)}</span> : <span className="text-muted-foreground">—</span>}
+              </TableCell>
+              {/* `lastNote === undefined` is "not visible to you / none", never an empty note. The
+                  cell is width-capped and wraps to two lines so the table scrolls sideways on a
+                  phone instead of growing a row per note. */}
+              <TableCell className="max-w-[16rem] min-w-40 whitespace-normal text-muted-foreground">
+                {r.lastNote === undefined ? (
+                  "—"
+                ) : (
+                  <span className="line-clamp-2 break-words" title={r.lastNote}>{r.lastNote}</span>
+                )}
               </TableCell>
             </TableRow>
           ))}

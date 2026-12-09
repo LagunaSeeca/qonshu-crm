@@ -19,18 +19,17 @@ import {
   ReceiptText,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { formatMoney } from "@/lib/money";
+import type { PeriodKey } from "@/lib/reports/period";
+import { PeriodControl, INVALID_RANGE_MESSAGE } from "@/components/PeriodControl";
 import { UpcomingMeetings, type UpcomingMeetingsData } from "./UpcomingMeetings";
 
-export type PeriodType = "WEEKLY" | "BIWEEKLY" | "MONTHLY" | "YEARLY" | "CUSTOM";
-
 type PartnersUsage = {
+  // accounts = LIVE buildings (ACTIVE + AT_RISK); allAccounts = every status (secondary hint).
   accounts: number;
   activeAccounts: number;
+  allAccounts: number;
   appUsers: number;
   activeAppUsers: number;
   engagedUsers: number;
@@ -40,17 +39,23 @@ type PartnersUsage = {
 };
 type PartnersMoney = { uniquePayingUsers: number; paymentsAmount: number };
 
+// Tile hrefs. Computed server-side from the caller's role so each tile opens a page whose rows equal
+// the number shown; never build these client-side.
+type DashboardLinks = { openLeads: string; won: string; tasks: string };
+
 // Money-free payload (view_usage_analytics without view_money_analytics): no `finance` key and no
 // money figures on `partners`. Absent keys, never zeroes.
 export type DashboardStatsNoMoney = {
   sales: { openLeads: number; wonInPeriod: number };
   activity: { meetingsDone: number; openTasks: number; overdueTasks: number };
+  links: DashboardLinks;
   partners: PartnersUsage;
 };
 
 export type DashboardStats = {
   sales: { openLeads: number; wonInPeriod: number };
   activity: { meetingsDone: number; openTasks: number; overdueTasks: number };
+  links: DashboardLinks;
   partners: PartnersUsage & PartnersMoney;
   // collected/transferred/owed are settlement (cash) figures. The service OMITS them entirely for a
   // caller without view_settlements (a MEMBER) — omitted, not 0, because 0 would read as "collected
@@ -65,17 +70,10 @@ export type DashboardStatsResult = DashboardStats | DashboardStatsNoMoney;
 
 type Props = {
   initialStats: DashboardStatsResult;
-  initialPeriod: PeriodType;
+  initialPeriod: PeriodKey;
   /** Independent of the period selector; omitted for PARTNER_VIEWER, which gets no panel. */
   upcoming?: UpcomingMeetingsData | null;
 };
-
-export const PERIODS: { key: Exclude<PeriodType, "CUSTOM">; label: string }[] = [
-  { key: "WEEKLY", label: "Weekly" },
-  { key: "BIWEEKLY", label: "Biweekly" },
-  { key: "MONTHLY", label: "Monthly" },
-  { key: "YEARLY", label: "Yearly" },
-];
 
 function KpiCard({
   label,
@@ -137,12 +135,13 @@ function KpiGroup({ title, children }: { title: string; children: React.ReactNod
 
 export function DashboardView({ initialStats, initialPeriod, upcoming }: Props) {
   const [stats, setStats] = useState<DashboardStatsResult>(initialStats);
-  const [period, setPeriod] = useState<PeriodType>(initialPeriod);
+  const [period, setPeriod] = useState<PeriodKey>(initialPeriod);
   const [customFrom, setCustomFrom] = useState("");
   const [customTo, setCustomTo] = useState("");
+  const [rangeError, setRangeError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  async function load(p: PeriodType, from?: string, to?: string) {
+  async function load(p: PeriodKey, from?: string, to?: string) {
     setLoading(true);
     try {
       const sp = new URLSearchParams({ period: p });
@@ -152,10 +151,15 @@ export function DashboardView({ initialStats, initialPeriod, upcoming }: Props) 
         sp.set("to", to);
       }
       const res = await fetch(`/api/dashboard?${sp}`);
+      if (res.status === 400) {
+        setRangeError(INVALID_RANGE_MESSAGE);
+        return;
+      }
       if (!res.ok) {
         toast.error("Failed to load dashboard.");
         return;
       }
+      setRangeError(null);
       setStats(await res.json());
     } catch {
       toast.error("Failed to load dashboard.");
@@ -164,10 +168,11 @@ export function DashboardView({ initialStats, initialPeriod, upcoming }: Props) 
     }
   }
 
-  function handlePeriod(p: Exclude<PeriodType, "CUSTOM">) {
+  function handlePeriod(p: Exclude<PeriodKey, "CUSTOM">) {
     setPeriod(p);
     setCustomFrom("");
     setCustomTo("");
+    setRangeError(null);
     void load(p);
   }
 
@@ -185,71 +190,46 @@ export function DashboardView({ initialStats, initialPeriod, upcoming }: Props) 
 
   return (
     <div className="space-y-6">
-      {/* Period selector */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div role="group" aria-label="Period" className="flex items-center gap-1">
-          {PERIODS.map((p) => {
-            const active = period === p.key;
-            return (
-              <Button
-                key={p.key}
-                type="button"
-                size="sm"
-                variant={active ? "default" : "outline"}
-                aria-pressed={active}
-                disabled={loading}
-                onClick={() => handlePeriod(p.key)}
-              >
-                {p.label}
-              </Button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <Label htmlFor="dashFrom" className="text-xs text-muted-foreground">
-            From
-          </Label>
-          <Input
-            id="dashFrom"
-            type="date"
-            value={customFrom}
-            onChange={(e) => handleCustomDate("from", e.target.value)}
-            className="h-7 w-36 text-xs"
-          />
-          <Label htmlFor="dashTo" className="text-xs text-muted-foreground">
-            To
-          </Label>
-          <Input
-            id="dashTo"
-            type="date"
-            value={customTo}
-            onChange={(e) => handleCustomDate("to", e.target.value)}
-            className="h-7 w-36 text-xs"
-          />
-        </div>
-      </div>
+      <PeriodControl
+        idPrefix="dash"
+        period={period}
+        from={customFrom}
+        to={customTo}
+        loading={loading}
+        error={rangeError}
+        onPreset={handlePeriod}
+        onDate={handleCustomDate}
+      />
 
       <div className={cn("space-y-6", loading && "opacity-60 pointer-events-none transition-opacity")} aria-busy={loading}>
         <KpiGroup title="Sales">
-          <KpiCard label="Open leads" value={stats.sales.openLeads.toLocaleString()} icon={Users} href="/crm/list" />
-          <KpiCard label="Won this period" value={stats.sales.wonInPeriod.toLocaleString()} icon={Trophy} href="/crm/list" />
+          <KpiCard label="Open leads" value={stats.sales.openLeads.toLocaleString()} icon={Users} href={stats.links.openLeads} />
+          <KpiCard label="Won this period" value={stats.sales.wonInPeriod.toLocaleString()} icon={Trophy} href={stats.links.won} />
         </KpiGroup>
 
         <KpiGroup title="Activity">
-          <KpiCard label="Meetings done" value={stats.activity.meetingsDone.toLocaleString()} icon={CalendarCheck} href="/work" />
-          <KpiCard label="Open tasks" value={stats.activity.openTasks.toLocaleString()} icon={ListTodo} href="/work" />
+          <KpiCard label="Meetings done" value={stats.activity.meetingsDone.toLocaleString()} icon={CalendarCheck} href={stats.links.tasks} />
+          <KpiCard label="Open tasks" value={stats.activity.openTasks.toLocaleString()} icon={ListTodo} href={stats.links.tasks} />
           <KpiCard
             label="Overdue"
             value={stats.activity.overdueTasks.toLocaleString()}
             icon={AlertTriangle}
             warning
-            href="/work"
+            href={stats.links.tasks}
           />
         </KpiGroup>
 
-        <KpiGroup title="Partners">
-          <KpiCard label="Partner accounts" value={stats.partners.accounts.toLocaleString()} icon={Building2} href="/accounts" />
+        <KpiGroup title="Buildings">
+          <KpiCard
+            label="Buildings"
+            value={stats.partners.accounts.toLocaleString()}
+            icon={Building2}
+            // The headline IS the live count, so repeating it here ("N live of M") says the same
+            // number twice. The hint's job is the one figure the tile does not already show: how
+            // many building records exist in total, demo and churned included.
+            hint={`of ${stats.partners.allAccounts.toLocaleString()} total`}
+            href="/accounts"
+          />
           <KpiCard
             label="App users (active/total)"
             value={`${stats.partners.activeAppUsers.toLocaleString()}/${stats.partners.appUsers.toLocaleString()}`}

@@ -50,7 +50,7 @@ export function AddSettlementEntry({ accounts }: { accounts: AccountOption[] }) 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!accountId) {
-      toast.error("Select a partner account.");
+      toast.error("Select a building.");
       return;
     }
     setSaving(true);
@@ -96,7 +96,7 @@ export function AddSettlementEntry({ accounts }: { accounts: AccountOption[] }) 
         <form onSubmit={submit} id="settlement-entry-form" className="space-y-4 pt-2">
           <div className="space-y-1.5">
             <Label htmlFor="se-account">
-              Partner account <span className="text-destructive">*</span>
+              Building <span className="text-destructive">*</span>
             </Label>
             <Select items={accountItems} value={accountId} onValueChange={(v) => { if (v) setAccountId(v); }}>
               <SelectTrigger id="se-account">

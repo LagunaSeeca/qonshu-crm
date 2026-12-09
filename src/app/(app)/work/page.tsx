@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ListTodo, CalendarCheck, MessageSquare, Calendar as CalendarIcon, CheckCircle2, Building2 } from "lucide-react";
 import { getSessionUser } from "@/lib/auth/session";
 import { prisma } from "@/db/client";
-import { getMyWork, getMyPlanned } from "@/lib/tenant/work";
+import { getMyWork, getMyPlanned, getOpenWork } from "@/lib/tenant/work";
 import { listLeads } from "@/lib/tenant/leads";
 import { listAccounts } from "@/lib/tenant/accounts";
 import { listProspects } from "@/lib/tenant/prospects";
@@ -29,8 +29,8 @@ import { BuildingsTab } from "./buildings/BuildingsTab";
 import { parseFilters } from "./buildings/filters";
 import { PlanBuildings } from "./buildings/PlanBuildings";
 import { WorkTabs } from "./buildings/WorkTabs";
-import { RangeEmpty, RangeFilter, countLabel } from "./RangeFilter";
-import { filterMeetings, filterOpenWork, parseRange } from "./range";
+import { RangeEmpty, RangeFilter, WhoToggle, countLabel } from "./RangeFilter";
+import { filterMeetings, filterOpenWork, parseRange, parseWho } from "./range";
 import { areaOptions, dueSoonRows, isRowOverdue, overdueCount } from "./buildings/types";
 
 // `"LEAD" | "ACCOUNT"` ON PURPOSE, not WorkTaskParentType: a "NONE" row has no parent and no
@@ -51,8 +51,12 @@ export default async function WorkPage({
 
   const sp = await searchParams;
   const view = sp.view === "buildings" ? "buildings" : "upcoming";
+  // Only an admin may ask for the team's work; for anyone else `who` is forced to "me" here AND by
+  // getOpenWork, which narrows a MEMBER to their own rows whatever it is asked.
+  const isAdminUser = user.role === "COMPANY_ADMIN" || user.role === "SUPER_ADMIN";
+  const who = isAdminUser ? parseWho(sp.who) : "me";
   const teams = await loadTeams(user);
-  const [{ tasks, meetings }, planned, leads, accounts, assignable, prospectGroups, plans] = await Promise.all([
+  const [{ tasks: myTasks, meetings }, planned, leads, accounts, assignable, prospectGroups, plans] = await Promise.all([
     getMyWork(prisma, user),
     getMyPlanned(prisma, user),
     listLeads(prisma, user),
@@ -62,6 +66,8 @@ export default async function WorkPage({
     listProspects(prisma, user, { includePromoted: true }),
     listPlans(prisma, user),
   ]);
+  // getMyWork's task list IS getOpenWork(me); the team view needs the wider read. Meetings stay mine.
+  const tasks = who === "team" ? await getOpenWork(prisma, user, "team") : myTasks;
   const service = prospectGroups.flatMap((g) => g.prospects);
   // The panel's outreach history, read only when the register is on screen. The ids come from the
   // scoped read above, so this cannot reach a row the caller may not see.
@@ -90,12 +96,21 @@ export default async function WorkPage({
   // Planned → Today AND again as a Tasks row immediately below it, reading as two separate things
   // to do. Planned owns anything with a time box (it is the card that can show the box and close
   // it off); Tasks keeps everything else.
-  const plannedIds = new Set(planned.map((p) => p.id));
+  //
+  // TEAM VIEW SHOWS NO PLANNED CARD: getMyPlanned is only ever MY time boxes, and the dashboard's
+  // open-tasks tile counts every row of the team's open work. So under `who=team` nothing is
+  // de-duplicated away and the Tasks table holds exactly the rows the tile counted.
+  const plannedAll = who === "team" ? [] : planned;
+  const plannedIds = new Set(plannedAll.map((p) => `${p.parentType}-${p.id}`));
   const range = parseRange(sp);
-  const allUntimed = tasks.filter((t) => !plannedIds.has(t.id));
+  const allUntimed = tasks.filter((t) => !plannedIds.has(`${t.parentType}-${t.id}`));
+  const assigneeByKey = new Map(tasks.map((t) => [`${t.parentType}-${t.id}`, t.assigneeName]));
   // Overdue rows survive every range (see filterOpenWork); meetings are plain history.
   const untimedTasks = filterOpenWork(allUntimed, range, nowIso);
-  const shownPlanned = filterOpenWork(planned, range, nowIso);
+  const shownPlanned = filterOpenWork(plannedAll, range, nowIso).map((p) => ({
+    ...p,
+    assigneeName: assigneeByKey.get(`${p.parentType}-${p.id}`),
+  }));
   const shownMeetings = filterMeetings(meetings, range, nowIso);
   const leadOptions = leads.map((l) => ({ id: l.id, title: l.title }));
   const accountOptions = accounts.map((a) => ({ id: a.id, name: a.name }));
@@ -142,7 +157,7 @@ export default async function WorkPage({
         }
       />
 
-      <WorkTabs view={view} overdue={overdue} />
+      <WorkTabs view={view} overdue={overdue} who={who} />
 
       {view === "buildings" ? (
         <BuildingsTab
@@ -153,16 +168,21 @@ export default async function WorkPage({
         />
       ) : (
       <>
-      <RangeFilter range={range} />
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <RangeFilter range={range} who={who} />
+        {isAdminUser && <WhoToggle who={who} range={range} />}
+      </div>
 
-      {/* Planned */}
-      <PlannedCard
-        items={shownPlanned}
-        range={range}
-        total={planned.length}
-        nowIso={nowIso}
-        planButton={<PlanEntry leads={leadOptions} accounts={accountOptions} />}
-      />
+      {/* Planned: my own time boxes, so it is not part of the team view. */}
+      {who === "me" && (
+        <PlannedCard
+          items={shownPlanned}
+          range={range}
+          total={planned.length}
+          nowIso={nowIso}
+          planButton={<PlanEntry leads={leadOptions} accounts={accountOptions} />}
+        />
+      )}
 
       {/* Buildings to contact: overdue or due today, five at most. Hidden when there are none. */}
       {dueSoon.length > 0 && (
@@ -203,7 +223,7 @@ export default async function WorkPage({
         <CardHeader className="border-b border-border pb-4">
           <div className="flex items-center gap-2">
             <ListTodo className="size-4 text-muted-foreground" />
-            <CardTitle className="text-base font-semibold">Tasks</CardTitle>
+            <CardTitle className="text-base font-semibold">{who === "team" ? "Team tasks" : "Tasks"}</CardTitle>
             <Badge variant="outline" className="font-normal text-xs tabular-nums">
               {countLabel(untimedTasks.length, allUntimed.length, range)}
             </Badge>
@@ -213,7 +233,7 @@ export default async function WorkPage({
           {untimedTasks.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
               <CheckCircle2 className="size-8 mb-2 opacity-40" />
-              <RangeEmpty range={range} total={allUntimed.length} noun="tasks" nothingAtAll="No open tasks" />
+              <RangeEmpty range={range} total={allUntimed.length} noun="tasks" nothingAtAll="No open tasks" who={who} />
             </div>
           ) : (
             <div className="rounded-lg border border-border overflow-x-auto">
@@ -222,6 +242,7 @@ export default async function WorkPage({
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
                     <TableHead className="font-semibold text-foreground">Task</TableHead>
                     <TableHead className="font-semibold text-foreground">Related to</TableHead>
+                    <TableHead className="font-semibold text-foreground">Assignee</TableHead>
                     <TableHead className="font-semibold text-foreground">Due date</TableHead>
                     <TableHead className="font-semibold text-foreground">Status</TableHead>
                   </TableRow>
@@ -244,6 +265,9 @@ export default async function WorkPage({
                             /* A free-standing planned entry has no parent to link to. */
                             <span className="text-muted-foreground">—</span>
                           )}
+                        </TableCell>
+                        <TableCell className="max-w-40 truncate text-foreground" title={t.assigneeName}>
+                          {t.assigneeName}
                         </TableCell>
                         <TableCell className="text-muted-foreground">
                           {t.dueDate ? fmtBaku(t.dueDate, "date") : "—"}
@@ -280,7 +304,7 @@ export default async function WorkPage({
           {shownMeetings.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
               <MessageSquare className="size-8 mb-2 opacity-40" />
-              <RangeEmpty range={range} total={meetings.length} noun="meetings" nothingAtAll="No meetings yet" />
+              <RangeEmpty range={range} total={meetings.length} noun="meetings" nothingAtAll="No meetings yet" who={who} />
             </div>
           ) : (
             <ul className="space-y-3">

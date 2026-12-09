@@ -6,10 +6,28 @@ import { listCompanySettlements } from "./settlements";
 import { listCompanyServiceFees } from "./service-fees";
 import { listAccounts } from "./accounts";
 import { getCompanyAnalytics, hasMoney, type CompanyAnalytics } from "./company-analytics";
+import { openWorkWhere, type WorkAudience } from "./work";
+import { inclusiveEnd, inclusiveEndDate } from "@/lib/reports/period";
+import { bakuToday } from "@/lib/baku-time";
 
 export type DashboardPartners = {
+  /**
+   * LIVE BUILDINGS ONLY -- `ACTIVE` or `AT_RISK`. It used to be every Account in scope, DEMO and
+   * CHURNED included, so the "Partner accounts" tile counted trials that had never gone live and
+   * customers who had left. `AT_RISK` IS live: it is a health flag on a paying customer, not a
+   * termination. That is not a definition invented here -- it is the app's existing one, shared
+   * with the ACTIVE_BUILDINGS OKR metric (src/lib/okr/metrics.ts LIVE_STATUSES), so the dashboard
+   * tile and the OKR target can no longer print two different "building partners" figures.
+   */
   accounts: number;
+  /** Narrower still: `ACTIVE` only, excluding AT_RISK. Unchanged. */
   activeAccounts: number;
+  /**
+   * Every Account in scope, whatever its status -- the SECONDARY HINT, for a consumer that wants
+   * to say "42 live of 57". Never show it as the headline: it is the number the tile used to show,
+   * and it is why the tile was wrong.
+   */
+  allAccounts: number;
   appUsers: number;
   activeAppUsers: number;
   uniquePayingUsers: number;
@@ -24,9 +42,56 @@ export type DashboardPartners = {
 // real shape with Omit rather than written out twice (the account-objects.ts UnitMoney pattern).
 export type DashboardPartnersMoney = Pick<DashboardPartners, "paymentsAmount" | "uniquePayingUsers">;
 
+/**
+ * WHERE EACH TILE GOES, computed SERVER-SIDE from the caller's role.
+ *
+ * The point is that the page a tile opens shows EXACTLY the rows the tile counted. A client cannot
+ * build these: it would have to re-derive "does this role see their own book, their team's, or
+ * every team's" in the browser, and the first time that drifted from scope.ts the tile would open
+ * a list with a different number in it. So the server, which already resolved the scope to produce
+ * the figure, also says where the figure can be verified.
+ *
+ * These are URL strings and nothing more -- NOT authorization. The target pages re-resolve their
+ * own scope; a user who edits `mine=1` or `teamId` out of the query string gets their scope's rows,
+ * not somebody else's.
+ *
+ * SCOPE IS NOT THE ONLY WAY A LINK CAN DISAGREE WITH ITS TILE. A PERIOD-SCOPED figure needs the
+ * period in the link too -- see `won` below, which counted `wonAt` inside the window while the
+ * list it opened had no date filter at all, so a tile reading 3 opened a page of every lead ever
+ * won. A tile whose destination cannot be narrowed to its own population is documented as such
+ * (`meetings`, `buildings`), because a correct label beats a wrong link.
+ */
+export type DashboardLinks = {
+  /** The `sales.openLeads` tile. CURRENT STATE, so no period params. */
+  openLeads: string;
+  /**
+   * The `sales.wonInPeriod` tile. Carries `wonFrom`/`wonTo` (INCLUSIVE Baku calendar days) so the
+   * destination lists exactly the leads the tile counted -- /crm/list resolves them back to the
+   * same half-open instants through resolvePeriod's CUSTOM branch.
+   */
+  won: string;
+  /**
+   * The `activity.openTasks` / `activity.overdueTasks` tiles. Current state; no period params.
+   *
+   * DashboardView ALSO points the "Meetings done" tile here, and that one is a WEAKER PROMISE than
+   * every other link in this object: `meetingsDone` sums four tables (lead + account activities,
+   * done MEETING plan entries, register VISITs) across the period for the whole audience, while
+   * /work's Recent Meetings card lists the viewer's OWN last 20. No param narrows /work to the
+   * tile's population, so that number is NOT reconcilable with the page it opens. Left as is
+   * deliberately -- it is "where meetings live", not a drill-down -- and NOT promoted to its own
+   * key, because a key named `meetings` would imply the guarantee the other three carry.
+   */
+  tasks: string;
+};
+
 export type DashboardStats = {
   sales: { openLeads: number; wonInPeriod: number };
+  /**
+   * `meetingsDone` is PERIOD-SCOPED. `openTasks` and `overdueTasks` ARE NOT -- see the comment at
+   * the counts themselves: they describe CURRENT STATE, not a window.
+   */
   activity: { meetingsDone: number; openTasks: number; overdueTasks: number };
+  links: DashboardLinks;
   partners: DashboardPartners;
   // The settlement figures (company cash) are PRESENT ONLY when the caller can("view_settlements").
   // For a MEMBER the three keys are ABSENT from the object entirely — not 0 — so they are absent
@@ -70,6 +135,54 @@ export type DashboardStatsResult = DashboardStats | DashboardStatsNoMoney;
 // the money-free shape by construction.
 export function hasFinance(s: DashboardStatsResult): s is DashboardStats {
   return "finance" in s;
+}
+
+/**
+ * WHOSE WORK THE "Open tasks" / "Overdue" TILES DESCRIBE.
+ *
+ * THE OWNER'S DECISION: a COMPANY_ADMIN or SUPER_ADMIN sees the WHOLE TEAM (their book is the
+ * team's book -- a team lead whose dashboard reported only their own three to-dos was reporting
+ * nothing about the team they run), and a MEMBER sees their own. The tile's link below carries the
+ * matching `who`, so the page it opens lists the same population.
+ */
+function workAudience(user: SessionUser): WorkAudience {
+  return user.role === "COMPANY_ADMIN" || user.role === "SUPER_ADMIN" ? "team" : "me";
+}
+
+/**
+ * The tile links. The param NAMES are the contract with the CRM list and /work:
+ *   `status=open|won|lost|all`, `mine=1`, `teamId=<id>|all`, `who=team`.
+ *
+ * Per role, so the destination's row count equals the tile:
+ *   MEMBER        `?status=open&mine=1`      -- own leads, which is the member's whole scope
+ *   COMPANY_ADMIN `?status=open&teamId=<id>` -- their one team, matching leadScopeWhere
+ *   SUPER_ADMIN   `?status=open&teamId=all`  -- every team in the company context
+ * `mine=1` is emitted ONLY for a MEMBER: for an admin the tile counts the team, so pinning the
+ * list to their own rows would open a shorter list than the number promised.
+ */
+function dashboardLinks(user: SessionUser, range: { from: Date; to: Date }): DashboardLinks {
+  const audience = workAudience(user);
+  const scopeParams =
+    user.role === "SUPER_ADMIN" ? "teamId=all"
+      // teamId is non-null for both of these: leadScopeWhere already threw otherwise.
+      : user.role === "COMPANY_ADMIN" ? `teamId=${encodeURIComponent(user.teamId!)}`
+        : "mine=1";
+  const crm = (status: "open" | "won") => `/crm/list?status=${status}&${scopeParams}`;
+  // THE PERIOD, AS INCLUSIVE BAKU CALENDAR DAYS. `wonInPeriod` counts `wonAt` in `[from, to)`;
+  // /crm/list feeds these two straight back through resolvePeriod's CUSTOM branch, which rebuilds
+  // the SAME half-open instants (every preset bound is already a Baku day boundary). Sending the
+  // raw ISO instants instead would put a 20:00Z timestamp in a user-visible, user-editable URL for
+  // no gain. `inclusiveEndDate` is the same helper the partner-API seam uses, so the two cannot
+  // drift. Day strings need no escaping, but they go through encodeURIComponent anyway so the
+  // builder is safe if the format ever changes.
+  const wonParams =
+    `wonFrom=${encodeURIComponent(bakuToday(range.from))}&wonTo=${encodeURIComponent(inclusiveEndDate(range.to))}`;
+  return {
+    openLeads: crm("open"),
+    won: `${crm("won")}&${wonParams}`,
+    // /work defaults to the caller's own work, so "me" needs no param at all.
+    tasks: audience === "team" ? "/work?who=team" : "/work",
+  };
 }
 
 // The "partners" section used to read the persisted PartnerAppUser/PartnerPayment mock tables.
@@ -130,57 +243,137 @@ export async function getDashboardStats(
     // activity and partner numbers while Collected/Transferred/Owed sat on the current month, and
     // reports.ts (which DOES pass the range to its own roll-up) printed both side by side,
     // unlabelled. Same window for every number here or they cannot be read together.
-    withSettlements ? listCompanySettlements(db, user, { from: range.from, to: range.to }) : null,
+    //
+    // AND IT IS CONVERTED, not copied. `range.to` is the EXCLUSIVE end of the period; a
+    // SettlementPeriod's `to` is INCLUSIVE (settlements.ts:59-61 — `isoDate(period.to)` names the
+    // last calendar DAY sent to the partner API). Handing the raw `to` over asked the upstream for
+    // one extra day: July's Collected swallowed 1 August's card payments, inflating Owed and
+    // double-counting the same money in August. inclusiveEnd is the seam — see its doc comment.
+    withSettlements ? listCompanySettlements(db, user, inclusiveEnd(range)) : null,
     withMoney ? listCompanyServiceFees(db, user) : null,
   ]);
   const stageById = new Map(stages.map((s) => [s.id, s]));
   const openLeads = leads.filter((l) => stageById.get(l.stageId)?.type === "OPEN");
   // Counted on wonAt (set once at the WON transition), NOT updatedAt, which any edit bumps.
+  // HALF-OPEN `[from, to)`. `range.to` is the EXCLUSIVE end of the period (the next Baku midnight)
+  // since resolvePeriod moved to Baku calendar bounds, so `<=` would count a lead won at exactly
+  // 00:00:00.000 on the first day of the NEXT period -- a one-millisecond leak across the boundary
+  // that shows up as an off-by-one in a monthly figure exactly once a month. Every comparison
+  // against `range.to` in this file is `lt`/`<`, and must stay that way.
   const wonInPeriod = leads.filter(
-    (l) => stageById.get(l.stageId)?.type === "WON" && l.wonAt && l.wonAt >= range.from && l.wonAt <= range.to,
+    (l) => stageById.get(l.stageId)?.type === "WON" && l.wonAt && l.wonAt >= range.from && l.wonAt < range.to,
   ).length;
+  const inPeriod = { gte: range.from, lt: range.to };
+  // ============================== OPEN AND OVERDUE WORK ==========================================
+  //
+  // **THESE TWO FIGURES ARE DELIBERATELY INDEPENDENT OF THE SELECTED PERIOD. DO NOT "FIX" THAT.**
+  //
+  // "Open tasks" and "Overdue" describe CURRENT STATE -- the backlog as it stands right now -- not
+  // activity inside a window, the way `meetingsDone` and `wonInPeriod` do. A date filter on them is
+  // not a narrower version of the same question, it is a different question with no useful answer.
+  //
+  // What the bug was: overdue was `dueDate < range.to`. With the period selector on "this month",
+  // `range.to` is the END of the month, so EVERY open task due later today and every task due
+  // weeks in the FUTURE was reported as overdue; pick a past period and the number collapses to
+  // almost nothing because most of the backlog is dated after that period ended. The Baku-calendar
+  // bounds made it plainer still -- the figure literally meant "due before the end of the month".
+  //
+  // Overdue is `dueDate < now`, and `now` is read ONCE here so the three counts below cannot
+  // disagree with each other by a few milliseconds. `dueDate: { lt: now }` already excludes nulls,
+  // so an undated task is open but never overdue (the same definition as tasks.ts isOverdue and
+  // work.ts countOverdueMeetings).
+  //
+  // THE POPULATION IS work.ts's `openWorkWhere`, NOT A SECOND DEFINITION. This used to count every
+  // open row in scope -- which for a MEMBER included tasks on their own leads that had been
+  // delegated away to somebody else -- while PlanEntry was counted by `ownerId` alone, so an entry
+  // an admin had ASSIGNED to the member was missing from the number even though /work listed it.
+  // The tile could therefore never be reconciled with the page it summarized. Both now read the
+  // same builder, so `openTasks === (await getOpenWork(db, user, who)).length` by construction.
+  // Scope safety (the `{ AND: [scope, ...] }` form, never `{ ...scope, OR }`) lives in that one
+  // function too -- see scope.ts:220-240 and openWorkWhere's header.
+  const now = new Date();
+  const who = workAudience(user);
+  const openWhere = openWorkWhere(user, who);
+  const overdueWhere = openWorkWhere(user, who, { dueDate: { lt: now } });
+
   // Scoped through the parent relation rather than by sending every lead/account id back as an
   // `IN` list (the same shape work.ts uses): an org-wide list is both a big bind-parameter payload
   // — tens of thousands of ids approaches Postgres' 65535 ceiling — and it is work the database
-  // can do itself. Open/overdue are counted rather than fetched; `dueDate: { lt }` already
-  // excludes nulls, exactly as the old `t.dueDate && t.dueDate < range.to` filter did.
+  // can do itself. Open/overdue are counted rather than fetched.
   const [
-    leadMeetings, acctMeetings, openLeadTasks, overdueLeadTasks, openAcctTasks, overdueAcctTasks,
+    leadMeetings, acctMeetings, planMeetings, visitMeetings,
+    openLeadTasks, overdueLeadTasks, openAcctTasks, overdueAcctTasks,
     openPlanEntries, overduePlanEntries,
   ] = await Promise.all([
-      db.activity.count({ where: { companyId, lead: leadWhere, kind: "MEETING", occurredAt: { gte: range.from, lte: range.to } } }),
-      db.accountActivity.count({ where: { companyId, account: accountWhere, kind: "MEETING", occurredAt: { gte: range.from, lte: range.to } } }),
-      db.task.count({ where: { companyId, lead: leadWhere, done: false } }),
-      db.task.count({ where: { companyId, lead: leadWhere, done: false, dueDate: { lt: range.to } } }),
-      db.accountTask.count({ where: { companyId, account: accountWhere, done: false } }),
-      db.accountTask.count({ where: { companyId, account: accountWhere, done: false, dueDate: { lt: range.to } } }),
-      // FREE-STANDING PLANNED WORK. PlanEntry carries companyId + teamId + ownerId -- the three keys
-      // leadScopeWhere returns -- so the lead scope is usable DIRECTLY as a flat where here, and it
-      // is NESTED UNDER `AND` rather than spread (`{ ...leadWhere, ... }` is one careless edit away
-      // from clobbering a scope key and failing open; see scope.ts:127-146).
-      db.planEntry.count({ where: { AND: [leadWhere, { done: false }] } }),
-      db.planEntry.count({ where: { AND: [leadWhere, { done: false, dueDate: { lt: range.to } }] } }),
+      // ---- MEETINGS DONE: FOUR SOURCES, counted once each. See the note at `meetingsDone`. ----
+      db.activity.count({ where: { companyId, lead: leadWhere, kind: "MEETING", occurredAt: inPeriod } }),
+      db.accountActivity.count({ where: { companyId, account: accountWhere, kind: "MEETING", occurredAt: inPeriod } }),
+      // PlanEntry has NO `completedAt` column: `dueDate` STANDS IN for when the meeting happened.
+      // That is an approximation and worth knowing about -- a planner row ticked late is counted in
+      // the period it was DUE, not the period it was actually held. It is the best available signal
+      // short of a migration, and it keeps the figure period-scoped like the other three.
+      // `dueDate: { gte, lt }` also excludes nulls, so a ticked undated plan counts in no period.
+      db.planEntry.count({ where: { AND: [leadWhere, { kind: "MEETING", done: true, dueDate: inPeriod }] } }),
+      // BUILDING-REGISTER VISITS. ProspectAttempt has no visibility columns of its own -- the
+      // parent Prospect is the authorization (prospects.ts listAttempts) -- so it is scoped THROUGH
+      // THE RELATION. Prospect carries companyId/teamId/ownerId with the same meaning as Lead,
+      // which is why `leadWhere` is the right scope for it (prospects.ts scopedWhere does the same).
+      // There is no `done` flag: an attempt is a record of something that already happened.
+      db.prospectAttempt.count({ where: { companyId, prospect: leadWhere, channel: "VISIT", occurredAt: inPeriod } }),
+      // ---- OPEN / OVERDUE: period-independent, one shared where-builder. ----
+      db.task.count({ where: openWhere.task }),
+      db.task.count({ where: overdueWhere.task }),
+      db.accountTask.count({ where: openWhere.accountTask }),
+      db.accountTask.count({ where: overdueWhere.accountTask }),
+      db.planEntry.count({ where: openWhere.planEntry }),
+      db.planEntry.count({ where: overdueWhere.planEntry }),
     ]);
   const usage: DashboardStatsNoMoney = {
     sales: { openLeads: openLeads.length, wonInPeriod },
     activity: {
-      // MEETINGS DONE DOES NOT INCLUDE PLAN ENTRIES, AND THAT ASYMMETRY IS DELIBERATE -- do not
-      // "fix" it by adding a planEntry count here. This figure counts Activity/AccountActivity
-      // rows, i.e. meetings LOGGED AGAINST A RECORD. Ticking a MEETING-kind Task or AccountTask
-      // done writes exactly such a row (tasks.ts / account-tasks.ts toggle*), so those DO land
-      // here. A free-standing PlanEntry has no lead and no account, so there is nothing for an
-      // Activity to hang off and none is written; counting the entry itself would mix "meetings we
-      // have a record of" with "planner rows somebody ticked" in one number.
-      meetingsDone: leadMeetings + acctMeetings,
-      // UNION, NOT OMISSION, for open/overdue: My Work lists plan entries (work.ts getMyWork), so
-      // leaving them out here would show open items that the dashboard's "open tasks" refuses to
-      // count, and the two numbers could never be reconciled.
+      // ===================== MEETINGS DONE: FOUR SOURCES, SUMMED =================================
+      //
+      // SUPERSEDES the old note here, which said plan entries were deliberately EXCLUDED because
+      // this figure counted only "meetings logged against a record". That reading undercounted the
+      // thing anybody actually wants to know -- how many meetings the team held -- because two
+      // whole kinds of meeting leave no Activity row anywhere:
+      //   1. `Activity` kind MEETING        -- a meeting logged on a LEAD.
+      //   2. `AccountActivity` kind MEETING -- a meeting logged on an ACCOUNT. Ticking a
+      //      MEETING-kind Task/AccountTask done writes one of these two (tasks.ts /
+      //      account-tasks.ts toggle*), so completed task-meetings arrive through 1 and 2.
+      //   3. `PlanEntry` kind MEETING, done -- a FREE-STANDING planner meeting. It has no lead and
+      //      no account, so there is nothing for an Activity to hang off and none is ever written;
+      //      excluding it meant a salesperson's whole day of planner meetings read as zero.
+      //   4. `ProspectAttempt` channel VISIT -- a BUILDING-REGISTER VISIT. Walking into a complex
+      //      is a meeting; the owner's decision is that these count.
+      //
+      // THEY CANNOT DOUBLE-COUNT, and that is checked rather than assumed -- four different tables,
+      // and no write path puts one real meeting in two of them:
+      //   * 1 vs 2: an Activity hangs off a leadId, an AccountActivity off an accountId. Lead
+      //     conversion creates an Account; it does not copy the lead's activity rows across.
+      //   * 3 vs 1/2: a PlanEntry has no parent, so no Activity is written for it -- the very fact
+      //     that used to justify excluding it is what makes it disjoint.
+      //   * 4 vs 1/2 is the ONE place a duplicate was plausible: promoteProspect (prospects.ts
+      //     STEP 4b) COPIES every ProspectAttempt into the new lead's Activity log, carrying
+      //     `occurredAt` over, so a promoted building's visits DO exist in both tables. They are
+      //     still counted once, because activityFromAttempt maps a VISIT to kind **NOTE**, not
+      //     MEETING (ActivityKind has no VISIT member) -- so the copy is invisible to source 1.
+      //     IF ActivityKind EVER GAINS A VISIT MEMBER, OR THAT MAPPING CHANGES TO MEETING, THIS
+      //     SUM DOUBLE-COUNTS every promoted prospect's visits. The mapping is the load-bearing
+      //     fact; it is asserted in dashboard.test.ts.
+      //   * 4 vs 3: a ProspectAttempt belongs to a Prospect, a PlanEntry to nothing.
+      meetingsDone: leadMeetings + acctMeetings + planMeetings + visitMeetings,
+      // PERIOD-INDEPENDENT BY DESIGN, and the same population /work lists. See the long comment at
+      // the counts above before changing either of these.
       openTasks: openLeadTasks + openAcctTasks + openPlanEntries,
       overdueTasks: overdueLeadTasks + overdueAcctTasks + overduePlanEntries,
     },
+    links: dashboardLinks(user, range),
     partners: {
-      accounts: accounts.length,
+      // LIVE buildings, not every row. `allAccounts` keeps the old figure as a secondary hint.
+      accounts: accounts.filter((a) => a.status === "ACTIVE" || a.status === "AT_RISK").length,
       activeAccounts: accounts.filter((a) => a.status === "ACTIVE").length,
+      allAccounts: accounts.length,
       appUsers: analytics.totals.appUsers,
       activeAppUsers: analytics.totals.activeUsers, // = Partner API logged_in_users ("active on app")
       engagedUsers: analytics.totals.engagedUsers,

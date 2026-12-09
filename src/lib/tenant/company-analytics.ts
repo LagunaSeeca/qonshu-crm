@@ -2,6 +2,8 @@ import type { PrismaClient, Account } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
 import { assertCan, can, NotFoundError } from "@/lib/auth/guards";
 import { listAccounts, getAccount } from "./accounts";
+import { bakuToday } from "@/lib/baku-time";
+import { inclusiveEndDate } from "@/lib/reports/period";
 import { fetchAllPayments, countUniquePayers, type AllPayments } from "./partner-payments";
 import { fetchPartnerStats } from "@/lib/partner-api/client";
 import { resolvePartnerCredentials, type PartnerCredentials } from "@/lib/partner-api/credentials";
@@ -222,8 +224,9 @@ export async function getCompanyAnalytics(
   }
 
   // The Partner API takes plain YYYY-MM-DD bounds.
-  const dateFrom = range.from.toISOString().slice(0, 10);
-  const dateTo = range.to.toISOString().slice(0, 10);
+  // Baku calendar days (a Baku day starts at 20:00Z the day before); `range.to` is half-open.
+  const dateFrom = bakuToday(range.from);
+  const dateTo = inclusiveEndDate(range.to);
 
   // Resolve credentials for every account up front, synchronously. An account with no partner
   // name (or no resolvable key — no env PARTNER_API_KEY and no per-account override) never

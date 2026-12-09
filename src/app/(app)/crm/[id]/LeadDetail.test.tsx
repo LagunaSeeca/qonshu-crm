@@ -98,16 +98,67 @@ describe("LeadDetail stage move", () => {
     expect(screen.getAllByRole("combobox").some((t) => /New/.test(t.textContent ?? ""))).toBe(true);
   });
 
-  it("skips the dialog entirely for a Won move and posts straight away", async () => {
+  it("asks the Won questions, then the note step, before posting a Won move", async () => {
     render(<LeadDetail {...base} />);
     await pickStage("Won");
+    // Won asks the two questions first; nothing is sent until the note step is also done.
+    expect(await screen.findByText("Does this building accept online payments?")).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("radio", { name: "Not sure" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByLabelText("Note (optional)");
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    expect(screen.queryByText("Schedule the next step")).not.toBeInTheDocument();
     const body = JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body);
     expect(body.toStageId).toBe("s3");
-    // The server ignores `nextActivity` for Won; sending one would be noise.
     expect(body.nextActivity).toBeUndefined();
+    // "Not sure" is null, NOT false.
+    expect(body.wonDetails.takesOnlinePayments).toBeNull();
+  });
+});
+
+// A LOST move that trips the (stale-client) contact gate must keep the reason the user typed.
+describe("LeadDetail lost move through the contact gate", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("re-sends the typed Lost reason when the contact gate retries the move", async () => {
+    vi.spyOn(window, "prompt").mockReturnValue("Chose a competitor");
+    const fetchMock = vi.fn()
+      // 1st: the move, refused because the server says contact is required (client was stale).
+      .mockResolvedValueOnce({ ok: false, status: 400, json: async () => ({ error: "contact_required", fields: ["phone"] }) })
+      // 2nd: the contact PATCH.
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({}) })
+      // 3rd: the retried move.
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ autoConverted: false }) });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <LeadDetail
+        {...base}
+        stages={[...base.stages, { id: "s4", name: "Lost", type: "LOST" }]}
+      />,
+    );
+    fireEvent.click(screen.getAllByRole("combobox").find((t) => /New/.test(t.textContent ?? ""))!);
+    fireEvent.keyDown(await screen.findByRole("option", { name: "Lost" }), { key: "Enter" });
+
+    await screen.findByLabelText("Note (optional)");
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+
+    await screen.findByText("Add contact details");
+    fireEvent.change(document.getElementById("gate-contact-phone")!, { target: { value: "+994501234567" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save and continue" }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    const first = JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body);
+    const retry = JSON.parse((fetchMock.mock.calls[2][1] as { body: string }).body);
+    expect(first.lostReason).toBe("Chose a competitor");
+    expect(retry.toStageId).toBe("s4");
+    expect(retry.lostReason).toBe("Chose a competitor");
   });
 });
 

@@ -13,7 +13,8 @@ import { makeTeam, makeUser, su, uniq, buildingKey, confirmedPartnerLink } from 
 // for accounts / settlements / dashboard KPIs.
 vi.mock("@/lib/partner-api/client", () => ({ fetchPartnerStats: vi.fn() }));
 
-const range = { from: new Date("2026-07-01T00:00:00Z"), to: new Date("2026-07-31T23:59:59Z") };
+// Half-open Baku July: [Jul 1 00:00 +04, Aug 1 00:00 +04), as resolvePeriod now produces.
+const range = { from: new Date("2026-06-30T20:00:00Z"), to: new Date("2026-07-31T20:00:00Z") };
 const KEY_SECRET = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const SHARED_API_KEY = "test-shared-partner-api-key";
 
@@ -92,16 +93,37 @@ describe("reports (live partner API)", () => {
     expect(r.accountStatuses[0].status).toBe("ok");
 
     const csv = toCsv(r);
+    // Open/overdue are CURRENT state, so the CSV must not present them as period figures.
+    expect(csv).toContain("Open tasks (as of today),");
+    expect(csv).toContain("Overdue tasks (as of today),");
+    expect(csv).not.toContain("links");
     expect(csv).toContain("Partner,Payments,Payments Amount,Collected,Transferred,Owed");
     expect(csv).toContain('"Partner, Inc"');
     expect(csv).toContain("Account,Payment ID,User ID,User Name,Date,Amount,Method,Category");
     expect(csv).toContain("pay-1");
     expect(csv).toContain("Alice");
 
-    // Live range bounds forwarded as YYYY-MM-DD.
-    expect(fetchPartnerStats).toHaveBeenCalledWith(
-      expect.objectContaining({ partner: "r1-p1", dateFrom: "2026-07-01", dateTo: "2026-07-31" }),
-    );
+    // ===== EVERY CALL'S BOUNDS, NOT "AT LEAST ONE CALL'S" ======================================
+    //
+    // This used to be `toHaveBeenCalledWith(objectContaining({ dateFrom, dateTo }))`, which passes
+    // if ANY call matched. getReport fans out TWICE over the same accounts — once for the report's
+    // own analytics (via getCompanyAnalytics) and once for the settlement roll-up (via
+    // listCompanySettlements) — and the two converted `range.to` differently: the report's call
+    // was right, so the matcher went green while the settlements call sat beside it asking the
+    // upstream for 1 July–1 AUGUST. One extra day of card payments inflated July's Collected and
+    // Owed and was counted again in August.
+    //
+    // Asserting over the WHOLE call list is what makes that unrepresentable: a future seam that
+    // hands an exclusive `to` to an inclusive-`to` consumer fails here.
+    const calls = vi.mocked(fetchPartnerStats).mock.calls;
+    expect(calls.length).toBeGreaterThanOrEqual(2); // report analytics + settlement roll-up
+    for (const [args] of calls) {
+      expect({ dateFrom: args.dateFrom, dateTo: args.dateTo }).toEqual({
+        dateFrom: "2026-07-01",
+        dateTo: "2026-07-31",
+      });
+      expect(args.partner).toBe("r1-p1");
+    }
   });
 
   it("a MEMBER's report carries no payment rows and no payer identity in JSON or CSV, but keeps aggregates", async () => {

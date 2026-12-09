@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { fmtBaku } from "@/lib/baku-time";
 import {
-  MOVE_FAILED_MESSAGE,
+  moveFailureMessage,
   moveSuccessMessage,
   NEXT_ACTIVITY_KINDS,
   NextActivityDialog,
@@ -40,6 +40,7 @@ import {
   type ContactField,
   type ContactPayload,
 } from "./ContactGate";
+import { WonDetailsDialog, type WonDetailsPayload } from "./WonDetailsDialog";
 
 type Stage = {
   id: string; name: string; probability: number; type: string;
@@ -357,6 +358,9 @@ export function moveResultToast(
   };
 }
 
+/** Everything a move can carry beyond the stage id. An empty object is a complete answer ("skip"). */
+type MovePayload = { activity?: NextActivityPayload; note?: string; wonDetails?: WonDetailsPayload };
+
 /** A failed move. `contactFields` present means the SERVER refused for want of contact details. */
 type MoveFailure = { message: string; contactFields?: ContactField[] };
 
@@ -403,18 +407,20 @@ export function Board({
   // A drop into an OPEN stage that is waiting on its next activity. Holding it in state instead of
   // firing the request is the whole design: nothing is written until the dialog is confirmed, so
   // Cancel/Esc needs no undo — there is no server state to undo.
-  const [pendingMove, setPendingMove] = React.useState<{ leadId: string; stage: Stage } | null>(null);
+  const [pendingMove, setPendingMove] = React.useState<{ leadId: string; stage: Stage; wonDetails?: WonDetailsPayload } | null>(null);
+  // A drop into a WON stage, waiting on the two Won questions (which come BEFORE the note dialog).
+  const [wonAsk, setWonAsk] = React.useState<{ leadId: string; stage: Stage } | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
   const [moveError, setMoveError] = React.useState<string | null>(null);
 
   // THE CONTACT GATE, and it opens BEFORE `pendingMove` — a move refused after the follow-up was
   // typed asks about the wrong thing. `activity` is set only on the stale-data path, where the
-  // server refused a move that already carried a confirmed follow-up: the move is then retried
-  // with it, so the typed values are not thrown away.
+  // server refused a move that already carried every answer: the move is then retried with that
+  // payload, so the typed values are not thrown away.
   const [contactGate, setContactGate] = React.useState<{
     leadId: string;
     stage: Stage;
-    activity?: NextActivityPayload;
+    payload?: MovePayload;
     error?: string | null;
     fields?: ContactField[];
   } | null>(null);
@@ -428,12 +434,18 @@ export function Board({
   async function postMove(
     leadId: string,
     toStageId: string,
-    nextActivity?: NextActivityPayload,
+    payload: MovePayload,
   ): Promise<MoveFailure | null> {
+    const { activity: nextActivity, note, wonDetails } = payload;
     const res = await fetch(`/api/leads/${leadId}/move`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ toStageId, ...(nextActivity ? { nextActivity } : {}) }),
+      body: JSON.stringify({
+        toStageId,
+        ...(nextActivity ? { nextActivity } : {}),
+        ...(note ? { note } : {}),
+        ...(wonDetails ? { wonDetails } : {}),
+      }),
     });
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { message?: string };
@@ -442,9 +454,9 @@ export function Board({
       // failure, because it names something the user can fix in two fields.
       const contact = parseContactRefusal(res.status, body);
       if (contact) return { message: contact.message, contactFields: contact.fields };
-      // 409 building_claimed carries a message only the server can write (it names who holds the
-      // building), so it is surfaced verbatim rather than flattened into the generic retry text.
-      return { message: res.status === 409 && body?.message ? body.message : MOVE_FAILED_MESSAGE };
+      // One specific message per status. 409 building_claimed and a 400 rule text come from the
+      // server (only it knows who holds the building / which rule), so they are used verbatim.
+      return { message: moveFailureMessage(res.status, body?.message) };
     }
     // Body is `{ lead, autoConverted }` — see moveResultToast above for why this matters for
     // Won moves specifically.
@@ -459,18 +471,22 @@ export function Board({
     return null;
   }
 
-  /** Everything after the contact question is settled. */
-  async function continueMove(leadId: string, stage: Stage, activity?: NextActivityPayload) {
-    // An OPEN target still needs its follow-up, and the dialog has not been through yet.
-    if (!activity && stage.type !== "WON" && stage.type !== "LOST") {
+  /**
+   * Everything after the contact question is settled. `payload` is set only when every other
+   * question has already been answered (the stale-contact retry); otherwise the Won questions and
+   * the note/follow-up dialog are asked first.
+   */
+  async function continueMove(leadId: string, stage: Stage, payload?: MovePayload) {
+    if (!payload) {
       setMoveError(null);
-      setPendingMove({ leadId, stage });
+      if (stage.type === "WON") setWonAsk({ leadId, stage });
+      else setPendingMove({ leadId, stage });
       return;
     }
-    const failure = await postMove(leadId, stage.id, activity);
+    const failure = await postMove(leadId, stage.id, payload);
     if (failure?.contactFields) {
       setPendingMove(null);
-      setContactGate({ leadId, stage, activity, error: failure.message, fields: failure.contactFields });
+      setContactGate({ leadId, stage, payload, error: failure.message, fields: failure.contactFields });
       return;
     }
     if (failure) {
@@ -506,7 +522,7 @@ export function Board({
 
   async function handleConfirmContact(contact: ContactPayload) {
     if (!contactGate) return;
-    const { leadId, stage, activity } = contactGate;
+    const { leadId, stage, payload } = contactGate;
     setSavingContact(true);
     const res = await fetch(`/api/leads/${leadId}`, {
       method: "PATCH",
@@ -522,25 +538,25 @@ export function Board({
     }
     setContactPatch((prev) => ({ ...prev, [leadId]: { contactName: contact.contactName, phone: contact.phone } }));
     setContactGate(null);
-    await continueMove(leadId, stage, activity);
+    await continueMove(leadId, stage, payload);
   }
 
-  async function handleConfirmPendingMove(activity: NextActivityPayload) {
+  // Sends the move once every question is answered. A failure leaves the dialog open with its
+  // values and the ghost card in place — the lead has NOT moved.
+  async function submitPendingMove(payload: MovePayload) {
     if (!pendingMove) return;
     setSubmitting(true);
-    const failure = await postMove(pendingMove.leadId, pendingMove.stage.id, activity);
+    const failure = await postMove(pendingMove.leadId, pendingMove.stage.id, payload);
     setSubmitting(false);
     if (failure?.contactFields) {
-      // Stale `requiresContact`. The confirmed follow-up rides along so the move can be retried
-      // the moment the contact is saved — the typed date and title are not lost.
+      // Stale `requiresContact`. The whole payload rides along so the move can be retried the
+      // moment the contact is saved — nothing typed is lost.
       const { leadId, stage } = pendingMove;
       setPendingMove(null);
-      setContactGate({ leadId, stage, activity, error: failure.message, fields: failure.contactFields });
+      setContactGate({ leadId, stage, payload, error: failure.message, fields: failure.contactFields });
       return;
     }
     if (failure) {
-      // The dialog stays open with the typed values, and the ghost card stays in the target column
-      // until the user cancels or retries — the lead has NOT moved.
       setMoveError(failure.message);
       return;
     }
@@ -549,10 +565,25 @@ export function Board({
     router.refresh();
   }
 
+  function handleConfirmPendingMove(activity: NextActivityPayload | undefined, note?: string) {
+    return submitPendingMove({ activity, note, wonDetails: pendingMove?.wonDetails });
+  }
+
+  function handleSkipPendingMove() {
+    return submitPendingMove({ wonDetails: pendingMove?.wonDetails });
+  }
+
+  function handleConfirmWon(wonDetails: WonDetailsPayload) {
+    if (!wonAsk) return;
+    // Nothing is sent yet: the note dialog is the last step, and it carries these answers along.
+    setPendingMove({ leadId: wonAsk.leadId, stage: wonAsk.stage, wonDetails });
+    setWonAsk(null);
+  }
+
   // Where the board thinks each lead sits right now. Exactly one lead can be overridden, and only
   // while one of its dialogs is open; both states are cleared on cancel, so this collapses back by
   // itself.
-  const preview = pendingMove ?? contactGate;
+  const preview = pendingMove ?? wonAsk ?? contactGate;
   const displayedLeads = preview
     ? filteredLeads.map((l) => (l.id === preview.leadId ? { ...l, stageId: preview.stage.id } : l))
     : filteredLeads;
@@ -659,10 +690,20 @@ export function Board({
 
       {/* Mounted only while a move is pending, which is also what keeps the dialog's clock reads
           (today, the default date) out of the server render. */}
+      {wonAsk && !contactGate && (
+        <WonDetailsDialog
+          open
+          stageName={wonAsk.stage.name}
+          onCancel={() => setWonAsk(null)}
+          onConfirm={handleConfirmWon}
+        />
+      )}
+
       {pendingMove && !contactGate && (
         <NextActivityDialog
           open
           stageName={pendingMove.stage.name}
+          stageType={pendingMove.stage.type === "WON" || pendingMove.stage.type === "LOST" ? pendingMove.stage.type : "OPEN"}
           submitting={submitting}
           error={moveError}
           onCancel={() => {
@@ -672,6 +713,7 @@ export function Board({
             setMoveError(null);
           }}
           onConfirm={handleConfirmPendingMove}
+          onSkip={handleSkipPendingMove}
         />
       )}
     </div>

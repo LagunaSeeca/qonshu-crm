@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
     let range;
     try {
       range = resolvePeriod({
-        type: (sp.get("period") as PeriodType | null) ?? "MONTHLY",
+        type: (sp.get("period") as PeriodType | null) ?? "MONTH",
         from: sp.get("from") ?? undefined,
         to: sp.get("to") ?? undefined,
       });

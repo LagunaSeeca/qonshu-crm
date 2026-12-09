@@ -6,7 +6,9 @@ export type WorkView = "upcoming" | "buildings";
 // TABS AS LINKS, not client state: `?view=` is the source of truth and the server renders the
 // right half, so a reload or a shared URL lands on the same tab. The overdue count sits on the
 // Buildings label so urgency is visible from the Upcoming tab too.
-export function WorkTabs({ view, overdue }: { view: WorkView; overdue: number }) {
+export function WorkTabs({ view, overdue, who = "me" }: { view: WorkView; overdue: number; who?: "me" | "team" }) {
+  // Switching tabs keeps the audience, so an admin on Team is not bounced back to My work.
+  const whoQs = who === "team" ? "who=team" : "";
   const tab = (active: boolean) =>
     cn(
       "inline-flex items-center gap-2 border-b-2 px-3 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
@@ -14,11 +16,11 @@ export function WorkTabs({ view, overdue }: { view: WorkView; overdue: number })
     );
   return (
     <nav aria-label="My Work views" className="flex gap-1 border-b border-border">
-      <Link href="/work" aria-current={view === "upcoming" ? "page" : undefined} className={tab(view === "upcoming")}>
+      <Link href={whoQs ? `/work?${whoQs}` : "/work"} aria-current={view === "upcoming" ? "page" : undefined} className={tab(view === "upcoming")}>
         Upcoming
       </Link>
       <Link
-        href="/work?view=buildings"
+        href={`/work?view=buildings${whoQs ? `&${whoQs}` : ""}`}
         aria-current={view === "buildings" ? "page" : undefined}
         className={tab(view === "buildings")}
       >

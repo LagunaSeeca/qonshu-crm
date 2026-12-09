@@ -349,6 +349,27 @@ export async function getAccountSettlement(
   return { ...base, remaining: collected - transferred, owed: collected - transferred };
 }
 
+/**
+ * THE ONE DEFINITION OF "Qonshu collects card money for this building": collectionMode QONSHU AND
+ * takesOnlinePayments IS DISTINCT FROM false. The Settlements table and its Add-transfer picker
+ * both build from this, so a building can never be offered for a transfer yet missing from the
+ * table below it.
+ *
+ * IS DISTINCT FROM false, deliberately: takesOnlinePayments is NULLABLE and null means "not sure /
+ * not asked yet", which must stay LISTED. Only an explicit false (no card money to settle) is
+ * excluded. Do NOT rewrite this as `takesOnlinePayments: true` or `{ not: false }` (SQL `<> false`
+ * is NULL for null rows) - either silently drops every building nobody has answered for yet.
+ */
+export const COLLECTING_ACCOUNT_WHERE: Prisma.AccountWhereInput = {
+  collectionMode: "QONSHU",
+  OR: [{ takesOnlinePayments: null }, { takesOnlinePayments: true }],
+};
+
+/** In-memory twin of COLLECTING_ACCOUNT_WHERE, for rows already loaded. Keep the two in step. */
+export function isCollecting(a: Pick<Account, "collectionMode" | "takesOnlinePayments">): boolean {
+  return a.collectionMode === "QONSHU" && a.takesOnlinePayments !== false;
+}
+
 export type CompanySettlementRow = {
   accountId: string;
   accountName: string;
@@ -362,6 +383,12 @@ export type CompanySettlementRow = {
   remaining?: number;
   /** @deprecated Alias of `remaining` — see AccountSettlement.owed. */
   owed?: number;
+  /**
+   * Set only under `collectingOnly`: this building no longer qualifies (switched to SELF, or marked
+   * as not taking online payments) but is listed anyway because it has TRANSFER entries in the
+   * period. Real money moved; hiding it would make it vanish from the only page that shows it.
+   */
+  historical?: boolean;
 };
 
 export type CompanySettlements = {
@@ -428,6 +455,12 @@ export type SettlementFilters = {
   accountId?: string;
   /** owed = `remaining > 0`, settled = `remaining <= 0`. Applied AFTER the figures are computed. */
   status?: "owed" | "settled";
+  /**
+   * Only buildings Qonshu collects card money for (COLLECTING_ACCOUNT_WHERE), PLUS any other
+   * building with a TRANSFER entry in the period, flagged `historical` on its row. Used by the
+   * Settlements page; the dashboard and reports leave it off.
+   */
+  collectingOnly?: boolean;
 };
 
 export async function listCompanySettlements(
@@ -451,6 +484,16 @@ export async function listCompanySettlements(
   const q = filters.q?.trim();
   if (q) extra.push({ name: { contains: q, mode: "insensitive" } });
   if (filters.accountId) extra.push({ id: filters.accountId });
+  if (filters.collectingOnly) {
+    extra.push({
+      OR: [
+        COLLECTING_ACCOUNT_WHERE,
+        // History stays visible: a building switched to SELF (or to "no online payments") after a
+        // transfer was recorded must not make that transfer disappear from this page.
+        { settlementEntries: { some: { type: "TRANSFER", occurredAt: { gte: period.from, lte: period.to } } } },
+      ],
+    });
+  }
   const where: Prisma.AccountWhereInput = extra.length ? { AND: [scope, ...extra] } : scope;
 
   const accounts = await db.account.findMany({ where, orderBy: { name: "asc" } });
@@ -509,6 +552,7 @@ export async function listCompanySettlements(
       status: statusById.get(p.account.id) ?? p.status,
       collectionMode: p.account.collectionMode,
       transferred,
+      ...(filters.collectingOnly && !isCollecting(p.account) ? { historical: true } : {}),
     };
     if (collected === undefined) return base;
     // A SELF row reports its card base and stops there — `remaining`/`owed` do not exist for it.

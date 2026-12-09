@@ -1,8 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
+import { MOVE_NOTE_MAX } from "@/lib/tenant/leads";
 import {
   buildNextActivity,
   defaultNextActivityDate,
+  moveFailureMessage,
+  MOVE_NOTE_MAX_CLIENT,
   moveSuccessMessage,
   NextActivityDialog,
   type NextActivityFields,
@@ -142,6 +145,7 @@ describe("NextActivityDialog", () => {
   function setup(props: Partial<React.ComponentProps<typeof NextActivityDialog>> = {}) {
     const onConfirm = vi.fn();
     const onCancel = vi.fn();
+    const onSkip = vi.fn();
     render(
       <NextActivityDialog
         open
@@ -149,10 +153,11 @@ describe("NextActivityDialog", () => {
         submitting={false}
         onCancel={onCancel}
         onConfirm={onConfirm}
+        onSkip={onSkip}
         {...props}
       />,
     );
-    return { onConfirm, onCancel };
+    return { onConfirm, onCancel, onSkip };
   }
 
   it("offers the four kinds as radio chips, not a Select, and defaults to Meeting", () => {
@@ -163,9 +168,36 @@ describe("NextActivityDialog", () => {
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   });
 
-  it("has no Skip button — the defaults are what make it cheap, not an escape hatch", () => {
-    setup();
-    expect(screen.queryByRole("button", { name: /skip/i })).not.toBeInTheDocument();
+  it("Skip moves with nothing added, without validating the follow-up", () => {
+    const { onSkip, onConfirm } = setup();
+    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2020-01-01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+    expect(onSkip).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("sends the trimmed note with the follow-up, and omits it when blank", () => {
+    const { onConfirm } = setup();
+    fireEvent.change(screen.getByLabelText("Note (optional)"), { target: { value: "  asked for a quote  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Move lead" }));
+    expect(onConfirm.mock.calls[0][1]).toBe("asked for a quote");
+  });
+
+  it("refuses a note over the limit with a specific message", () => {
+    const { onConfirm } = setup();
+    fireEvent.change(screen.getByLabelText("Note (optional)"), { target: { value: "x".repeat(MOVE_NOTE_MAX_CLIENT + 1) } });
+    fireEvent.click(screen.getByRole("button", { name: "Move lead" }));
+    expect(screen.getByText(/Keep the note under 2000 characters/)).toBeInTheDocument();
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("is note-only for a Won or Lost move: no kinds or dates, confirms with no activity", () => {
+    const { onConfirm } = setup({ stageType: "WON", stageName: "Won" });
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Date")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Note (optional)"), { target: { value: "signed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Move lead" }));
+    expect(onConfirm).toHaveBeenCalledWith(undefined, "signed");
   });
 
   it("hides the time and end-time fields for a Task, which needs only a date", () => {
@@ -217,5 +249,19 @@ describe("NextActivityDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Move lead" }));
     expect(onConfirm).toHaveBeenCalledTimes(1);
     expect(onConfirm.mock.calls[0][0]).toMatchObject({ kind: "MEETING", title: "Follow-up meeting" });
+  });
+});
+
+describe("move helpers", () => {
+  it("keeps the client note limit equal to the server's MOVE_NOTE_MAX", () => {
+    expect(MOVE_NOTE_MAX_CLIENT).toBe(MOVE_NOTE_MAX);
+  });
+
+  it("gives each refusal its own message and uses the server's text for 400 and 409", () => {
+    expect(moveFailureMessage(403)).toMatch(/permission/);
+    expect(moveFailureMessage(404)).toMatch(/no longer exists/);
+    expect(moveFailureMessage(409, "Nazrin has this building.")).toBe("Nazrin has this building.");
+    expect(moveFailureMessage(409)).toMatch(/already has this building/);
+    expect(moveFailureMessage(400, "bad note")).toBe("bad note");
   });
 });

@@ -21,7 +21,7 @@ export default async function Dashboard() {
   const user = await getSessionUser();
   if (!user) redirect("/login");
 
-  const period = resolvePeriod({ type: "MONTHLY" });
+  const period = resolvePeriod({ type: "MONTH" });
   const now = new Date();
   const wantPanel = user.role !== "PARTNER_VIEWER";
 
@@ -63,10 +63,10 @@ export default async function Dashboard() {
     <div className="space-y-6">
       <PageHeader
         title="Dashboard"
-        subtitle="Overview of your sales pipeline, activity, partners and finances"
+        subtitle="Overview of your sales pipeline, activity, buildings and finances"
       />
 
-      <DashboardView initialStats={stats} initialPeriod="MONTHLY" upcoming={upcoming} />
+      <DashboardView initialStats={stats} initialPeriod="MONTH" upcoming={upcoming} />
 
       <Suspense fallback={<Skeleton className="h-32 w-full" />}>
         <OkrDashboardCard user={user} />

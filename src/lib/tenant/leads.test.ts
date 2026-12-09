@@ -546,3 +546,76 @@ describe("listLeadCards overdueTasks / nextActivityAt", () => {
     expect(cards.find((c) => c.id === sibling.id)!.overdueTasks).toBe(1);
   });
 });
+
+describe("listLeadCards filters and lastNote", () => {
+  beforeEach(resetDb);
+  afterAll(() => testPrisma.$disconnect());
+
+  it("status filters on stage type; mine narrows to own leads; teamId filter cannot widen scope", async () => {
+    const t = await teamFixture();
+    const other = await teamFixture(t.companyId);
+    const openMine = await createLead(testPrisma, t.suMember, input(t));
+    const wonMine = await createLead(testPrisma, t.suMember, input(t, { stageId: t.won.id }));
+    const openAdmins = await createLead(testPrisma, t.suAdmin, input(t));
+    const foreign = await createLead(testPrisma, other.suMember, input(other));
+
+    const ids = async (o: Parameters<typeof listLeadCards>[2]) =>
+      (await listLeadCards(testPrisma, t.suMember, o)).map((c) => c.id).sort();
+
+    expect(await ids({ status: "open" })).toEqual([openMine.id, openAdmins.id, foreign.id].sort());
+    expect(await ids({ status: "won" })).toEqual([wonMine.id]);
+    expect(await ids({ status: "all" })).toHaveLength(4);
+    expect(await ids({ status: "open", mine: true })).toEqual([openMine.id]);
+    expect(await ids({ teamId: other.team.id })).toEqual([foreign.id]);
+    expect(await ids({ teamId: "all" })).toHaveLength(4);
+  });
+
+  // The filter behind the dashboard's "Won this period" link. Half-open `[wonFrom, wonTo)`, the
+  // same convention and the same column as dashboard.ts `wonInPeriod`.
+  it("wonFrom/wonTo filter on wonAt, half-open, and exclude never-won leads", async () => {
+    const t = await teamFixture();
+    const from = new Date("2026-06-30T20:00:00Z"); // Baku 1 July
+    const to = new Date("2026-07-31T20:00:00Z");   // Baku 1 August, EXCLUSIVE
+    const stamp = async (leadId: string, wonAt: Date) =>
+      testPrisma.lead.update({ where: { id: leadId }, data: { wonAt } });
+
+    const inside = await createLead(testPrisma, t.suMember, input(t, { stageId: t.won.id }));
+    const lastMs = await createLead(testPrisma, t.suMember, input(t, { stageId: t.won.id }));
+    const before = await createLead(testPrisma, t.suMember, input(t, { stageId: t.won.id }));
+    const atEnd = await createLead(testPrisma, t.suMember, input(t, { stageId: t.won.id }));
+    // Never won at all: wonAt is NULL, and a gte/lt on a nullable column excludes nulls.
+    const neverWon = await createLead(testPrisma, t.suMember, input(t));
+    await stamp(inside.id, new Date("2026-07-05T09:00:00Z"));
+    await stamp(lastMs.id, new Date(to.getTime() - 1));
+    await stamp(before.id, new Date(from.getTime() - 1));
+    await stamp(atEnd.id, to);
+
+    const ids = async (o: Parameters<typeof listLeadCards>[2]) =>
+      (await listLeadCards(testPrisma, t.suMember, o)).map((c) => c.id).sort();
+
+    expect(await ids({ wonFrom: from, wonTo: to })).toEqual([inside.id, lastMs.id].sort());
+    // Each bound works alone.
+    expect(await ids({ wonFrom: from })).toEqual([inside.id, lastMs.id, atEnd.id].sort());
+    expect(await ids({ wonTo: to })).toEqual([inside.id, lastMs.id, before.id].sort());
+    // No bounds = no date filter, which is what the page does without the params.
+    expect(await ids({})).toHaveLength(5);
+    expect((await ids({ wonFrom: from, wonTo: to })).includes(neverWon.id)).toBe(false);
+  });
+
+  it("lastNote is sent only for rows in the viewer's write scope, newest first; omitted otherwise", async () => {
+    const t = await teamFixture();
+    const mine = await createLead(testPrisma, t.suMember, input(t));
+    const noNote = await createLead(testPrisma, t.suMember, input(t));
+    const colleagues = await createLead(testPrisma, t.suAdmin, input(t));
+    for (const [leadId, body, ms] of [[mine.id, "old", 1000], [mine.id, "newest", 2000], [colleagues.id, "secret", 3000]] as const) {
+      await testPrisma.activity.create({
+        data: { companyId: t.companyId, leadId, authorId: t.admin.id, kind: "NOTE", body, occurredAt: new Date(Date.now() + ms) },
+      });
+    }
+    const cards = await listLeadCards(testPrisma, t.suMember);
+    const by = (id: string) => cards.find((c) => c.id === id)!;
+    expect(by(mine.id).lastNote).toBe("newest");
+    expect("lastNote" in by(noNote.id)).toBe(false);
+    expect("lastNote" in by(colleagues.id)).toBe(false);
+  });
+});

@@ -675,7 +675,13 @@ describe("team isolation", () => {
         // so they move openTasks and leave overdueTasks alone. A plan entry's visibility is its own
         // (companyId, teamId, ownerId), read through the same lead scope -- so it is visible to
         // exactly the owners this actor already sees.
-        const openTasks = childSees.length * 3 + (sees.includes("m1") ? 1 : 0);
+        // Open work is now PERIOD-INDEPENDENT and audience-scoped (openWorkWhere): a team admin's
+        // tiles count the whole visible team ("team"), a MEMBER's count only what is assigned to
+        // them or unassigned on a record they own ("me"). The extra task is assigned to adminA, so
+        // it is adminA's work: it counts for the admin-level actors who see m1's book, and NOT for
+        // m1, whose own tile (and /work list) never included a teammate's assignment.
+        const extraAssignedToAdmin = sees.includes("m1") && w.S[actorKey].role !== "MEMBER" ? 1 : 0;
+        const openTasks = childSees.length * 3 + extraAssignedToAdmin;
         expect(stats.sales.openLeads).toBe(leadCount);
         expect(stats.partners.accounts).toBe(sees.length);
         expect(stats.activity.meetingsDone).toBe(childSees.length * 2);

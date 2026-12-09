@@ -197,7 +197,7 @@ describe("Board drag into an OPEN stage", () => {
     expect(url).toBe("/api/leads/l1/move");
     const body = JSON.parse((init as { body: string }).body);
     expect(body.toStageId).toBe("s2");
-    // Defaults alone are enough to submit — that is what replaces a Skip button.
+    // Defaults alone are enough to submit.
     expect(body.nextActivity).toMatchObject({ kind: "MEETING", title: "Follow-up meeting" });
     expect(typeof body.nextActivity.dueAt).toBe("string");
   });
@@ -229,16 +229,24 @@ describe("Board drag into an OPEN stage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Nazrin already registered this building.");
   });
 
-  it("skips the dialog entirely for a Won move and posts straight away", async () => {
+  it("asks the Won questions, then the note step, before posting a Won move", async () => {
     render(<Board stages={STAGES} leads={[LEAD]} />);
     await drag("l1", "s3");
+    // Won asks the two questions first; nothing is sent until the note step is also done.
+    expect(await screen.findByText("Does this building accept online payments?")).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("radio", { name: "Not sure" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByLabelText("Note (optional)");
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Skip" }));
 
-    expect(screen.queryByText("Schedule the next step")).not.toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     const body = JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body);
     expect(body.toStageId).toBe("s3");
-    // The server ignores `nextActivity` for Won; sending one would be noise.
     expect(body.nextActivity).toBeUndefined();
+    // "Not sure" is null, NOT false.
+    expect(body.wonDetails.takesOnlinePayments).toBeNull();
   });
 });
 

@@ -271,13 +271,62 @@ export type LeadCard = {
   // and will be stopped the next time it moves", which is precisely what the owner needs to know.
   stageRequiresContact: boolean;
   missingContact: boolean;
+  // Newest NOTE on the lead, truncated. PRESENT ONLY when `canEdit` is true: notes are child
+  // records, which scope.ts makes unreachable on a colleague's lead, so for those rows the key is
+  // OMITTED (never an empty string) and the UI shows "—". Also omitted when the lead has no note.
+  lastNote?: string;
 };
+
+// What the CRM list can be narrowed to. `status` is the stage TYPE, so it is rename-proof: "open"
+// is every OPEN-type stage (New, Contacted, Qualified, Proposal, Negotiation, whatever the team
+// calls them). Same param vocabulary the dashboard links emit: status=open|won|lost|all, mine=1,
+// teamId=<id>|all.
+export type LeadCardStatus = "open" | "won" | "lost" | "all";
+const STATUS_TO_TYPE: Record<Exclude<LeadCardStatus, "all">, StageType> = {
+  open: "OPEN", won: "WON", lost: "LOST",
+};
+const NOTE_PREVIEW_MAX = 140;
+function truncateNote(body: string): string {
+  const t = body.trim().replace(/\s+/g, " ");
+  return t.length > NOTE_PREVIEW_MAX ? `${t.slice(0, NOTE_PREVIEW_MAX - 1).trimEnd()}…` : t;
+}
+
 export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: {
-  stageId?: string; q?: string;
+  stageId?: string; q?: string; status?: LeadCardStatus; mine?: boolean; teamId?: string | "all";
+  /**
+   * WON-DATE WINDOW, HALF-OPEN `[wonFrom, wonTo)` — the same convention and the same column
+   * (`wonAt`, set once at the WON transition) as the dashboard's `wonInPeriod` tile.
+   *
+   * WHY IT EXISTS: the "Won this period" tile linked here with `status=won` and nothing else. The
+   * tile counted `wonAt` inside the period; this list had NO date filter at all, so the tile said
+   * 3 and the page it opened listed every lead the team had ever won. That is precisely the
+   * tile-does-not-match-its-page failure DashboardLinks claims to have eliminated.
+   *
+   * Either bound may be given alone (an open-ended window). `wonAt` is NULL on every lead that was
+   * never won, and a Prisma `gte`/`lt` on a nullable column excludes nulls, so this filter also
+   * implies "actually won" — it does not replace `status=won`, which is what pins the lead to a
+   * WON-type STAGE (a lead moved back out of Won keeps its `wonAt`).
+   */
+  wonFrom?: Date; wonTo?: Date;
 }): Promise<LeadCard[]> {
+  // EVERY filter is an element of composeScoped's `{ AND: [scope, ...filters] }`. Never spread
+  // beside the scope, and no top-level OR (searchFilter's OR is nested inside its own element).
+  const wonAt = {
+    ...(opts?.wonFrom ? { gte: opts.wonFrom } : {}),
+    // `lt`, never `lte`: `wonTo` is the EXCLUSIVE end, so a lead won at exactly 00:00:00.000 on
+    // the first day of the next period belongs to that period — the same rule dashboard.ts applies
+    // to every comparison against `range.to`.
+    ...(opts?.wonTo ? { lt: opts.wonTo } : {}),
+  };
   const where = readScopedWhere(user, [
     opts?.stageId ? { stageId: opts.stageId } : {},
     opts?.q ? searchFilter(opts.q) : {},
+    opts?.status && opts.status !== "all" ? { stage: { type: STATUS_TO_TYPE[opts.status] } } : {},
+    opts?.mine ? { ownerId: user.id } : {},
+    opts?.teamId && opts.teamId !== "all" ? { teamId: opts.teamId } : {},
+    // Composed THROUGH composeScoped like every other filter (`{ AND: [scope, ...] }`), never
+    // spread beside the scope — see the rule in scope.ts.
+    Object.keys(wonAt).length > 0 ? { wonAt } : {},
   ]);
   const leads = await db.lead.findMany({
     where,
@@ -296,6 +345,23 @@ export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: 
       _count: { select: { tasks: { where: { done: false, dueDate: { lt: new Date() } } } } },
     },
   });
+
+  // NOTES ONLY FOR ROWS IN THE VIEWER'S WRITE SCOPE (leadInWriteScope), the same test as `canEdit`.
+  // The ids handed to this query are already filtered, so a colleague's note is never even read.
+  // distinct+desc order = the newest NOTE per lead in one query.
+  const writableIds = leads.filter((l) => leadInWriteScope(user, l)).map((l) => l.id);
+  const lastNotes = new Map<string, string>();
+  if (writableIds.length > 0) {
+    const notes = await db.activity.findMany({
+      where: { leadId: { in: writableIds }, kind: "NOTE" },
+      orderBy: { occurredAt: "desc" }, distinct: ["leadId"],
+      select: { leadId: true, body: true },
+    });
+    for (const n of notes) {
+      const preview = n.body ? truncateNote(n.body) : "";
+      if (n.leadId && preview) lastNotes.set(n.leadId, preview);
+    }
+  }
   return leads.map((l) => ({
     id: l.id, title: l.title, stageId: l.stageId, contactName: l.contactName, phone: l.phone,
     priority: l.priority,
@@ -310,6 +376,7 @@ export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: 
     nextActivityKind: l.tasks[0]?.kind ?? null,
     stageRequiresContact: stageDemandsContact(l.stage),
     missingContact: stageDemandsContact(l.stage) && missingContactFields(l).length > 0,
+    ...(lastNotes.has(l.id) ? { lastNote: lastNotes.get(l.id) } : {}),
   }));
 }
 
@@ -618,9 +685,18 @@ export type MoveLeadStageResult = { lead: Lead; autoConverted: boolean; reason?:
 // OPEN stage must name the next activity, and the service — not the route — is where that is
 // enforced, because the requirement depends on the TARGET STAGE'S TYPE, which only a database read
 // knows.
+export type WonDetails = {
+  // null = "not sure", a real answer distinct from false ("no").
+  takesOnlinePayments: boolean | null;
+  collectionMode: "QONSHU" | "SELF";
+};
+export type MoveLeadExtras = { note?: string; wonDetails?: WonDetails };
+export const MOVE_NOTE_MAX = 2000;
+
 export type NextActivityInput = { kind: TaskKind; title: string; dueAt: Date; startAt?: Date | null };
 
-// Thrown BEFORE any write when a move into an OPEN stage names no next activity.
+// NO LONGER THROWN by moveLeadStage: the follow-up became optional (owner request). Kept exported
+// so existing imports and errorResponse()'s mapping keep compiling.
 //
 // Its own class rather than a bare Error so errorResponse() (src/lib/http.ts) can answer 400
 // instead of the 500 an unknown class gets: "you forgot the follow-up" is a request the client
@@ -634,7 +710,7 @@ export class NextActivityRequiredError extends Error {
 
 export async function moveLeadStage(
   db: PrismaClient, user: SessionUser, leadId: string, toStageId: string, lostReason?: string,
-  nextActivity?: NextActivityInput,
+  nextActivity?: NextActivityInput, extras?: MoveLeadExtras,
 ): Promise<MoveLeadStageResult> {
   const lead = await getLead(db, user, leadId);
   if (!lead) throw new NotFoundError("lead not in scope");
@@ -660,10 +736,12 @@ export async function moveLeadStage(
   // pre-check gets the same first answer rather than a different one.
   assertContactPresent(to, lead);
 
-  // BEFORE ANY WRITE, and ignored for WON/LOST: a closed deal has no next step by definition, and
-  // demanding one there would make the Won button impossible to press.
+  // THE NEXT ACTIVITY IS OPTIONAL (owner decision). It is written only when supplied AND the target
+  // stays OPEN; a Won/Lost move ignores one. This is independent of the contact gate above, which
+  // is untouched and still refuses before any write.
   const needsActivity = to.type === "OPEN";
-  if (needsActivity && !nextActivity) throw new NextActivityRequiredError();
+  // Whitespace-only is no note. Trimmed here as well as in the route, so every caller agrees.
+  const note = extras?.note?.trim().slice(0, MOVE_NOTE_MAX) || undefined;
 
   const enteringWon = to.type === "WON";
   const [updated] = await db.$transaction([
@@ -685,6 +763,12 @@ export async function moveLeadStage(
         body: `Moved from ${from?.name ?? "?"} to ${to.name}`,
       },
     }),
+    // The optional note rides in the SAME array: a move can never land without its note.
+    ...(note
+      ? [db.activity.create({
+          data: { companyId: lead.companyId, leadId, authorId: user.id, kind: "NOTE", body: note },
+        })]
+      : []),
     // IN THE SAME TRANSACTION ARRAY as the move and its activity, so there is no state where the
     // lead has advanced but the follow-up it was conditional on is missing.
     //
@@ -713,7 +797,7 @@ export async function moveLeadStage(
   let reason: MoveLeadStageReason | undefined;
   if (enteringWon) {
     try {
-      await convertLeadToAccount(db, user, leadId);
+      await convertLeadToAccount(db, user, leadId, extras?.wonDetails);
       autoConverted = true;
     } catch (e) {
       reason = e instanceof BuildingClaimedError ? "building_claimed" : "error";

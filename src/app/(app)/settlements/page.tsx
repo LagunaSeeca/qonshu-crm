@@ -5,7 +5,7 @@ import { Landmark, ArrowDownCircle, ArrowUpCircle } from "lucide-react";
 import { getSessionUser } from "@/lib/auth/session";
 import { can } from "@/lib/auth/guards";
 import { prisma } from "@/db/client";
-import { listCompanySettlements } from "@/lib/tenant/settlements";
+import { COLLECTING_ACCOUNT_WHERE, listCompanySettlements } from "@/lib/tenant/settlements";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -18,10 +18,10 @@ import {
 import { AddSettlementEntry } from "./AddSettlementEntry";
 import { PageHeader } from "@/components/PageHeader";
 import { formatMoney } from "@/lib/money";
-import { Badge } from "@/components/ui/badge";
 import { FilterBar } from "@/components/FilterBar";
 import { resolvePeriodPreset, isPeriodPreset } from "@/lib/period-presets";
 import { accountScopeWhere } from "@/lib/tenant/scope";
+import { Badge } from "@/components/ui/badge";
 
 type Sp = Record<string, string | string[] | undefined>;
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
@@ -32,11 +32,9 @@ const STATUS_OPTIONS = [
   { value: "settled", label: "Settled" },
 ];
 
-// Self-collecting buildings hold their own money, so Qonshu owes them nothing. "—" already means
-// "upstream unknown" on this page, and 0 would read as "settled", so a SELF row's Owed uses this
-// distinct muted marker instead. Transferred is NOT marked this way: it is a real, known figure
-// even for a SELF building (see the table cell comment below).
-const NA = <span className="text-muted-foreground font-normal" title="Not applicable: this building collects its own money">n/a</span>;
+// A historical SELF row has no Owed (Qonshu owes it nothing). "—" already means "upstream unknown"
+// on this page, and 0 would read as "settled", so it gets this distinct muted marker.
+const NA = <span className="text-muted-foreground font-normal" title="Not applicable: Qonshu no longer collects for this building">n/a</span>;
 
 export default async function SettlementsPage({ searchParams }: { searchParams: Promise<Sp> }) {
   const user = await getSessionUser();
@@ -68,13 +66,21 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
   // narrowing to one building doesn't remove the others from the dropdown.
   const scopedAccounts = await prisma.account.findMany({
     where: accountScopeWhere(user),
-    select: { id: true, name: true, collectionMode: true },
+    select: { id: true, name: true },
     orderBy: { name: "asc" },
   });
   const buildingOptions = scopedAccounts.map((a) => ({ value: a.id, label: a.name }));
-  const transferTargets = scopedAccounts.filter((a) => a.collectionMode !== "SELF").map((a) => ({ id: a.id, name: a.name }));
+  // The Add-transfer picker offers exactly the buildings the table lists as collecting - the same
+  // predicate, not a lookalike - so a transfer can never be recorded against a building that will
+  // not appear below it. (Historical rows are listed too, but are not valid targets: Qonshu no
+  // longer holds their money.)
+  const transferTargets = await prisma.account.findMany({
+    where: { AND: [accountScopeWhere(user), COLLECTING_ACCOUNT_WHERE] },
+    select: { id: true, name: true },
+    orderBy: { name: "asc" },
+  });
 
-  const result = period ? await listCompanySettlements(prisma, user, period, { q, accountId: building, status }) : null;
+  const result = period ? await listCompanySettlements(prisma, user, period, { q, accountId: building, status, collectingOnly: true }) : null;
   const totals = result?.totals;
   const rows = result?.rows ?? [];
 
@@ -88,7 +94,7 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
     <div className="space-y-6">
       <PageHeader
         title="Settlements"
-        subtitle="Company-wide bank-balance and cash-transfer registry"
+        subtitle="Card money Qonshu collects for buildings, and what has been transferred"
         action={
           can(user, "write_settlements") && (
             <AddSettlementEntry accounts={transferTargets} />
@@ -154,17 +160,6 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
         </Card>
       </div>
 
-      {/* Deliberately NOT part of the Collected card: this is card money the self-collecting
-          buildings took themselves. Qonshu never held it, so adding it to Collected would
-          overstate what Qonshu holds and owes. */}
-      {totals.selfCollected > 0 && (
-        <p className="text-xs text-muted-foreground">
-          Collected by self-collecting buildings:{" "}
-          <span className="tabular-nums font-medium text-foreground">{formatMoney(totals.selfCollected)}</span>
-          {" "}(not included in the totals above; Qonshu never held this money)
-        </p>
-      )}
-
       {/* Registry by partner */}
       {rows.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-center rounded-lg border border-dashed border-border">
@@ -181,7 +176,7 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableHead className="font-semibold text-foreground">Partner</TableHead>
+                <TableHead className="font-semibold text-foreground">Building</TableHead>
                 <TableHead className="text-right font-semibold text-foreground">Collected</TableHead>
                 <TableHead className="text-right font-semibold text-foreground">Transferred</TableHead>
                 <TableHead className="text-right font-semibold text-foreground">Owed</TableHead>
@@ -203,21 +198,22 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
                         {r.accountName}
                       </Link>
                     )}
-                    {r.collectionMode === "SELF" && (
-                      <Badge variant="secondary" className="ml-2 align-middle">Self-collecting</Badge>
+                    {r.historical && (
+                      <Badge
+                        variant="secondary"
+                        className="ml-2 align-middle"
+                        title="Qonshu no longer collects for this building, but transfers were recorded in this period"
+                      >
+                        No longer collecting
+                      </Badge>
                     )}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{money(r.collected)}</TableCell>
-                  {/*
-                    Transferred is a real figure for a SELF row too — the service returns it
-                    because transfer rows are history, and a building may have been settled
-                    through Qonshu before switching to self-collection. Only Owed is inapplicable.
-                  */}
                   <TableCell className="text-right tabular-nums">
                     {formatMoney(r.transferred)}
                   </TableCell>
                   <TableCell className="text-right tabular-nums font-medium">
-                    {r.collectionMode === "SELF" ? NA : money(r.remaining ?? r.owed)}
+                    {r.historical && r.collectionMode === "SELF" ? NA : money(r.remaining ?? r.owed)}
                   </TableCell>
                 </TableRow>
               ))}

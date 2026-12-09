@@ -83,15 +83,16 @@ describe("DashboardView panel gating", () => {
   const stats: DashboardStats = {
     sales: { openLeads: 0, wonInPeriod: 0 },
     activity: { meetingsDone: 0, openTasks: 0, overdueTasks: 0 },
-    partners: { accounts: 0, activeAccounts: 0, appUsers: 0, activeAppUsers: 0, uniquePayingUsers: 0, engagedUsers: 0, paymentsAmount: 0, appInstalls: 0, installsIos: 0, installsAndroid: 0 },
+    links: { openLeads: "/crm/list", won: "/crm/list", tasks: "/work" },
+    partners: { accounts: 0, activeAccounts: 0, allAccounts: 0, appUsers: 0, activeAppUsers: 0, uniquePayingUsers: 0, engagedUsers: 0, paymentsAmount: 0, appInstalls: 0, installsIos: 0, installsAndroid: 0 },
     finance: { serviceFeesOutstanding: 0 },
   };
 
   it("is absent when no upcoming prop (PARTNER_VIEWER) and present otherwise", () => {
-    const { unmount } = render(<DashboardView initialStats={stats} initialPeriod="MONTHLY" upcoming={null} />);
+    const { unmount } = render(<DashboardView initialStats={stats} initialPeriod="MONTH" upcoming={null} />);
     expect(screen.queryByText("Upcoming meetings")).not.toBeInTheDocument();
     unmount();
-    render(<DashboardView initialStats={stats} initialPeriod="MONTHLY" upcoming={data({})} />);
+    render(<DashboardView initialStats={stats} initialPeriod="MONTH" upcoming={data({})} />);
     expect(screen.getByText("Upcoming meetings")).toBeInTheDocument();
   });
 });

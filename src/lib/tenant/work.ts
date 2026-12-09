@@ -1,6 +1,47 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
 import { leadScopeWhere, accountScopeWhere } from "./scope";
+
+// `name` is nullable and `email` is the fallback identity everywhere else in the app
+// (leads.ts listLeadCards uses the same expression).
+type NamedUser = { name: string | null; email: string | null } | null | undefined;
+const displayName = (u: NamedUser): string => u?.name ?? u?.email ?? "—";
+
+/**
+ * ASSIGNEE NAMES FOR A WHOLE PAGE IN **ONE** QUERY — never one lookup per row.
+ *
+ * `assigneeId` is a bare column on Task / AccountTask / PlanEntry (no relation in the schema), so
+ * it cannot be resolved with a relation `select` the way the parent's owner can. This takes the
+ * already-merged rows, collects the distinct non-null assignee ids, and issues a single
+ * `user.findMany` — skipped entirely when nothing in the list is delegated.
+ *
+ * Filtered by `companyId` as well as id: the assignees of in-scope rows are always in the row's
+ * own company (assertAssignable), so this can only ever narrow, and it cannot be used to read a
+ * name across a tenant boundary.
+ *
+ * `fallbackName` is the PARENT RECORD'S OWNER, already resolved through the parent relation at no
+ * extra query cost. An assignee we could not resolve (deactivated and moved out of the company,
+ * say) falls back to it rather than to a blank column.
+ */
+async function withAssigneeNames<T extends { assigneeId: string | null; fallbackName: string }>(
+  db: Pick<PrismaClient, "user">,
+  companyId: string,
+  rows: T[],
+): Promise<(Omit<T, "assigneeId" | "fallbackName"> & { assigneeName: string })[]> {
+  const ids = [...new Set(rows.map((r) => r.assigneeId).filter((x): x is string => !!x))];
+  const byId = new Map<string, string>();
+  if (ids.length > 0) {
+    const users = await db.user.findMany({
+      where: { companyId, id: { in: ids } },
+      select: { id: true, name: true, email: true },
+    });
+    for (const u of users) byId.set(u.id, displayName(u));
+  }
+  return rows.map(({ assigneeId, fallbackName, ...row }) => ({
+    ...row,
+    assigneeName: (assigneeId && byId.get(assigneeId)) || fallbackName,
+  }));
+}
 
 export type WorkParentType = "LEAD" | "ACCOUNT";
 
@@ -20,6 +61,12 @@ export type WorkTask = {
   // Both null exactly when parentType === "NONE".
   parentId: string | null;
   parentTitle: string | null;
+  // WHOSE TASK IT IS -- the assignee when the row has one, otherwise the PARENT RECORD'S OWNER
+  // (the lead's owner, the account's manager, the plan entry's owner). Needed because the team
+  // view (`who: "team"`) lists other people's rows, and a list of undifferentiated titles cannot
+  // be acted on. Never null: "—" when the user row carries neither a name nor an email, matching
+  // UpcomingMeeting.ownerName and LeadCard.ownerName, so no consumer invents its own placeholder.
+  assigneeName: string;
 };
 
 export type WorkMeeting = {
@@ -34,9 +81,174 @@ export type WorkMeeting = {
 
 export type MyWork = { tasks: WorkTask[]; meetings: WorkMeeting[] };
 
+// ================================================================================================
+// THE ONE DEFINITION OF "OPEN WORK", shared by the /work list AND by the dashboard's
+// "Open tasks" / "Overdue" tiles.
+//
+// WHY IT EXISTS. The dashboard and /work used to count DIFFERENT POPULATIONS, so the tile could
+// never be reconciled with the list it claimed to summarize:
+//   * the dashboard counted EVERY open row in scope -- for a MEMBER that included tasks on their
+//     own leads that had been DELEGATED AWAY to somebody else;
+//   * and for PlanEntry it counted only rows the member OWNED, so an entry an admin had assigned
+//     to them was missing from the number while /work showed it;
+//   * /work meanwhile showed "assigned to me, or unassigned on something I own".
+// Three rules for one concept. Now there is one builder, used by both, so the number and the list
+// are the SAME QUERY by construction -- a divergence is no longer expressible.
+//
+// SCOPE COMPOSITION -- THE PART THAT COULD LEAK. scope.ts:220-240 documents that `{ ...scope, OR }`
+// or `{ ...scope, AND }` beside an accountScopeWhere object FAILS OPEN: the spread copies the
+// scope's own `AND` (which carries the MEMBER membership test) and the literal's key REPLACES it,
+// returning the WHOLE TEAM. Every where below therefore uses one of the two sanctioned forms only:
+//   * `{ lead: leadBase }` / `{ account: acctBase }` -- the scope as a RELATION filter, and
+//   * `{ AND: [leadBase, ...filters] }` -- the scope NESTED, for PlanEntry, which has no parent
+//     and whose own companyId/teamId/ownerId columns ARE its authorization.
+// The ownership `OR` is always a SEPARATE ELEMENT of that top-level `AND` array, never a sibling
+// key of a spread scope.
+// ================================================================================================
+
+/**
+ * WHOSE open work to count or list.
+ *  - "me":   assigned to me, OR unassigned on a record I own. Ownership applies to every role, so
+ *            a team admin's "me" is their own rows and not the team's.
+ *  - "team": the caller's whole VISIBLE BOOK, with no ownership narrowing on top of the scope --
+ *            which for a MEMBER is still only their own rows, because the scope says so.
+ */
+export type WorkAudience = "me" | "team";
+
+export type OpenWorkWhere = {
+  companyId: string;
+  task: Prisma.TaskWhereInput;
+  accountTask: Prisma.AccountTaskWhereInput;
+  planEntry: Prisma.PlanEntryWhereInput;
+};
+
+/**
+ * The WHERE clauses behind open work, one per table.
+ *
+ * `extra` is ANDed onto each of the three (the dashboard passes `{ dueDate: { lt: now } }` to turn
+ * the open counts into overdue counts; getMyPlanned passes `{ startAt: { not: null } }`). It is
+ * appended as its own element of the top-level `AND` array, so it can never clobber a scope key.
+ * Both keys exist on all three tables with the same meaning, which is why one shape fits them all.
+ *
+ * leadScopeWhere/accountScopeWhere reject PARTNER_VIEWER, ONBOARDING and companyless/teamless
+ * sessions before any query runs, so this throws for them exactly as every other tenant read does.
+ */
+export function openWorkWhere(
+  user: SessionUser,
+  who: WorkAudience,
+  extra?: { dueDate?: Prisma.DateTimeNullableFilter; startAt?: Prisma.DateTimeNullableFilter },
+): OpenWorkWhere {
+  const leadBase = leadScopeWhere(user);
+  const acctBase = accountScopeWhere(user);
+  const companyId = leadBase.companyId;
+  const me = user.id;
+  const open = { companyId, done: false };
+  const tail = extra ? [extra] : [];
+  // "me" narrows with the SAME two arms on all three tables: delegated to me, or nobody's yet and
+  // the parent is mine. For "team" the arms are simply absent -- the scope is the whole filter.
+  const minePlan = who === "me" ? [{ OR: [{ assigneeId: me }, { assigneeId: null, ownerId: me }] }] : [];
+  return {
+    companyId,
+    task: {
+      AND: [
+        { ...open, lead: leadBase },
+        ...(who === "me"
+          ? [{ OR: [{ assigneeId: me }, { assigneeId: null, lead: { ownerId: me } }] }]
+          : []),
+        ...tail,
+      ],
+    },
+    accountTask: {
+      AND: [
+        { ...open, account: acctBase },
+        ...(who === "me"
+          ? [{ OR: [{ assigneeId: me }, { assigneeId: null, account: { accountManagerId: me } }] }]
+          : []),
+        ...tail,
+      ],
+    },
+    // The scope NESTED, never spread: `{ ...leadBase, OR: [...] }` would hand a MEMBER their whole
+    // team's personal planners (scope.ts).
+    planEntry: { AND: [leadBase, { done: false }, ...minePlan, ...tail] },
+  };
+}
+
+/**
+ * THE ROWS BEHIND THE COUNT. `getOpenWork(db, user, who)` and the dashboard's open-task count read
+ * the SAME `openWorkWhere(user, who)`, so `rows.length` equals the tile for every role -- that
+ * equality is asserted in work.test.ts for a member, a team admin and a super admin.
+ *
+ * Sorted by due date, undated last (the same comparator /work already used).
+ */
+export async function getOpenWork(
+  db: PrismaClient,
+  user: SessionUser,
+  who: WorkAudience,
+): Promise<WorkTask[]> {
+  const w = openWorkWhere(user, who);
+
+  const [leadTasks, acctTasks, planEntries] = await Promise.all([
+    db.task.findMany({
+      where: w.task,
+      // The fallback owner comes THROUGH THE PARENT RELATION, so the unassigned case (the common
+      // one) costs no extra query at all -- the same shape getUpcomingMeetings uses.
+      select: {
+        id: true, title: true, dueDate: true, assigneeId: true, leadId: true,
+        lead: { select: { title: true, owner: { select: { name: true, email: true } } } },
+      },
+      orderBy: { dueDate: "asc" },
+    }),
+    db.accountTask.findMany({
+      where: w.accountTask,
+      select: {
+        id: true, title: true, dueDate: true, assigneeId: true, accountId: true,
+        account: { select: { name: true, accountManager: { select: { name: true, email: true } } } },
+      },
+      orderBy: { dueDate: "asc" },
+    }),
+    db.planEntry.findMany({
+      where: w.planEntry,
+      select: {
+        id: true, title: true, dueDate: true, assigneeId: true,
+        owner: { select: { name: true, email: true } },
+      },
+      orderBy: { dueDate: "asc" },
+    }),
+  ]);
+
+  const merged = [
+    ...leadTasks.map((t) => ({
+      id: t.id, title: t.title, dueDate: t.dueDate,
+      parentType: "LEAD" as const, parentId: t.leadId, parentTitle: t.lead.title,
+      assigneeId: t.assigneeId, fallbackName: displayName(t.lead.owner),
+    })),
+    ...acctTasks.map((t) => ({
+      id: t.id, title: t.title, dueDate: t.dueDate,
+      parentType: "ACCOUNT" as const, parentId: t.accountId, parentTitle: t.account.name,
+      assigneeId: t.assigneeId, fallbackName: displayName(t.account.accountManager),
+    })),
+    // No parent: nothing to select a title from, and nowhere to navigate.
+    ...planEntries.map((p) => ({
+      id: p.id, title: p.title, dueDate: p.dueDate,
+      parentType: "NONE" as const, parentId: null, parentTitle: null,
+      assigneeId: p.assigneeId, fallbackName: displayName(p.owner),
+    })),
+  ];
+
+  // ONE user query for the whole list, after the merge -- never one per row.
+  const named = await withAssigneeNames(db, w.companyId, merged);
+  return named.sort((a, b) => {
+    if (!a.dueDate && !b.dueDate) return 0;
+    if (!a.dueDate) return 1;
+    if (!b.dueDate) return -1;
+    return a.dueDate.getTime() - b.dueDate.getTime();
+  });
+}
+
 /**
  * Cross-entity "my work": open tasks + recent meetings that are MINE.
- *  - Task / AccountTask: assigneeId = me, OR unassigned on a lead/account I own.
+ *  - Tasks: `getOpenWork(db, user, "me")` -- THE SHARED BUILDER the dashboard tile counts from.
+ *    The rule is no longer restated here; see openWorkWhere above.
  *  - Meetings: on a lead/account I own, or authored by me (capped at 20).
  * Ownership applies to every role (a team admin's "my work" is their own, not the team's).
  *
@@ -66,23 +278,9 @@ export async function getMyWork(db: PrismaClient, user: SessionUser): Promise<My
   const companyId = leadBase.companyId;
   const me = user.id;
 
-  const [leadTasks, acctTasks, leadMeetings, acctMeetings, planEntries] = await Promise.all([
-    db.task.findMany({
-      where: {
-        companyId, done: false, lead: leadBase,
-        OR: [{ assigneeId: me }, { assigneeId: null, lead: { ownerId: me } }],
-      },
-      include: { lead: { select: { title: true } } },
-      orderBy: { dueDate: "asc" },
-    }),
-    db.accountTask.findMany({
-      where: {
-        companyId, done: false, account: acctBase,
-        OR: [{ assigneeId: me }, { assigneeId: null, account: { accountManagerId: me } }],
-      },
-      include: { account: { select: { name: true } } },
-      orderBy: { dueDate: "asc" },
-    }),
+  const [tasks, leadMeetings, acctMeetings] = await Promise.all([
+    // ONE SHARED DEFINITION: the /work list is literally the rows the dashboard tile counts.
+    getOpenWork(db, user, "me"),
     db.activity.findMany({
       where: {
         companyId, kind: "MEETING", lead: leadBase,
@@ -101,46 +299,7 @@ export async function getMyWork(db: PrismaClient, user: SessionUser): Promise<My
       orderBy: { occurredAt: "desc" },
       take: 20,
     }),
-    // PLAN ENTRIES. PlanEntry carries companyId + teamId + ownerId -- exactly the three keys
-    // leadScopeWhere returns -- so the scope is usable DIRECTLY as a flat where on this table, and
-    // it inherits that function's PARTNER_VIEWER and ONBOARDING refusals unchanged.
-    //
-    // THE SCOPE IS NESTED UNDER `AND` AND THE `OR` SITS BESIDE IT THERE, never as a top-level key
-    // next to the spread scope: `{ ...leadBase, OR: [...] }` would FAIL OPEN and hand a MEMBER
-    // their whole team's planner (scope.ts:127-146). The two OR arms mirror the Task read above:
-    // assigned to me, or unassigned on something I own.
-    db.planEntry.findMany({
-      where: {
-        AND: [
-          leadBase,
-          { done: false },
-          { OR: [{ assigneeId: me }, { assigneeId: null, ownerId: me }] },
-        ],
-      },
-      orderBy: { dueDate: "asc" },
-    }),
   ]);
-
-  const tasks: WorkTask[] = [
-    ...leadTasks.map((t) => ({
-      id: t.id, title: t.title, dueDate: t.dueDate,
-      parentType: "LEAD" as const, parentId: t.leadId, parentTitle: t.lead.title,
-    })),
-    ...acctTasks.map((t) => ({
-      id: t.id, title: t.title, dueDate: t.dueDate,
-      parentType: "ACCOUNT" as const, parentId: t.accountId, parentTitle: t.account.name,
-    })),
-    // No include and no parent: nothing to select a title from, and nowhere to navigate.
-    ...planEntries.map((p) => ({
-      id: p.id, title: p.title, dueDate: p.dueDate,
-      parentType: "NONE" as const, parentId: null, parentTitle: null,
-    })),
-  ].sort((a, b) => {
-    if (!a.dueDate && !b.dueDate) return 0;
-    if (!a.dueDate) return 1;
-    if (!b.dueDate) return -1;
-    return a.dueDate.getTime() - b.dueDate.getTime();
-  });
 
   const meetings: WorkMeeting[] = [
     ...leadMeetings.map((a) => ({
@@ -195,22 +354,16 @@ export type PlannedItem = {
  * lower bound on the date here; the card groups them itself).
  */
 export async function getMyPlanned(db: PrismaClient, user: SessionUser): Promise<PlannedItem[]> {
-  const leadBase = leadScopeWhere(user);
-  const acctBase = accountScopeWhere(user);
-  const companyId = leadBase.companyId;
-  const me = user.id;
   // A row with no `startAt` is a plain to-do, not a planned block of time: it belongs in the Tasks
-  // card, and showing it here would mean rendering a time range that does not exist.
-  const timeboxed = { done: false, startAt: { not: null } };
+  // card, and showing it here would mean rendering a time range that does not exist. Everything
+  // else -- scope, the two ownership arms, `done: false` -- is openWorkWhere's, not restated here:
+  // this card IS getMyWork's rows restricted to `startAt != null`, and that is now true by
+  // construction rather than by two copies of the rule agreeing.
+  const w = openWorkWhere(user, "me", { startAt: { not: null } });
 
   const [leadRows, acctRows, planRows] = await Promise.all([
     db.task.findMany({
-      where: {
-        companyId,
-        lead: leadBase,
-        ...timeboxed,
-        OR: [{ assigneeId: me }, { assigneeId: null, lead: { ownerId: me } }],
-      },
+      where: w.task,
       select: {
         id: true, title: true, startAt: true, dueDate: true, leadId: true,
         lead: { select: { title: true, companyName: true } },
@@ -218,12 +371,7 @@ export async function getMyPlanned(db: PrismaClient, user: SessionUser): Promise
       orderBy: { startAt: "asc" },
     }),
     db.accountTask.findMany({
-      where: {
-        companyId,
-        account: acctBase,
-        ...timeboxed,
-        OR: [{ assigneeId: me }, { assigneeId: null, account: { accountManagerId: me } }],
-      },
+      where: w.accountTask,
       select: {
         id: true, title: true, startAt: true, dueDate: true, accountId: true,
         account: { select: { name: true } },
@@ -231,9 +379,7 @@ export async function getMyPlanned(db: PrismaClient, user: SessionUser): Promise
       orderBy: { startAt: "asc" },
     }),
     db.planEntry.findMany({
-      where: {
-        AND: [leadBase, timeboxed, { OR: [{ assigneeId: me }, { assigneeId: null, ownerId: me }] }],
-      },
+      where: w.planEntry,
       select: { id: true, title: true, startAt: true, dueDate: true },
       orderBy: { startAt: "asc" },
     }),
@@ -273,11 +419,6 @@ export type UpcomingMeeting = {
   // ownerName, so no consumer has to invent a placeholder of its own.
   ownerName: string;
 };
-
-// `name` is nullable and `email` is the fallback identity everywhere else in the app
-// (leads.ts listLeadCards uses the same expression).
-type NamedUser = { name: string | null; email: string | null } | null | undefined;
-const displayName = (u: NamedUser): string => u?.name ?? u?.email ?? "—";
 
 /**
  * The dashboard's "next meetings": open MEETING-kind planned items still in the future, across all
@@ -367,28 +508,12 @@ export async function getUpcomingMeetings(
     .slice(0, limit);
 
   // ASSIGNEE NAMES: ONE query for the WHOLE page, and only after the slice -- so the id list is at
-  // most `limit` long (5 by default), never an org-wide `IN`, and it is skipped entirely when no
-  // surviving row is delegated. `assigneeId` is a bare column on all three tables (no relation in
-  // the schema), which is why this cannot be a relation select like the owner above. Filtered by
-  // `companyId` as well as id: the assignees of in-scope rows are always in the row's own company
-  // (assertAssignable), so this can only ever narrow, and it cannot be used to read a name across
-  // a tenant boundary.
-  const assigneeIds = [...new Set(merged.map((r) => r.assigneeId).filter((x): x is string => !!x))];
-  const byId = new Map<string, string>();
-  if (assigneeIds.length > 0) {
-    const users = await db.user.findMany({
-      where: { companyId, id: { in: assigneeIds } },
-      select: { id: true, name: true, email: true },
-    });
-    for (const u of users) byId.set(u.id, displayName(u));
-  }
-
-  return merged.map(({ assigneeId, fallbackName, ...row }) => ({
-    ...row,
-    // An assignee we could not resolve (deactivated and moved out of the company, say) falls back
-    // to the record's owner rather than to a blank column.
-    ownerName: (assigneeId && byId.get(assigneeId)) || fallbackName,
-  }));
+  // most `limit` long (5 by default), never an org-wide `IN`. The batching, the company filter and
+  // the owner fallback all live in `withAssigneeNames` (top of this file), shared with getOpenWork
+  // so there is one implementation of "whose row is this" rather than two that can drift.
+  const named = await withAssigneeNames(db, companyId, merged);
+  // The field is called `ownerName` on this DTO and `assigneeName` on WorkTask; same value.
+  return named.map(({ assigneeName, ...row }) => ({ ...row, ownerName: assigneeName }));
 }
 
 /**

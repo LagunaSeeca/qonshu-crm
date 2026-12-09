@@ -12,17 +12,23 @@ import { Lock, User as UserIcon, Users } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { LIST_MINE_DEFAULT, mineParam } from "./_lib/mine";
 
 export const ALL_TEAMS = "all";
 
 export type CrmTeam = { id: string; name: string };
 
-export type CrmQuery = { q?: string; stageId?: string };
+export type CrmQuery = { q?: string; stageId?: string; status?: string };
 
-function href(pathname: string, teamId: string, mineOnly: boolean, extra: CrmQuery): string {
+function href(pathname: string, teamId: string, mineOnly: boolean, extra: CrmQuery, mineDefault: boolean): string {
   const sp = new URLSearchParams();
   if (teamId) sp.set("teamId", teamId);
-  if (!mineOnly) sp.set("mine", "0");
+  // The URL vocabulary the dashboard links emit: mine=1, status=open|won|lost|all, teamId=<id>|all.
+  // `mine` is written only when it differs from the surface's default (the list is OFF by default,
+  // the board ON), so a bare URL always means "that surface's default". Absent `status` means all.
+  const m = mineParam(mineOnly, mineDefault);
+  if (m) sp.set("mine", m);
+  if (extra.status && extra.status !== "all") sp.set("status", extra.status);
   if (extra.q) sp.set("q", extra.q);
   if (extra.stageId) sp.set("stageId", extra.stageId);
   const s = sp.toString();
@@ -38,6 +44,8 @@ export type TeamSwitcherProps = {
   /** The board has stages per team, so it cannot offer "All teams". */
   includeAll?: boolean;
   mineOnly: boolean;
+  /** The surface's default for `mine` (board ON, list OFF); decides when `?mine=` is written. */
+  mineDefault?: boolean;
   pathname: string;
   query?: CrmQuery;
 };
@@ -51,7 +59,7 @@ export type TeamSwitcherProps = {
  * answer, and on the list view it is the one that takes the longest to read.
  */
 export function CrmTeamSwitcher({
-  teams, value, myTeamId, includeAll = false, mineOnly, pathname, query = {},
+  teams, value, myTeamId, includeAll = false, mineOnly, mineDefault = LIST_MINE_DEFAULT, pathname, query = {},
 }: TeamSwitcherProps) {
   const router = useRouter();
   const label = (t: CrmTeam) => (t.id === myTeamId ? `${t.name} (my team)` : t.name);
@@ -66,7 +74,7 @@ export function CrmTeamSwitcher({
         items={items}
         value={value}
         onValueChange={(v) => {
-          if (v) router.push(href(pathname, v, mineOnly, query));
+          if (v) router.push(href(pathname, v, mineOnly, query, mineDefault));
         }}
       >
         <SelectTrigger id="crm-team-switcher" className="h-8 min-w-44 text-sm">
@@ -85,20 +93,19 @@ export function CrmTeamSwitcher({
 
 export type MineChipProps = {
   mineOnly: boolean;
+  /** The surface's default for `mine` (board ON, list OFF). */
+  mineDefault?: boolean;
   teamId: string;
   pathname: string;
   query?: CrmQuery;
 };
 
 /**
- * "Only mine", ON BY DEFAULT.
- *
- * This is not a convenience filter, it is what keeps the CRM usable after the read went
- * company-wide: unfiltered, a rep's own eight buildings sit somewhere inside every building the
- * company is working. Off, the chip says so in words ("Everyone's leads"), because a filter you
- * cannot tell is off is worse than no filter.
+ * "Only mine". The default is per surface (see crm-view.ts): the list is OFF unless `?mine=1`,
+ * the board ON unless `?mine=0`. The chip says which state it is in, in words, because a filter you cannot tell is
+ * on or off is worse than no filter.
  */
-export function MineChip({ mineOnly, teamId, pathname, query = {} }: MineChipProps) {
+export function MineChip({ mineOnly, mineDefault = LIST_MINE_DEFAULT, teamId, pathname, query = {} }: MineChipProps) {
   const router = useRouter();
   const Icon = mineOnly ? UserIcon : Users;
   return (
@@ -106,7 +113,7 @@ export function MineChip({ mineOnly, teamId, pathname, query = {} }: MineChipPro
       type="button"
       aria-pressed={mineOnly}
       title={mineOnly ? "Showing only your leads — click to see everyone's" : "Showing everyone's leads — click to see only yours"}
-      onClick={() => router.push(href(pathname, teamId, !mineOnly, query))}
+      onClick={() => router.push(href(pathname, teamId, !mineOnly, query, mineDefault))}
       className={cn(
         "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors duration-150",
         "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",

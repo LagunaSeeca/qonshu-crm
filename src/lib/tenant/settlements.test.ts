@@ -429,6 +429,44 @@ describe("settlements", () => {
     }
   });
 
+  it("collectingOnly lists QONSHU buildings that take online payments or are unanswered (null), never SELF or an explicit false", async () => {
+    const { c, acc, team, adminUser } = await setup("s-collecting");
+    const unanswered = await makeAccount(c, team, adminUser.id, "Null Tower", "s-coll-null");
+    const yes = await makeAccount(c, team, adminUser.id, "Yes Tower", "s-coll-yes");
+    const no = await makeAccount(c, team, adminUser.id, "No Tower", "s-coll-no");
+    const selfAcc = await makeAccount(c, team, adminUser.id, "Self Tower", "s-coll-self", "SELF");
+    await testPrisma.account.update({ where: { id: yes.id }, data: { takesOnlinePayments: true } });
+    await testPrisma.account.update({ where: { id: no.id }, data: { takesOnlinePayments: false } });
+    await testPrisma.account.update({ where: { id: acc.id }, data: { takesOnlinePayments: null } });
+
+    const s = await listCompanySettlements(testPrisma, adminUser, undefined, { collectingOnly: true });
+    const ids = s.rows.map((r) => r.accountId);
+    expect(ids).toContain(acc.id);
+    expect(ids).toContain(unanswered.id);
+    expect(ids).toContain(yes.id);
+    expect(ids).not.toContain(no.id);
+    expect(ids).not.toContain(selfAcc.id);
+    expect(s.rows.every((r) => r.collectionMode === "QONSHU")).toBe(true);
+    expect(s.totals.selfCollected).toBe(0);
+
+    // Composes with another filter without failing open to the whole scope.
+    const one = await listCompanySettlements(testPrisma, adminUser, undefined, { collectingOnly: true, accountId: no.id });
+    expect(one.rows).toEqual([]);
+  });
+
+  it("collectingOnly keeps a no-longer-collecting building visible, flagged historical, when it has a transfer in the period", async () => {
+    const { c, team, adminUser } = await setup("s-hist");
+    const switched = await makeAccount(c, team, adminUser.id, "Switched Tower", "s-hist-sw", "SELF");
+    const quiet = await makeAccount(c, team, adminUser.id, "Quiet Tower", "s-hist-q", "SELF");
+    await seedTransfer(c.id, switched.id, adminUser.id, 50, new Date());
+    const s = await listCompanySettlements(testPrisma, adminUser, undefined, { collectingOnly: true });
+    const row = s.rows.find((r) => r.accountId === switched.id);
+    expect(row?.historical).toBe(true);
+    expect(row?.transferred).toBe(50);
+    expect(s.rows.some((r) => r.accountId === quiet.id)).toBe(false);
+    expect(s.rows.filter((r) => r.accountId !== switched.id).every((r) => !r.historical)).toBe(true);
+  });
+
   it("selfCollected sums only the SELF rows whose upstream actually answered", async () => {
     const { c, acc, team, adminUser, partnerName } = await setup("s-self-sum");
     cardByPartner.set(partnerName, 100);

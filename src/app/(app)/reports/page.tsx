@@ -11,7 +11,7 @@ export default async function ReportsPage() {
   const user = await getSessionUser();
   if (!user) redirect("/login");
 
-  const period = resolvePeriod({ type: "MONTHLY" });
+  const period = resolvePeriod({ type: "MONTH" });
 
   const [accounts, report] = await Promise.all([
     listAccounts(prisma, user),
@@ -22,7 +22,7 @@ export default async function ReportsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Reports"
-        subtitle="Company-wide or per-partner performance, with CSV export"
+        subtitle="Company-wide or per-building performance, with CSV export"
       />
 
       <ReportView
