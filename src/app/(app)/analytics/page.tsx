@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth/session";
 import { prisma } from "@/db/client";
 import { getCompanyAnalytics } from "@/lib/tenant/company-analytics";
-import { listAccounts } from "@/lib/tenant/accounts";
+import { listAccountsForView } from "@/lib/tenant/accounts";
 import { resolvePeriod } from "@/lib/reports/period";
 import { Skeleton } from "@/components/ui/skeleton";
 import { OkrBoardSection } from "@/components/okr/OkrBoardSection";
@@ -17,10 +17,10 @@ export default async function AnalyticsPage() {
   const isPartner = user.role === "PARTNER_VIEWER";
 
   const [data, accounts] = await Promise.all([
-    getCompanyAnalytics(prisma, user, { from: period.from, to: period.to }),
+    getCompanyAnalytics(prisma, user, { from: period.from, to: period.to }, { readScope: true }),
     // Partner logins are locked to their own account server-side already — the filter is
     // hidden for them, so there's no need to fetch the full partner list.
-    isPartner ? Promise.resolve([]) : listAccounts(prisma, user),
+    isPartner ? Promise.resolve([]) : listAccountsForView(prisma, user),
   ]);
 
   return (

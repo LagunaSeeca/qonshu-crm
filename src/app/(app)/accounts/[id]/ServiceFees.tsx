@@ -19,6 +19,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatMoney } from "@/lib/money";
+import { useT } from "@/lib/i18n/client";
+import { monthName, type Locale, type MessageKey } from "@/lib/i18n/core";
+import { fmtBaku } from "@/lib/baku-time";
 
 type FeeStatus = "UNPAID" | "PAID";
 type FeeMethod = "CASH" | "BANK_TRANSFER" | "MANUAL";
@@ -51,29 +54,32 @@ type Props = {
   initialData?: FeesData;
 };
 
-const METHOD_LABELS: Record<string, string> = { CASH: "Cash", BANK_TRANSFER: "Bank account", MANUAL: "Manual" };
+const METHOD_LABELS: Record<string, MessageKey> = { CASH: "Cash", BANK_TRANSFER: "Bank account", MANUAL: "Manual" };
 
-function monthLabel(iso: string) {
+function monthLabel(iso: string, locale: Locale) {
   const d = new Date(iso);
+  if (locale === "az") return `${monthName(d.getUTCMonth(), locale)} ${d.getUTCFullYear()}`;
   return d.toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 }
 
 function StatusBadge({ status }: { status: FeeStatus }) {
+  const t = useT();
   if (status === "PAID") {
     return (
       <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50 dark:text-green-400 dark:border-green-700 dark:bg-green-950 font-medium">
-        PAID
+        {t.dyn("PAID")}
       </Badge>
     );
   }
   return (
     <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 font-medium">
-      UNPAID
+      {t.dyn("UNPAID")}
     </Badge>
   );
 }
 
 export function ServiceFees({ accountId, isAdmin = false, canPrice = false, initialRate = null, initialData }: Props) {
+  const t = useT();
   const router = useRouter();
 
   const [data, setData] = useState<FeesData | null>(initialData ?? null);
@@ -94,12 +100,12 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
     try {
       const res = await fetch(`/api/accounts/${accountId}/service-fees`);
       if (!res.ok) {
-        toast.error("Failed to load service fees.");
+        toast.error(t("Failed to load service fees."));
         return;
       }
       setData(await res.json());
     } catch {
-      toast.error("Failed to load service fees.");
+      toast.error(t("Failed to load service fees."));
     }
   }
 
@@ -118,24 +124,24 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
         body: JSON.stringify({ monthlyServiceFee: next }),
       });
       if (res.status === 403) {
-        toast.error("Only the owner (super admin) can set what a building is billed. Recording a payment is still allowed.");
+        toast.error(t("Only the owner (super admin) can set what a building is billed. Recording a payment is still allowed."));
         return;
       }
       if (res.status === 400) {
-        toast.error("Enter a positive amount with at most 2 decimals, e.g. 120 or 120.50.");
+        toast.error(t("Enter a positive amount with at most 2 decimals, e.g. 120 or 120.50."));
         return;
       }
       if (!res.ok) {
-        toast.error("Failed to save the monthly rate. Please try again.");
+        toast.error(t("Failed to save the monthly rate. Please try again."));
         return;
       }
       const saved = (await res.json()) as { monthlyServiceFee: string | null };
       setRate(saved.monthlyServiceFee);
       setRateDraft(saved.monthlyServiceFee ?? "");
-      toast.success(saved.monthlyServiceFee ? "Monthly rate saved." : "Monthly rate cleared.");
+      toast.success(saved.monthlyServiceFee ? t("Monthly rate saved.") : t("Monthly rate cleared."));
       router.refresh();
     } catch {
-      toast.error("Failed to save the monthly rate. Please try again.");
+      toast.error(t("Failed to save the monthly rate. Please try again."));
     } finally {
       setRateSaving(false);
     }
@@ -159,11 +165,11 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
         }),
       });
       if (!res.ok) {
-        if (res.status === 409) toast.error("A fee already exists for that building and month.");
-        else toast.error("Failed to add fee. Please try again.");
+        if (res.status === 409) toast.error(t("A fee already exists for that building and month."));
+        else toast.error(t("Failed to add fee. Please try again."));
         return;
       }
-      toast.success("Service fee added.");
+      toast.success(t("Service fee added."));
       setPeriodMonth("");
       setAmount("");
       setDueDate("");
@@ -171,7 +177,7 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
       await load();
       router.refresh();
     } catch {
-      toast.error("Failed to add fee. Please try again.");
+      toast.error(t("Failed to add fee. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -186,14 +192,14 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
         body: JSON.stringify({ action: "markPaid" }),
       });
       if (!res.ok) {
-        toast.error("Failed to mark fee as paid. Please try again.");
+        toast.error(t("Failed to mark fee as paid. Please try again."));
         return;
       }
-      toast.success("Marked as paid.");
+      toast.success(t("Marked as paid."));
       await load();
       router.refresh();
     } catch {
-      toast.error("Failed to mark fee as paid. Please try again.");
+      toast.error(t("Failed to mark fee as paid. Please try again."));
     } finally {
       setBusyId(null);
     }
@@ -208,14 +214,14 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
         body: JSON.stringify({ action: "markUnpaid" }),
       });
       if (!res.ok) {
-        toast.error("Failed to mark fee as unpaid. Please try again.");
+        toast.error(t("Failed to mark fee as unpaid. Please try again."));
         return;
       }
-      toast.success("Marked as unpaid.");
+      toast.success(t("Marked as unpaid."));
       await load();
       router.refresh();
     } catch {
-      toast.error("Failed to mark fee as unpaid. Please try again.");
+      toast.error(t("Failed to mark fee as unpaid. Please try again."));
     } finally {
       setBusyId(null);
     }
@@ -226,14 +232,14 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
     try {
       const res = await fetch(`/api/accounts/${accountId}/service-fees/${feeId}`, { method: "DELETE" });
       if (!res.ok) {
-        toast.error("Failed to delete fee. Please try again.");
+        toast.error(t("Failed to delete fee. Please try again."));
         return;
       }
-      toast.success("Fee deleted.");
+      toast.success(t("Fee deleted."));
       await load();
       router.refresh();
     } catch {
-      toast.error("Failed to delete fee. Please try again.");
+      toast.error(t("Failed to delete fee. Please try again."));
     } finally {
       setBusyId(null);
     }
@@ -245,7 +251,7 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
     <div className="space-y-6">
       {/* Totals tiles */}
       {!data ? (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4" aria-busy="true" aria-label="Loading service fees">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4" aria-busy="true" aria-label={t("Loading service fees")}>
           <Skeleton className="h-20 rounded-xl" />
           <Skeleton className="h-20 rounded-xl" />
           <Skeleton className="h-20 rounded-xl" />
@@ -254,29 +260,29 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card size="sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground">Billed</CardTitle>
+            <CardTitle className="text-xs font-medium text-muted-foreground">{t("Billed")}</CardTitle>
             <ReceiptText className="size-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl font-bold tabular-nums">{formatMoney(data?.totalBilled ?? 0)}</div>
+            <div className="text-xl font-bold tabular-nums">{formatMoney(data?.totalBilled ?? 0, { locale: t.locale })}</div>
           </CardContent>
         </Card>
         <Card size="sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground">Paid</CardTitle>
+            <CardTitle className="text-xs font-medium text-muted-foreground">{t("Paid")}</CardTitle>
             <CheckCircle2 className="size-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl font-bold tabular-nums">{formatMoney(data?.totalPaid ?? 0)}</div>
+            <div className="text-xl font-bold tabular-nums">{formatMoney(data?.totalPaid ?? 0, { locale: t.locale })}</div>
           </CardContent>
         </Card>
         <Card size="sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground">Outstanding</CardTitle>
+            <CardTitle className="text-xs font-medium text-muted-foreground">{t("Outstanding")}</CardTitle>
             <Circle className="size-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold tabular-nums text-foreground">{formatMoney(data?.totalOutstanding ?? 0)}</div>
+            <div className="text-2xl font-bold tabular-nums text-foreground">{formatMoney(data?.totalOutstanding ?? 0, { locale: t.locale })}</div>
           </CardContent>
         </Card>
       </div>
@@ -286,13 +292,13 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
       {canPrice && (
         <Card>
           <CardHeader className="border-b border-border pb-4">
-            <CardTitle className="text-base font-semibold">Monthly service fee</CardTitle>
+            <CardTitle className="text-base font-semibold">{t("Monthly service fee")}</CardTitle>
           </CardHeader>
           <CardContent className="pt-4 space-y-3">
             <p className="text-sm text-muted-foreground">
               {rate === null
-                ? "No rate set. This building is not billed automatically."
-                : `Currently ${formatMoney(Number(rate), { decimals: 2 })} per month.`}
+                ? t("No rate set. This building is not billed automatically.")
+                : t("Currently {amount} per month.", { amount: formatMoney(Number(rate), { decimals: 2, locale: t.locale }) })}
             </p>
             <form
               onSubmit={(e) => {
@@ -303,28 +309,28 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
               className="flex flex-wrap items-end gap-3"
             >
               <div className="space-y-1.5">
-                <Label htmlFor="monthlyRate">Rate per month</Label>
+                <Label htmlFor="monthlyRate">{t("Rate per month")}</Label>
                 <Input
                   id="monthlyRate"
                   type="text"
                   inputMode="decimal"
-                  placeholder="e.g. 120.50"
+                  placeholder={t("e.g. 120.50")}
                   value={rateDraft}
                   onChange={(e) => setRateDraft(e.target.value)}
                   className="w-40 tabular-nums"
                 />
               </div>
               <Button type="submit" size="sm" disabled={rateSaving || !rateDraft.trim() || rateDraft.trim() === rate}>
-                {rateSaving ? "Saving…" : "Save rate"}
+                {rateSaving ? t("Saving…") : t("Save rate")}
               </Button>
               {rate !== null && (
                 <Button type="button" size="sm" variant="outline" disabled={rateSaving} onClick={() => void saveRate(null)}>
-                  Clear rate
+                  {t("Clear rate")}
                 </Button>
               )}
             </form>
             <p className="text-xs text-muted-foreground">
-              Changing the rate affects future months only. Fees already generated keep their amount.
+              {t("Changing the rate affects future months only. Fees already generated keep their amount.")}
             </p>
           </CardContent>
         </Card>
@@ -334,13 +340,13 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
       {canPrice && (
         <Card>
           <CardHeader className="border-b border-border pb-4">
-            <CardTitle className="text-base font-semibold">Add Service Fee</CardTitle>
+            <CardTitle className="text-base font-semibold">{t("Add Service Fee")}</CardTitle>
           </CardHeader>
           <CardContent className="pt-4">
             <form onSubmit={handleAddFee} className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <Label htmlFor="feeMonth">Month <span className="text-destructive">*</span></Label>
+                  <Label htmlFor="feeMonth">{t("Month")} <span className="text-destructive">*</span></Label>
                   <Input
                     id="feeMonth"
                     type="month"
@@ -350,7 +356,7 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="feeAmount">Amount <span className="text-destructive">*</span></Label>
+                  <Label htmlFor="feeAmount">{t("Amount")} <span className="text-destructive">*</span></Label>
                   <Input
                     id="feeAmount"
                     type="number"
@@ -366,7 +372,7 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <Label htmlFor="feeDue">Due date</Label>
+                  <Label htmlFor="feeDue">{t("Due date")}</Label>
                   <Input
                     id="feeDue"
                     type="date"
@@ -375,10 +381,10 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="feeNote">Note</Label>
+                  <Label htmlFor="feeNote">{t("Note")}</Label>
                   <Input
                     id="feeNote"
-                    placeholder="Optional note…"
+                    placeholder={t("Optional note…")}
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
                   />
@@ -386,7 +392,7 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
               </div>
 
               <Button type="submit" size="sm" disabled={saving}>
-                {saving ? "Adding…" : "Add fee"}
+                {saving ? t("Adding…") : t("Add fee")}
               </Button>
             </form>
           </CardContent>
@@ -396,43 +402,43 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
       {/* Fee table */}
       <Card>
         <CardHeader className="border-b border-border pb-4">
-          <CardTitle className="text-base font-semibold">Fees</CardTitle>
+          <CardTitle className="text-base font-semibold">{t("Fees")}</CardTitle>
         </CardHeader>
         <CardContent className="pt-4">
           {!data ? (
-            <Skeleton className="h-32 rounded-lg" aria-busy="true" aria-label="Loading fees" />
+            <Skeleton className="h-32 rounded-lg" aria-busy="true" aria-label={t("Loading fees")} />
           ) : fees.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
               <ReceiptText className="size-8 mb-2 opacity-40" />
-              <p className="text-sm">No service fees yet</p>
+              <p className="text-sm">{t("No service fees yet")}</p>
             </div>
           ) : (
             <div className="rounded-lg border border-border overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
-                    <TableHead className="font-semibold text-foreground">Period</TableHead>
-                    <TableHead className="text-right font-semibold text-foreground">Amount</TableHead>
-                    <TableHead className="font-semibold text-foreground">Due date</TableHead>
-                    <TableHead className="font-semibold text-foreground">Status</TableHead>
-                    <TableHead className="font-semibold text-foreground">Method</TableHead>
-                    <TableHead className="font-semibold text-foreground">Note</TableHead>
+                    <TableHead className="font-semibold text-foreground">{t("Period")}</TableHead>
+                    <TableHead className="text-right font-semibold text-foreground">{t("Amount")}</TableHead>
+                    <TableHead className="font-semibold text-foreground">{t("Due date")}</TableHead>
+                    <TableHead className="font-semibold text-foreground">{t("Status")}</TableHead>
+                    <TableHead className="font-semibold text-foreground">{t("Method")}</TableHead>
+                    <TableHead className="font-semibold text-foreground">{t("Note")}</TableHead>
                     {isAdmin && <TableHead className="w-40" />}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {fees.map((fee) => (
                     <TableRow key={fee.id}>
-                      <TableCell className="text-foreground font-medium">{monthLabel(fee.periodMonth)}</TableCell>
-                      <TableCell className="text-right tabular-nums font-medium">{formatMoney(fee.amount)}</TableCell>
+                      <TableCell className="text-foreground font-medium">{monthLabel(fee.periodMonth, t.locale)}</TableCell>
+                      <TableCell className="text-right tabular-nums font-medium">{formatMoney(fee.amount, { locale: t.locale })}</TableCell>
                       <TableCell className="text-muted-foreground">
-                        {fee.dueDate ? new Date(fee.dueDate).toLocaleDateString() : "—"}
+                        {fee.dueDate ? fmtBaku(fee.dueDate, "date", t.locale) : "—"}
                       </TableCell>
                       <TableCell>
                         <StatusBadge status={fee.status} />
                       </TableCell>
                       <TableCell className="text-muted-foreground">
-                        {fee.method ? METHOD_LABELS[fee.method] : "—"}
+                        {fee.method ? t(METHOD_LABELS[fee.method]) : "—"}
                       </TableCell>
                       <TableCell className="text-foreground">{fee.note ?? "—"}</TableCell>
                       {isAdmin && (
@@ -447,7 +453,7 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
                                 onClick={() => handleMarkPaid(fee.id)}
                                 className="h-6 px-2 text-xs"
                               >
-                                Mark paid
+                                {t("Mark paid")}
                               </Button>
                             ) : (
                               <Button
@@ -458,14 +464,14 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
                                 onClick={() => handleMarkUnpaid(fee.id)}
                                 className="h-6 px-2 text-xs"
                               >
-                                Mark unpaid
+                                {t("Mark unpaid")}
                               </Button>
                             )}
                             <Button
                               type="button"
                               size="icon"
                               variant="ghost"
-                              aria-label="Delete fee"
+                              aria-label={t("Delete fee")}
                               disabled={busyId === fee.id}
                               onClick={() => handleDelete(fee.id)}
                               className="size-7 text-muted-foreground hover:text-destructive"

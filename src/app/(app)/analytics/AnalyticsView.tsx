@@ -38,6 +38,8 @@ import type { PeriodKey } from "@/lib/reports/period";
 import { PeriodControl, INVALID_RANGE_MESSAGE } from "@/components/PeriodControl";
 import { CATEGORY_LABELS, CATEGORY_ORDER, CATEGORY_COLORS } from "@/lib/analytics/categories";
 import { formatMoney } from "@/lib/money";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/core";
 
 // Usage figures every caller with view_usage_analytics gets.
 export type TotalsUsage = {
@@ -138,7 +140,7 @@ function buildQuery(period: PeriodKey, from: string, to: string, accountId: stri
 
 // Human labels for why an account was left out of the aggregate. Kept generic and
 // secret-free — they never echo a key or a URL.
-const SKIP_REASON_LABELS: Record<string, string> = {
+const SKIP_REASON_LABELS: Record<string, MessageKey> = {
   not_configured: "Not connected",
   // Another account already covers this partner; counting both would double every total.
   duplicate_partner: "Duplicate partner",
@@ -159,6 +161,7 @@ function AccountStatusSummary({
   contributed: number;
   skipped: number;
 }) {
+  const t = useT();
   const total = contributed + skipped;
   const skippedRows = statuses.filter((s) => s.status === "skipped");
   return (
@@ -166,8 +169,8 @@ function AccountStatusSummary({
       <p className="text-sm text-foreground">
         <span className="font-semibold tabular-nums">{contributed}</span>
         <span className="text-muted-foreground">
-          {" "}of {total} building{total === 1 ? "" : "s"} contributed live data
-          {skipped > 0 ? ` · ${skipped} skipped` : ""}
+          {" "}{t.n(total, "of {count} building contributed live data", "of {count} buildings contributed live data")}
+          {skipped > 0 ? ` · ${t("{count} skipped", { count: skipped })}` : ""}
         </span>
       </p>
       {skippedRows.length > 0 && (
@@ -176,7 +179,7 @@ function AccountStatusSummary({
             <li key={s.accountId} className="flex items-center gap-1.5">
               <span className="size-1.5 rounded-full bg-amber-500 shrink-0" aria-hidden="true" />
               <span className="text-foreground">{s.accountName}</span>
-              <span className="text-muted-foreground">— {SKIP_REASON_LABELS[s.reason ?? "error"]}</span>
+              <span className="text-muted-foreground">— {t(SKIP_REASON_LABELS[s.reason ?? "error"])}</span>
             </li>
           ))}
         </ul>
@@ -192,10 +195,11 @@ function BreakdownRows({
   kind: "method" | "category";
   rows: { key: string; amount: number }[];
 }) {
+  const t = useT();
   if (rows.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
-        <p className="text-sm">No data for this range</p>
+        <p className="text-sm">{t("No data for this range")}</p>
       </div>
     );
   }
@@ -210,13 +214,13 @@ function BreakdownRows({
           <li key={r.key} className="flex items-center gap-3 text-sm">
             <span className="w-28 sm:w-32 shrink-0 flex items-center gap-1.5 text-foreground truncate">
               <span className={`size-2.5 rounded-full shrink-0 ${color.dot}`} aria-hidden="true" />
-              {labels[r.key] ?? r.key}
+              {t.dyn(labels[r.key] ?? r.key)}
             </span>
             <div className="flex-1 h-2 rounded-full bg-muted overflow-hidden">
               <div className={`h-full rounded-full ${color.bar}`} style={{ width: `${pct}%` }} />
             </div>
             <span className="w-20 shrink-0 text-right tabular-nums text-muted-foreground">
-              {formatMoney(r.amount)}
+              {formatMoney(r.amount, { locale: t.locale })}
             </span>
           </li>
         );
@@ -226,10 +230,11 @@ function BreakdownRows({
 }
 
 function PartnerBars({ rows }: { rows: PartnerRow[] }) {
+  const t = useT();
   if (rows.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
-        <p className="text-sm">No data for this range</p>
+        <p className="text-sm">{t("No data for this range")}</p>
       </div>
     );
   }
@@ -245,7 +250,7 @@ function PartnerBars({ rows }: { rows: PartnerRow[] }) {
               <div className="h-full rounded-full bg-sky-600" style={{ width: `${pct}%` }} />
             </div>
             <span className="w-24 shrink-0 text-right tabular-nums text-muted-foreground">
-              {formatMoney(r.paymentsAmount)}
+              {formatMoney(r.paymentsAmount, { locale: t.locale })}
             </span>
           </li>
         );
@@ -286,6 +291,7 @@ function KpiTile({
 }
 
 export function AnalyticsView({ initialData, initialPeriod, accounts = [], showCompanyFilter = false, isPartner = false }: Props) {
+  const t = useT();
   const [data, setData] = useState<CompanyAnalyticsData>(initialData);
   const [period, setPeriod] = useState<PeriodKey>(initialPeriod);
   const [customFrom, setCustomFrom] = useState("");
@@ -305,13 +311,13 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
         return;
       }
       if (!res.ok) {
-        toast.error("Failed to load analytics.");
+        toast.error(t("Failed to load analytics."));
         return;
       }
       setRangeError(null);
       setData(await res.json());
     } catch {
-      toast.error("Failed to load analytics.");
+      toast.error(t("Failed to load analytics."));
     } finally {
       setLoading(false);
     }
@@ -339,17 +345,17 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
     void load(period, customFrom, customTo, val);
   }
 
-  const t = data.totals;
+  const tot = data.totals;
   // Narrow once: money sections render only inside `money`; the money-free payload has no such keys.
   const money = "byMethod" in data ? data : null;
   const accountItems: Record<string, string> = {
-    ALL: "All companies",
+    ALL: t("All companies"),
     ...Object.fromEntries(accounts.map((a) => [a.id, a.name])),
   };
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Analytics" subtitle="Across all buildings" />
+      <PageHeader title={t("Analytics")} subtitle={t("Across all buildings")} />
 
       {/* Period selector */}
       <div className="flex flex-wrap items-center gap-3">
@@ -370,7 +376,7 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="ALL">All companies</SelectItem>
+              <SelectItem value="ALL">{t("All companies")}</SelectItem>
               {accounts.map((a) => (
                 <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
               ))}
@@ -389,60 +395,60 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
         skipped={data.skipped}
       />
       {/* KPI tiles */}
-      <KpiGroup title="Buildings" cols={money ? 4 : 3}>
-        <KpiTile label="Buildings" value={t.accounts.toLocaleString()} icon={Building2} />
+      <KpiGroup title={t("Buildings")} cols={money ? 4 : 3}>
+        <KpiTile label={t("Buildings")} value={t.num(tot.accounts)} icon={Building2} />
         <KpiTile
-          label="App Users (active/total)"
-          value={`${t.activeUsers.toLocaleString()}/${t.appUsers.toLocaleString()}`}
+          label={t("App Users (active/total)")}
+          value={`${t.num(tot.activeUsers)}/${t.num(tot.appUsers)}`}
           icon={Users}
         />
-        <KpiTile label="Users Engaged" value={t.engagedUsers.toLocaleString()} icon={UserCheck} />
-        {money && <KpiTile label="Total Debt" value={formatMoney(money.totals.totalDebt)} icon={Wallet} />}
+        <KpiTile label={t("Users Engaged")} value={t.num(tot.engagedUsers)} icon={UserCheck} />
+        {money && <KpiTile label={t("Total Debt")} value={formatMoney(money.totals.totalDebt, { locale: t.locale })} icon={Wallet} />}
       </KpiGroup>
 
       <Card>
         <CardHeader className="border-b border-border pb-4">
           <CardTitle className="text-base font-semibold flex items-center gap-2">
             <Smartphone className="size-4 text-muted-foreground" />
-            Installs &amp; Activation
+            {t("Installs & Activation")}
           </CardTitle>
         </CardHeader>
         <CardContent className="pt-4">
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
             <div className="flex flex-col gap-1.5 rounded-lg border border-border p-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-muted-foreground">Total Installs</span>
+                <span className="text-xs font-medium text-muted-foreground">{t("Total Installs")}</span>
                 <Smartphone className="size-4 text-muted-foreground" />
               </div>
-              <div className="text-xl font-bold tabular-nums">{t.installs.toLocaleString()}</div>
+              <div className="text-xl font-bold tabular-nums">{t.num(tot.installs)}</div>
             </div>
             <div className="flex flex-col gap-1.5 rounded-lg border border-border p-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-muted-foreground">iOS</span>
                 <Apple className="size-4 text-muted-foreground" />
               </div>
-              <div className="text-xl font-bold tabular-nums">{t.iosInstalls.toLocaleString()}</div>
+              <div className="text-xl font-bold tabular-nums">{t.num(tot.iosInstalls)}</div>
             </div>
             <div className="flex flex-col gap-1.5 rounded-lg border border-border p-3">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-muted-foreground">Android</span>
                 <Bot className="size-4 text-muted-foreground" />
               </div>
-              <div className="text-xl font-bold tabular-nums">{t.androidInstalls.toLocaleString()}</div>
+              <div className="text-xl font-bold tabular-nums">{t.num(tot.androidInstalls)}</div>
             </div>
             <div className="flex flex-col gap-1.5 rounded-lg border border-border p-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-muted-foreground">Logged-in Users</span>
+                <span className="text-xs font-medium text-muted-foreground">{t("Logged-in Users")}</span>
                 <UserCheck className="size-4 text-muted-foreground" />
               </div>
-              <div className="text-xl font-bold tabular-nums">{t.loggedInUsers.toLocaleString()}</div>
+              <div className="text-xl font-bold tabular-nums">{t.num(tot.loggedInUsers)}</div>
             </div>
             <div className="flex flex-col gap-1.5 rounded-lg border border-border p-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-muted-foreground">Activation Rate</span>
+                <span className="text-xs font-medium text-muted-foreground">{t("Activation Rate")}</span>
                 <Percent className="size-4 text-muted-foreground" />
               </div>
-              <div className="text-xl font-bold tabular-nums">{t.activationRate}%</div>
+              <div className="text-xl font-bold tabular-nums">{tot.activationRate}%</div>
             </div>
           </div>
         </CardContent>
@@ -450,17 +456,17 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
 
       {money && (
         <>
-      <KpiGroup title="Payments">
-        <KpiTile label="Payments" value={money.totals.paymentsCount.toLocaleString()} icon={Receipt} />
-        <KpiTile label="Payments Amount" value={formatMoney(money.totals.paymentsAmount)} icon={DollarSign} />
-        <KpiTile label="Utility Amount" value={formatMoney(money.totals.utilityAmount)} icon={Zap} />
+      <KpiGroup title={t("Payments")}>
+        <KpiTile label={t("Payments")} value={t.num(money.totals.paymentsCount)} icon={Receipt} />
+        <KpiTile label={t("Payments Amount")} value={formatMoney(money.totals.paymentsAmount, { locale: t.locale })} icon={DollarSign} />
+        <KpiTile label={t("Utility Amount")} value={formatMoney(money.totals.utilityAmount, { locale: t.locale })} icon={Zap} />
       </KpiGroup>
 
       {/* Breakdowns */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card>
           <CardHeader className="border-b border-border pb-4">
-            <CardTitle className="text-base font-semibold">By Payment Method</CardTitle>
+            <CardTitle className="text-base font-semibold">{t("By Payment Method")}</CardTitle>
           </CardHeader>
           <CardContent className="pt-4">
             <BreakdownRows
@@ -471,7 +477,7 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
         </Card>
         <Card>
           <CardHeader className="border-b border-border pb-4">
-            <CardTitle className="text-base font-semibold">By Category</CardTitle>
+            <CardTitle className="text-base font-semibold">{t("By Category")}</CardTitle>
           </CardHeader>
           <CardContent className="pt-4">
             <BreakdownRows
@@ -487,7 +493,7 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
         <CardHeader className="border-b border-border pb-4">
           <CardTitle className="text-base font-semibold flex items-center gap-2">
             <BarChart3 className="size-4 text-muted-foreground" />
-            Payments by Building
+            {t("Payments by Building")}
           </CardTitle>
         </CardHeader>
         <CardContent className="pt-4">
@@ -500,27 +506,27 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
       {/* Per-partner table */}
       <Card>
         <CardHeader className="border-b border-border pb-4">
-          <CardTitle className="text-base font-semibold">Buildings</CardTitle>
+          <CardTitle className="text-base font-semibold">{t("Buildings")}</CardTitle>
         </CardHeader>
         <CardContent className="pt-4">
           {data.partners.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
               <Building2 className="size-8 mb-2 opacity-40" />
-              <p className="text-sm">No buildings yet</p>
+              <p className="text-sm">{t("No buildings yet")}</p>
             </div>
           ) : (
             <div className="rounded-lg border border-border overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
-                    <TableHead className="font-semibold text-foreground">Building</TableHead>
-                    <TableHead className="text-right font-semibold text-foreground">App Users</TableHead>
-                    <TableHead className="text-right font-semibold text-foreground">Installs</TableHead>
-                    <TableHead className="text-right font-semibold text-foreground">Engaged Users</TableHead>
+                    <TableHead className="font-semibold text-foreground">{t("Building")}</TableHead>
+                    <TableHead className="text-right font-semibold text-foreground">{t("App Users")}</TableHead>
+                    <TableHead className="text-right font-semibold text-foreground">{t("Installs")}</TableHead>
+                    <TableHead className="text-right font-semibold text-foreground">{t("Engaged Users")}</TableHead>
                     {money && (
                       <>
-                        <TableHead className="text-right font-semibold text-foreground">Payments</TableHead>
-                        <TableHead className="text-right font-semibold text-foreground">Payments Amount</TableHead>
+                        <TableHead className="text-right font-semibold text-foreground">{t("Payments")}</TableHead>
+                        <TableHead className="text-right font-semibold text-foreground">{t("Payments Amount")}</TableHead>
                       </>
                     )}
                   </TableRow>
@@ -537,14 +543,14 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
                           </Link>
                         )}
                       </TableCell>
-                      <TableCell className="text-right tabular-nums">{p.appUsers.toLocaleString()}</TableCell>
-                      <TableCell className="text-right tabular-nums">{p.installs.toLocaleString()}</TableCell>
-                      <TableCell className="text-right tabular-nums">{p.engagedUsers.toLocaleString()}</TableCell>
+                      <TableCell className="text-right tabular-nums">{t.num(p.appUsers)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{t.num(p.installs)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{t.num(p.engagedUsers)}</TableCell>
                       {money && "paymentsAmount" in p && (
                         <>
-                          <TableCell className="text-right tabular-nums">{p.paymentsCount.toLocaleString()}</TableCell>
+                          <TableCell className="text-right tabular-nums">{t.num(p.paymentsCount)}</TableCell>
                           <TableCell className="text-right tabular-nums font-medium">
-                            {formatMoney(p.paymentsAmount)}
+                            {formatMoney(p.paymentsAmount, { locale: t.locale })}
                           </TableCell>
                         </>
                       )}

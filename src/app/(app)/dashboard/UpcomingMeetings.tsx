@@ -4,6 +4,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { BAKU_TIME_ZONE, bakuToday, fmtBaku } from "@/lib/baku-time";
+import { useT } from "@/lib/i18n/client";
+import { dayName, monthName, type Translator } from "@/lib/i18n/core";
 import { cn } from "@/lib/utils";
 
 /**
@@ -37,15 +39,22 @@ export type UpcomingMeetingsData = {
 const MAX_ROWS = 6;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function dayLabel(key: string, instant: Date, now: Date) {
-  const long = new Intl.DateTimeFormat("en-GB", {
-    timeZone: BAKU_TIME_ZONE,
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-  }).format(instant);
-  if (key === bakuToday(now)) return `Today · ${long}`;
-  if (key === bakuToday(new Date(now.getTime() + DAY_MS))) return `Tomorrow · ${long}`;
+function dayLabel(key: string, instant: Date, now: Date, t: Translator) {
+  let long: string;
+  if (t.locale === "az") {
+    // Baku-local calendar date, spelled out: Intl's Azerbaijani data is not shipped everywhere.
+    const d = new Date(`${key}T00:00:00Z`);
+    long = `${dayName(d.getUTCDay(), t.locale, "short")}, ${d.getUTCDate()} ${monthName(d.getUTCMonth(), t.locale, "short")}`;
+  } else {
+    long = new Intl.DateTimeFormat("en-GB", {
+      timeZone: BAKU_TIME_ZONE,
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+    }).format(instant);
+  }
+  if (key === bakuToday(now)) return `${t("Today")} · ${long}`;
+  if (key === bakuToday(new Date(now.getTime() + DAY_MS))) return `${t("Tomorrow")} · ${long}`;
   return long;
 }
 
@@ -59,18 +68,19 @@ function windowLabel(m: UpcomingMeetingRow) {
 }
 
 function PanelShell({ children, subtitle = true }: { children: React.ReactNode; subtitle?: boolean }) {
+  const t = useT();
   return (
-    <section aria-label="Upcoming meetings">
+    <section aria-label={t("Upcoming meetings")}>
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
           <CardTitle className="flex items-center gap-2 text-sm font-semibold">
             <CalendarClock className="size-4 text-muted-foreground" aria-hidden />
-            Upcoming meetings
+            {t("Upcoming meetings")}
           </CardTitle>
           <div className="flex items-center gap-3 text-xs text-muted-foreground">
-            {subtitle && <span>Next 7 days · Baku time</span>}
+            {subtitle && <span>{t("Next 7 days · Baku time")}</span>}
             <Link href="/work" className="font-medium text-foreground underline-offset-4 hover:underline">
-              View all in My Work
+              {t("View all in My Work")}
             </Link>
           </div>
         </CardHeader>
@@ -81,15 +91,16 @@ function PanelShell({ children, subtitle = true }: { children: React.ReactNode; 
 }
 
 export function UpcomingMeetings({ data }: { data: UpcomingMeetingsData }) {
+  const t = useT();
   const { meetings, overdue, hasLeads, showOwner, failed, now } = data;
 
   if (failed) {
     return (
       <PanelShell subtitle={false}>
         <p className="text-sm text-muted-foreground">
-          Couldn&apos;t load upcoming meetings.{" "}
+          {t("Couldn't load upcoming meetings.")}{" "}
           <Link href="/dashboard" className="font-medium text-foreground underline underline-offset-4">
-            Retry
+            {t("Retry")}
           </Link>
         </p>
       </PanelShell>
@@ -106,7 +117,7 @@ export function UpcomingMeetings({ data }: { data: UpcomingMeetingsData }) {
           <AlertTriangle aria-hidden />
           {/* "meetings", said out loud: this counts overdue MEETINGS only, not the overdue-tasks
               KPI beside it, and the two numbers differ. */}
-          {overdue} overdue {overdue === 1 ? "meeting" : "meetings"}
+          {t.n(overdue, "{count} overdue meeting", "{count} overdue meetings")}
         </Badge>
       </Link>
     ) : null;
@@ -117,22 +128,22 @@ export function UpcomingMeetings({ data }: { data: UpcomingMeetingsData }) {
         {overdueLine}
         <div className="flex flex-col items-center gap-2 py-6 text-center">
           <CalendarClock className="size-8 opacity-40" aria-hidden />
-          <p className="text-sm font-medium">No meetings in the next 7 days</p>
+          <p className="text-sm font-medium">{t("No meetings in the next 7 days")}</p>
           <p className="max-w-sm text-sm text-muted-foreground">
-            Plan a meeting from a lead or a building, and it will show here for you and your team.
+            {t("Plan a meeting from a lead or a building, and it will show here for you and your team.")}
           </p>
           <div className="mt-2 flex items-center gap-2">
             {hasLeads ? (
               <Link href="/work?plan=1" className={buttonVariants({ size: "sm" })}>
-                Plan a meeting
+                {t("Plan a meeting")}
               </Link>
             ) : (
               <Link href="/crm/list#new" className={buttonVariants({ size: "sm" })}>
-                Add your first lead
+                {t("Add your first lead")}
               </Link>
             )}
             <Link href="/crm" className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "text-muted-foreground")}>
-              Open CRM
+              {t("Open CRM")}
             </Link>
           </div>
         </div>
@@ -148,7 +159,7 @@ export function UpcomingMeetings({ data }: { data: UpcomingMeetingsData }) {
     const key = bakuToday(instant);
     let g = groups[groups.length - 1];
     if (!g || g.key !== key) {
-      g = { key, label: dayLabel(key, instant, now), rows: [] };
+      g = { key, label: dayLabel(key, instant, now, t), rows: [] };
       groups.push(g);
     }
     g.rows.push(m);
@@ -176,8 +187,7 @@ export function UpcomingMeetings({ data }: { data: UpcomingMeetingsData }) {
                     <span className="w-24 shrink-0 tabular-nums text-muted-foreground">{showTime ? time : ""}</span>
                     <span className="min-w-0 flex-1 truncate font-medium">{m.title}</span>
                     <span className="hidden min-w-0 max-w-[12rem] shrink-0 truncate text-muted-foreground sm:block">
-                      {m.parentType === "LEAD" ? "Lead: " : ""}
-                      {m.parentTitle ?? ""}
+                      {m.parentType === "LEAD" ? t("Lead: {title}", { title: m.parentTitle ?? "" }) : (m.parentTitle ?? "")}
                     </span>
                     {showOwner && m.ownerName && (
                       <span className="hidden w-28 shrink-0 truncate text-muted-foreground md:block">{m.ownerName}</span>
@@ -206,7 +216,7 @@ export function UpcomingMeetings({ data }: { data: UpcomingMeetingsData }) {
       </div>
       {more > 0 && (
         <Link href="/work" className="mt-3 inline-block text-xs font-medium text-muted-foreground underline-offset-4 hover:underline">
-          + {more} more this week
+          {t("+ {more} more this week", { more })}
         </Link>
       )}
     </PanelShell>

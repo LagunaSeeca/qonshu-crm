@@ -2,13 +2,15 @@ import { redirect, notFound } from "next/navigation";
 import { getSessionUser } from "@/lib/auth/session";
 import { prisma } from "@/db/client";
 import { isAdmin } from "@/lib/auth/guards";
-import { getLead } from "@/lib/tenant/leads";
+import { getLead, getLeadForView, listLeadAssignees } from "@/lib/tenant/leads";
+import { canManageLeadAssignees, listLeadAssigneeCandidates } from "@/lib/tenant/lead-assignments";
 import { listStages } from "@/lib/tenant/stages";
 import { listActivities } from "@/lib/tenant/activities";
 import { listTasks } from "@/lib/tenant/tasks";
 import { listAttachments } from "@/lib/tenant/attachments";
 import { loadOwnerOptions, loadTeams } from "../../_lib/pickers";
 import { LeadDetail } from "./LeadDetail";
+import { LeadReadOnly } from "./LeadReadOnly";
 
 export default async function LeadDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await getSessionUser();
@@ -16,12 +18,18 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
 
   const { id } = await params;
 
+  // Everyone sees the full CRM list, so everyone may OPEN a lead. Only a viewer inside the write
+  // scope gets the editable page; a colleague's lead is a plain read-only card (no child records).
+  const view = await getLeadForView(prisma, user, id);
+  if (!view) notFound();
+  if (!view.canEdit) return <LeadReadOnly lead={view} />;
+
   const lead = await getLead(prisma, user, id);
   if (!lead) notFound();
 
   const admin = isAdmin(user);
   const teams = await loadTeams(user);
-  const [stages, activities, tasks, attachments, owners] = await Promise.all([
+  const [stages, activities, tasks, attachments, owners, assignees, candidates] = await Promise.all([
     // The LEAD's own team pipeline: the only stages it may move between, and what makes the stage
     // picker correct for the owner (who has no team of their own).
     listStages(prisma, { companyId: lead.companyId, teamId: lead.teamId }),
@@ -30,10 +38,13 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
     listAttachments(prisma, user, id),
     // Only an admin can reassign, so only an admin needs the picker list.
     admin ? loadOwnerOptions(user, teams, { includeSuperAdmins: true }) : Promise.resolve([]),
+    listLeadAssignees(prisma, user, id),
+    // `undefined`, not `[]`: no list means this viewer may not change who is on the lead.
+    canManageLeadAssignees(user, lead) ? listLeadAssigneeCandidates(prisma, user, id) : Promise.resolve(undefined),
   ]);
   // Activity authors can be anyone who touched the lead (including people the viewer cannot assign
   // to), so their names are looked up directly rather than taken from the picker list.
-  const authorIds = [...new Set(activities.map((a) => a.authorId).filter((x): x is string => !!x))];
+  const authorIds = [...new Set([lead.ownerId, ...activities.map((a) => a.authorId)].filter((x): x is string => !!x))];
   const authors = authorIds.length
     ? await prisma.user.findMany({ where: { id: { in: authorIds } }, select: { id: true, name: true, email: true } })
     : [];
@@ -76,6 +87,8 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
       }))}
       members={authors.map((m) => ({ id: m.id, name: m.name ?? m.email }))}
       owners={owners}
+      assignees={assignees}
+      assigneeCandidates={candidates}
       teams={teams}
       isAdmin={admin}
       groupOwners={user.role === "SUPER_ADMIN"}

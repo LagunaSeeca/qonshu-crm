@@ -23,6 +23,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { bakuToInstant, bakuToday } from "@/lib/baku-time";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey, Translator } from "@/lib/i18n/core";
+import { serverText } from "@/lib/i18n/server-text";
 
 type LeadOption = { id: string; title: string };
 type AccountOption = { id: string; name: string };
@@ -32,7 +35,7 @@ type AccountOption = { id: string; name: string };
 // are one choice that changes which fields below are required, and a tablist would promise
 // arrow-key panel navigation this is not.
 type Mode = "LEAD" | "ACCOUNT" | "NONE";
-const MODES: readonly { key: Mode; label: string }[] = [
+const MODES: readonly { key: Mode; label: MessageKey }[] = [
   { key: "LEAD", label: "Lead" },
   { key: "ACCOUNT", label: "Building" },
   { key: "NONE", label: "No building" },
@@ -40,7 +43,7 @@ const MODES: readonly { key: Mode; label: string }[] = [
 
 // "Meeting" is right for the three modes that have someone on the other side of it; a block of
 // one's own time is not a meeting and gets an empty title with a placeholder instead.
-const defaultTitle = (m: Mode) => (m === "NONE" ? "" : "Meeting");
+const defaultTitle = (m: Mode, t: Translator) => (m === "NONE" ? "" : t("Meeting"));
 
 const FORM_ID = "work-plan-entry-form";
 
@@ -49,7 +52,7 @@ const FORM_ID = "work-plan-entry-form";
 // super admin) is refused fail-closed by the API. Flattened into "Please try again." that produced
 // a retry loop with no explanation, so it is explained instead — using the server's own `message`
 // when it sends one, and this per-mode wording when it does not.
-const FORBIDDEN_FALLBACK: Record<Mode, string> = {
+const FORBIDDEN_FALLBACK: Record<Mode, MessageKey> = {
   LEAD: "You don't have permission to plan against that lead.",
   ACCOUNT: "You don't have permission to plan against that building.",
   NONE:
@@ -81,6 +84,7 @@ export function PlanEntry({
   // so a `router.refresh()` after a save does not re-open the dialog.
   openOnMount?: boolean;
 }) {
+  const t = useT();
   const router = useRouter();
   const [open, setOpen] = useState(openOnMount);
 
@@ -92,7 +96,7 @@ export function PlanEntry({
   const [mode, setMode] = useState<Mode>("LEAD");
   const [leadId, setLeadId] = useState("");
   const [accountId, setAccountId] = useState("");
-  const [title, setTitle] = useState(defaultTitle("LEAD"));
+  const [title, setTitle] = useState(() => defaultTitle("LEAD", t));
   const [date, setDate] = useState(() => bakuToday());
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -109,17 +113,17 @@ export function PlanEntry({
 
   function validate(): Errors {
     const e: Errors = {};
-    if (mode === "LEAD" && !leadId) e.leadId = "Select a lead.";
-    if (mode === "ACCOUNT" && !accountId) e.accountId = "Select a building.";
-    const t = title.trim();
-    if (!t) e.title = "Title is required.";
-    else if (t.length > 120) e.title = "Title must be 120 characters or fewer.";
-    if (!date) e.date = "Date is required.";
-    if (!from) e.from = "Start time is required.";
-    if (!to) e.to = "End time is required.";
+    if (mode === "LEAD" && !leadId) e.leadId = t("Select a lead.");
+    if (mode === "ACCOUNT" && !accountId) e.accountId = t("Select a building.");
+    const trimmed = title.trim();
+    if (!trimmed) e.title = t("Title is required.");
+    else if (trimmed.length > 120) e.title = t("Title must be 120 characters or fewer.");
+    if (!date) e.date = t("Date is required.");
+    if (!from) e.from = t("Start time is required.");
+    if (!to) e.to = t("End time is required.");
     // Same date, no overnight: the API models one time box with one `dueAt`, and "23:00 to 01:00"
     // would otherwise be sent as an end BEFORE the start.
-    else if (from && to <= from) e.to = "End must be after start.";
+    else if (from && to <= from) e.to = t("End must be after start.");
     return e;
   }
 
@@ -134,7 +138,7 @@ export function PlanEntry({
     if (next === mode) return;
     // The title follows the mode only while it is still the mode's default, so a typed title is
     // never thrown away.
-    setTitle((t) => (t === defaultTitle(mode) ? defaultTitle(next) : t));
+    setTitle((cur) => (cur === defaultTitle(mode, t) ? defaultTitle(next, t) : cur));
     setMode(next);
     setSaveError(null);
     setErrors({});
@@ -144,7 +148,7 @@ export function PlanEntry({
     setMode("LEAD");
     setLeadId("");
     setAccountId("");
-    setTitle(defaultTitle("LEAD"));
+    setTitle(defaultTitle("LEAD", t));
     setDate(bakuToday());
     setFrom("");
     setTo("");
@@ -188,33 +192,27 @@ export function PlanEntry({
         // narrow (holder name and team, no record id, no link) because the holder is out of this
         // person's scope, so it is not parsed, extended or linkified here.
         const data = await res.json().catch(() => null);
-        const message =
-          typeof data?.message === "string" && data.message
-            ? data.message
-            : "This building is already being worked by another team.";
-        toast.error(message);
+        toast.error(serverText(t, data?.message, t("This building is already being worked by another team.")));
         return;
       }
       if (!res.ok) {
         // The server's own wording wins whenever it sends one; `errorResponse` does not attach a
         // message to every class, hence the per-mode fallback.
         const body = await res.json().catch(() => null);
-        const serverMessage =
-          typeof body?.message === "string" && body.message ? body.message : null;
         if (res.status === 403) {
-          setSaveError(serverMessage ?? FORBIDDEN_FALLBACK[mode]);
+          setSaveError(serverText(t, body?.message, t(FORBIDDEN_FALLBACK[mode])));
           return;
         }
-        toast.error(serverMessage ?? "Failed to save the plan. Please try again.");
+        toast.error(serverText(t, body?.message, t("Failed to save the plan. Please try again.")));
         return;
       }
 
-      toast.success("Planned.");
+      toast.success(t("Planned."));
       reset();
       setOpen(false);
       router.refresh();
     } catch {
-      toast.error("Failed to save the plan. Please try again.");
+      toast.error(t("Failed to save the plan. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -226,18 +224,18 @@ export function PlanEntry({
         render={
           <Button size="sm">
             <CalendarPlus className="h-4 w-4 mr-1.5" />
-            Plan
+            {t("Plan")}
           </Button>
         }
       />
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Plan time</DialogTitle>
+          <DialogTitle>{t("Plan time")}</DialogTitle>
         </DialogHeader>
         <form onSubmit={submit} id={FORM_ID} noValidate className="space-y-4 pt-2">
           <div className="space-y-1.5">
-            <span className="text-sm font-medium">Plan against</span>
-            <div role="group" aria-label="Plan against" className="flex flex-wrap items-center gap-1">
+            <span className="text-sm font-medium">{t("Plan against")}</span>
+            <div role="group" aria-label={t("Plan against")} className="flex flex-wrap items-center gap-1">
               {MODES.map((m) => {
                 const active = mode === m.key;
                 return (
@@ -249,7 +247,7 @@ export function PlanEntry({
                     aria-pressed={active}
                     onClick={() => changeMode(m.key)}
                   >
-                    {m.label}
+                    {t(m.label)}
                   </Button>
                 );
               })}
@@ -259,7 +257,7 @@ export function PlanEntry({
           {mode === "LEAD" && (
             <div className="space-y-1.5">
               <Label htmlFor="pe-lead">
-                Lead <span className="text-destructive">*</span>
+                {t("Lead")} <span className="text-destructive">*</span>
               </Label>
               <Select
                 items={leadItems}
@@ -270,7 +268,7 @@ export function PlanEntry({
                 }}
               >
                 <SelectTrigger id="pe-lead" className="w-full" aria-invalid={!!errors.leadId}>
-                  <SelectValue placeholder="Select a lead" />
+                  <SelectValue placeholder={t("Select a lead")} />
                 </SelectTrigger>
                 <SelectContent>
                   {leads.map((l) => (
@@ -285,7 +283,7 @@ export function PlanEntry({
           {mode === "ACCOUNT" && (
             <div className="space-y-1.5">
               <Label htmlFor="pe-account">
-                Building <span className="text-destructive">*</span>
+                {t("Building")} <span className="text-destructive">*</span>
               </Label>
               <Select
                 items={accountItems}
@@ -296,7 +294,7 @@ export function PlanEntry({
                 }}
               >
                 <SelectTrigger id="pe-account" className="w-full" aria-invalid={!!errors.accountId}>
-                  <SelectValue placeholder="Select a building" />
+                  <SelectValue placeholder={t("Select a building")} />
                 </SelectTrigger>
                 <SelectContent>
                   {accounts.map((a) => (
@@ -310,12 +308,12 @@ export function PlanEntry({
 
           <div className="space-y-1.5">
             <Label htmlFor="pe-title">
-              Title <span className="text-destructive">*</span>
+              {t("Title")} <span className="text-destructive">*</span>
             </Label>
             <Input
               id="pe-title"
               maxLength={120}
-              placeholder={mode === "NONE" ? "e.g. Office day" : "Meeting"}
+              placeholder={mode === "NONE" ? t("e.g. Office day") : t("Meeting")}
               value={title}
               aria-invalid={!!errors.title}
               onChange={(e) => {
@@ -329,7 +327,7 @@ export function PlanEntry({
 
           <div className="space-y-1.5">
             <Label htmlFor="pe-date">
-              Date <span className="text-destructive">*</span>
+              {t("Date")} <span className="text-destructive">*</span>
             </Label>
             <Input
               id="pe-date"
@@ -347,7 +345,7 @@ export function PlanEntry({
                 say what it will look like afterwards rather than letting it surprise them. */}
             {pastDate && !errors.date && (
               <p className="text-xs text-muted-foreground">
-                This date is in the past — it will show as overdue.
+                {t("This date is in the past — it will show as overdue.")}
               </p>
             )}
           </div>
@@ -355,7 +353,7 @@ export function PlanEntry({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="pe-from">
-                From <span className="text-destructive">*</span>
+                {t("From")} <span className="text-destructive">*</span>
               </Label>
               <Input
                 id="pe-from"
@@ -372,7 +370,7 @@ export function PlanEntry({
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="pe-to">
-                To <span className="text-destructive">*</span>
+                {t("To")} <span className="text-destructive">*</span>
               </Label>
               <Input
                 id="pe-to"
@@ -390,11 +388,11 @@ export function PlanEntry({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="pe-notes">Notes</Label>
+            <Label htmlFor="pe-notes">{t("Notes")}</Label>
             <Textarea
               id="pe-notes"
               maxLength={2000}
-              placeholder="Optional"
+              placeholder={t("Optional")}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
             />
@@ -407,10 +405,10 @@ export function PlanEntry({
         </form>
         <DialogFooter className="pt-2">
           <Button variant="outline" type="button" onClick={() => setOpen(false)} disabled={saving}>
-            Cancel
+            {t("Cancel")}
           </Button>
           <Button type="submit" form={FORM_ID} disabled={saving}>
-            {saving ? "Saving…" : "Plan"}
+            {saving ? t("Saving…") : t("Plan")}
           </Button>
         </DialogFooter>
       </DialogContent>

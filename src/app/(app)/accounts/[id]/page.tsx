@@ -2,7 +2,8 @@ import { redirect, notFound } from "next/navigation";
 import { getSessionUser } from "@/lib/auth/session";
 import { prisma } from "@/db/client";
 import { can, isAdmin } from "@/lib/auth/guards";
-import { getAccount, listPartnerLogins } from "@/lib/tenant/accounts";
+import { getAccountForView, listPartnerLogins } from "@/lib/tenant/accounts";
+import { canEditReadableAccount } from "@/lib/tenant/scope";
 import { listAccountActivities } from "@/lib/tenant/account-activities";
 import { listAccountTasks } from "@/lib/tenant/account-tasks";
 import { listAsks } from "@/lib/tenant/account-asks";
@@ -30,24 +31,30 @@ export default async function AccountDetailPage({ params }: { params: Promise<{ 
 
   const { id } = await params;
 
-  const account = await getAccount(prisma, user, id);
+  const account = await getAccountForView(prisma, user, id);
   if (!account) notFound();
 
-  const admin = isAdmin(user);
-  // The four capability gates, computed once and used both to decide what to read and to tell the
+  // READING AND EDITING ARE DIFFERENT SCOPES. A team admin opens every building in the company and
+  // edits only their own team's, so everything below that exists to make a change (pickers, partner
+  // logins, assignment candidates) is read only when `canEdit`. The server refuses the writes anyway.
+  const canEdit = canEditReadableAccount(user, account);
+  const admin = isAdmin(user) && canEdit;
+  // The capability gates, computed once and used both to decide what to read and to tell the
   // client what it may render.
-  const canEdit = can(user, "edit_accounts");
+  const canViewRecord = can(user, "edit_accounts");
   const canViewFinancials = can(user, "view_financials");
   const canManageOnboarding = can(user, "manage_onboarding");
-  const canManageAssignments = can(user, "manage_account_assignments");
+  const canManageAssignments = canEdit && can(user, "manage_account_assignments");
+  // Activation staff work the checklist without holding `edit_accounts`.
+  const canEditOnboarding = canManageOnboarding && (canEdit || user.role === "ONBOARDING");
 
   const teams = await loadTeams(user);
   const [activities, tasks, asks, attachments, owners, partnerLogins] = await Promise.all([
     // The CRM sales record — notes, follow-ups and open requests. Gated on `edit_accounts`, which
-    // is exactly the sales side (MEMBER | COMPANY_ADMIN | SUPER_ADMIN) and excludes ONBOARDING.
-    canEdit ? listAccountActivities(prisma, user, id) : Promise.resolve([]),
-    canEdit ? listAccountTasks(prisma, user, id) : Promise.resolve([]),
-    canEdit ? listAsks(prisma, user, id) : Promise.resolve([]),
+    // is the sales side plus SUPPORT, and excludes ONBOARDING.
+    canViewRecord ? listAccountActivities(prisma, user, id) : Promise.resolve([]),
+    canViewRecord ? listAccountTasks(prisma, user, id) : Promise.resolve([]),
+    canViewRecord ? listAsks(prisma, user, id) : Promise.resolve([]),
     // Attachments are contracts and invoices — money documents, so `view_financials`.
     canViewFinancials ? listAccountAttachments(prisma, user, id) : Promise.resolve([]),
     // Only an admin can reassign, so only an admin needs the picker list.
@@ -64,7 +71,7 @@ export default async function AccountDetailPage({ params }: { params: Promise<{ 
   const [onboardingSteps, onboardingAssignees, assignedStaff] = canManageOnboarding
     ? await Promise.all([
         listOnboardingSteps(prisma, user, id),
-        listOnboardingAssignees(prisma, user, id),
+        canEditOnboarding ? listOnboardingAssignees(prisma, user, id) : Promise.resolve([]),
         listAccountAssignees(prisma, user, id),
       ])
     : [undefined, undefined, undefined];
@@ -149,6 +156,9 @@ export default async function AccountDetailPage({ params }: { params: Promise<{ 
       assignmentCandidates={assignmentCandidates}
       isAdmin={admin}
       canEdit={canEdit}
+      canViewRecord={canViewRecord}
+      canEditOnboarding={canEditOnboarding}
+      canRecordInstalls={admin || user.role === "SUPPORT"}
       canViewFinancials={canViewFinancials}
       canManageOnboarding={canManageOnboarding}
       canManageAssignments={canManageAssignments}

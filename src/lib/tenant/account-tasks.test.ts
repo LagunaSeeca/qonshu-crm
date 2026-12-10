@@ -103,11 +103,25 @@ describe("account tasks", () => {
     expect(acts[0].occurredAt.getTime()).toBeLessThan(futureStart.getTime());
   });
 
-  it("un-ticking removes exactly the AccountActivity ticking wrote, and re-ticking logs it once again", async () => {
+  it("ticking a meeting already logged by hand adds no AccountActivity, and un-ticking keeps the hand-logged one", async () => {
     const { team, user, acc } = await setup();
     const t = await addAccountTask(testPrisma, user, acc.id, { title: "Kickoff", kind: "MEETING", dueDate: new Date() });
     const manual = await testPrisma.accountActivity.create({
       data: { companyId: team.companyId, accountId: acc.id, authorId: user.id, kind: "MEETING", body: "Kickoff" },
+    });
+    const meetings = () => testPrisma.accountActivity.findMany({ where: { accountId: acc.id, kind: "MEETING" } });
+
+    expect((await toggleAccountTask(testPrisma, user, t.id, true)).done).toBe(true);
+    expect(await meetings()).toEqual([manual]);
+    expect((await toggleAccountTask(testPrisma, user, t.id, false)).done).toBe(false);
+    expect(await meetings()).toEqual([manual]);
+  });
+
+  it("un-ticking removes exactly the AccountActivity ticking wrote, and re-ticking logs it once again", async () => {
+    const { team, user, acc } = await setup();
+    const t = await addAccountTask(testPrisma, user, acc.id, { title: "Kickoff", kind: "MEETING", dueDate: new Date() });
+    const manual = await testPrisma.accountActivity.create({
+      data: { companyId: team.companyId, accountId: acc.id, authorId: user.id, kind: "MEETING", body: "Site walk" },
     });
     await toggleAccountTask(testPrisma, user, t.id, true);
     expect(await meetingCount(team.companyId, acc.id)).toBe(2);

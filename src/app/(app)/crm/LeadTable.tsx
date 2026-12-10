@@ -1,3 +1,4 @@
+"use client";
 import Link from "next/link";
 import { Briefcase, Phone } from "lucide-react";
 import {
@@ -9,6 +10,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { LeadPeople } from "./LeadPeople";
+import { useT } from "@/lib/i18n/client";
+import { monthName, type Locale } from "@/lib/i18n/core";
+import { stageName } from "@/lib/i18n/server-text";
 
 export type LeadRow = {
   id: string;
@@ -18,6 +23,8 @@ export type LeadRow = {
   stageName: string;
   priority: string;
   ownerName: string;
+  /** Everyone else on the lead. The owner is never in it. */
+  assignees?: { id: string; name: string }[];
   /** The lead's team. The CRM read is company-wide, so a list can span several. */
   teamName?: string;
   /**
@@ -29,10 +36,14 @@ export type LeadRow = {
   nextDate: string | null;
 };
 
-function fmtDate(iso: string | null): string {
+function fmtDate(iso: string | null, locale: Locale): string {
   if (!iso) return "—";
   const d = new Date(iso);
   const now = new Date();
+  if (locale === "az") {
+    const year = d.getUTCFullYear() !== now.getUTCFullYear() ? ` ${d.getUTCFullYear()}` : "";
+    return `${d.getUTCDate()} ${monthName(d.getUTCMonth(), locale, "short")}${year}`;
+  }
   return d.toLocaleDateString("en-US", {
     month: "short", day: "numeric",
     ...(d.getUTCFullYear() !== now.getUTCFullYear() ? { year: "numeric" } : {}),
@@ -41,59 +52,63 @@ function fmtDate(iso: string | null): string {
 }
 
 function StageBadge({ name }: { name: string }) {
+  const t = useT();
+  const label = stageName(t, name);
   // Heuristic: color by common stage-type conventions
   const lower = name.toLowerCase();
   if (lower === "won") {
     return (
       <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50 dark:text-green-400 dark:border-green-700 dark:bg-green-950 font-medium">
-        {name}
+        {label}
       </Badge>
     );
   }
   if (lower === "lost") {
     return (
       <Badge variant="outline" className="text-red-700 border-red-300 bg-red-50 dark:text-red-400 dark:border-red-700 dark:bg-red-950 font-medium">
-        {name}
+        {label}
       </Badge>
     );
   }
   return (
     <Badge variant="outline" className="text-sky-700 border-sky-300 bg-sky-50 dark:text-sky-400 dark:border-sky-700 dark:bg-sky-950 font-medium">
-      {name}
+      {label}
     </Badge>
   );
 }
 
 function PriorityBadge({ priority }: { priority: string }) {
+  const t = useT();
   switch (priority) {
     case "HIGH":
       return (
         <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 font-medium">
-          HIGH
+          {t.dyn("HIGH")}
         </Badge>
       );
     case "LOW":
       return (
         <Badge variant="outline" className="text-slate-600 border-slate-300 bg-slate-50 dark:text-slate-400 dark:border-slate-600 dark:bg-slate-900 font-medium">
-          LOW
+          {t.dyn("LOW")}
         </Badge>
       );
     default:
       return (
         <Badge variant="outline" className="text-sky-700 border-sky-300 bg-sky-50 dark:text-sky-400 dark:border-sky-700 dark:bg-sky-950 font-medium">
-          MEDIUM
+          {t.dyn("MEDIUM")}
         </Badge>
       );
   }
 }
 
 export function LeadTable({ rows }: { rows: LeadRow[] }) {
+  const t = useT();
   if (rows.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-16 text-center rounded-lg border border-dashed border-border">
         <Briefcase className="size-8 mb-2 opacity-40 text-muted-foreground" />
-        <p className="text-muted-foreground text-sm">No leads yet</p>
-        <p className="text-xs text-muted-foreground mt-1">Create your first lead to get started</p>
+        <p className="text-muted-foreground text-sm">{t("No leads yet")}</p>
+        <p className="text-xs text-muted-foreground mt-1">{t("Create your first lead to get started")}</p>
       </div>
     );
   }
@@ -103,15 +118,15 @@ export function LeadTable({ rows }: { rows: LeadRow[] }) {
       <Table>
         <TableHeader>
           <TableRow className="bg-muted/40 hover:bg-muted/40">
-            <TableHead className="font-semibold text-foreground">Title</TableHead>
-            <TableHead className="font-semibold text-foreground">Contact</TableHead>
-            <TableHead className="font-semibold text-foreground">Stage</TableHead>
-            <TableHead className="font-semibold text-foreground">Owner</TableHead>
-            <TableHead className="font-semibold text-foreground">Team</TableHead>
-            <TableHead className="font-semibold text-foreground">Priority</TableHead>
-            <TableHead className="font-semibold text-foreground whitespace-nowrap">Last activity</TableHead>
-            <TableHead className="font-semibold text-foreground whitespace-nowrap">Next</TableHead>
-            <TableHead className="font-semibold text-foreground">Last note</TableHead>
+            <TableHead className="font-semibold text-foreground">{t("Title")}</TableHead>
+            <TableHead className="font-semibold text-foreground">{t("Contact")}</TableHead>
+            <TableHead className="font-semibold text-foreground">{t("Stage")}</TableHead>
+            <TableHead className="font-semibold text-foreground">{t("Owner")}</TableHead>
+            <TableHead className="font-semibold text-foreground">{t("Team")}</TableHead>
+            <TableHead className="font-semibold text-foreground">{t("Priority")}</TableHead>
+            <TableHead className="font-semibold text-foreground whitespace-nowrap">{t("Last activity")}</TableHead>
+            <TableHead className="font-semibold text-foreground whitespace-nowrap">{t("Next")}</TableHead>
+            <TableHead className="font-semibold text-foreground">{t("Last note")}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -126,7 +141,7 @@ export function LeadTable({ rows }: { rows: LeadRow[] }) {
                 </Link>
               </TableCell>
               <TableCell className="text-muted-foreground">
-                <div className={r.contactName ? "text-foreground" : "text-muted-foreground"}>{r.contactName ?? "No contact yet"}</div>
+                <div className={r.contactName ? "text-foreground" : "text-muted-foreground"}>{r.contactName ?? t("No contact yet")}</div>
                 {r.phone && (
                   <div className="flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
                     <Phone className="size-3 shrink-0" />
@@ -137,14 +152,14 @@ export function LeadTable({ rows }: { rows: LeadRow[] }) {
               <TableCell>
                 <StageBadge name={r.stageName} />
               </TableCell>
-              <TableCell className="text-muted-foreground">{r.ownerName}</TableCell>
+              <TableCell className="text-muted-foreground"><LeadPeople ownerName={r.ownerName} assignees={r.assignees} /></TableCell>
               <TableCell className="text-muted-foreground">{r.teamName || "—"}</TableCell>
               <TableCell>
                 <PriorityBadge priority={r.priority} />
               </TableCell>
-              <TableCell className="text-muted-foreground whitespace-nowrap tabular-nums">{fmtDate(r.lastActivityAt)}</TableCell>
+              <TableCell className="text-muted-foreground whitespace-nowrap tabular-nums">{fmtDate(r.lastActivityAt, t.locale)}</TableCell>
               <TableCell className="whitespace-nowrap tabular-nums">
-                {r.nextDate ? <span className="text-foreground">{fmtDate(r.nextDate)}</span> : <span className="text-muted-foreground">—</span>}
+                {r.nextDate ? <span className="text-foreground">{fmtDate(r.nextDate, t.locale)}</span> : <span className="text-muted-foreground">—</span>}
               </TableCell>
               {/* `lastNote === undefined` is "not visible to you / none", never an empty note. The
                   cell is width-capped and wraps to two lines so the table scrolls sideways on a

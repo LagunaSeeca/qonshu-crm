@@ -31,6 +31,9 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { bakuToInstant, bakuToday, fmtBaku } from "@/lib/baku-time";
+import { useT } from "@/lib/i18n/client";
+import { createTranslator, type MessageKey, type Translator } from "@/lib/i18n/core";
+import { serverText } from "@/lib/i18n/server-text";
 
 export type NextActivityKind = "TASK" | "CALL" | "MEETING" | "EMAIL";
 
@@ -46,7 +49,7 @@ export type NextActivityPayload = {
 
 type KindSpec = {
   kind: NextActivityKind;
-  label: string;
+  label: MessageKey;
   /** Pre-filled title. Selected on focus, so typing replaces it instead of appending to it. */
   defaultTitle: string;
   /** TASK is a to-do with a deadline, not an appointment: a date is enough. */
@@ -166,13 +169,17 @@ export function buildNextActivity(
 }
 
 /** "Moved to Proposal Sent. Next: Call on 03 Dec 2026, 14:00." Exported for testing. */
-export function moveSuccessMessage(stageName: string, activity: NextActivityPayload): string {
+export function moveSuccessMessage(
+  stageName: string,
+  activity: NextActivityPayload,
+  t: Translator = createTranslator("en"),
+): string {
   const spec = kindSpec(activity.kind);
-  const when = fmtBaku(activity.startAt ?? activity.dueAt, spec.needsTime ? "dateTime" : "date");
-  return `Moved to ${stageName}. Next: ${spec.label} on ${when}.`;
+  const when = fmtBaku(activity.startAt ?? activity.dueAt, spec.needsTime ? "dateTime" : "date", t.locale);
+  return t("Moved to {stage}. Next: {kind} on {when}.", { stage: stageName, kind: t(spec.label), when });
 }
 
-export const MOVE_FAILED_MESSAGE = "Couldn't move the lead. Please try again.";
+export const MOVE_FAILED_MESSAGE: MessageKey = "Couldn't move the lead. Please try again.";
 
 /**
  * Mirror of MOVE_NOTE_MAX in src/lib/tenant/leads.ts. NOT imported: that module pulls Prisma and
@@ -182,10 +189,10 @@ export const MOVE_FAILED_MESSAGE = "Couldn't move the lead. Please try again.";
 export const MOVE_NOTE_MAX_CLIENT = 2000;
 
 /** The message for a note that is too long, or null when it fits. Counted on the TRIMMED text, as the server does. */
-export function moveNoteError(note: string): string | null {
+export function moveNoteError(note: string, t: Translator = createTranslator("en")): string | null {
   const n = note.trim().length;
   return n > MOVE_NOTE_MAX_CLIENT
-    ? `Keep the note under ${MOVE_NOTE_MAX_CLIENT} characters (it is ${n}).`
+    ? t("Keep the note under {max} characters (it is {n}).", { max: MOVE_NOTE_MAX_CLIENT, n })
     : null;
 }
 
@@ -194,15 +201,20 @@ export function moveNoteError(note: string): string | null {
  * verbatim where only the server can write it (409 names who holds the building; 400 names the
  * rule that was broken).
  */
-export function moveFailureMessage(status: number, serverMessage?: string | null): string {
+export function moveFailureMessage(
+  status: number,
+  serverMessage?: string | null,
+  t: Translator = createTranslator("en"),
+): string {
   const msg = serverMessage?.trim() || null;
+  const from = (fallback: MessageKey) => serverText(t, msg, t(fallback));
   switch (status) {
-    case 400: return msg ?? "The server rejected this move. Check the details and try again.";
-    case 401: return "Your session has expired. Sign in again and retry.";
-    case 403: return "You don't have permission to move this lead.";
-    case 404: return "This lead or stage no longer exists. Refresh the page and try again.";
-    case 409: return msg ?? "Another salesperson already has this building, so the lead cannot move.";
-    default: return MOVE_FAILED_MESSAGE;
+    case 400: return from("The server rejected this move. Check the details and try again.");
+    case 401: return t("Your session has expired. Sign in again and retry.");
+    case 403: return t("You don't have permission to move this lead.");
+    case 404: return t("This lead or stage no longer exists. Refresh the page and try again.");
+    case 409: return from("Another salesperson already has this building, so the lead cannot move.");
+    default: return t(MOVE_FAILED_MESSAGE);
   }
 }
 
@@ -233,9 +245,10 @@ export function NextActivityDialog({
   onConfirm,
   onSkip,
 }: NextActivityDialogProps) {
+  const t = useT();
   const noteOnly = stageType !== "OPEN";
   const [kind, setKind] = React.useState<NextActivityKind>(DEFAULT_NEXT_ACTIVITY_KIND);
-  const [title, setTitle] = React.useState(kindSpec(DEFAULT_NEXT_ACTIVITY_KIND).defaultTitle);
+  const [title, setTitle] = React.useState(() => t.dyn(kindSpec(DEFAULT_NEXT_ACTIVITY_KIND).defaultTitle));
   // Lazily initialised: `defaultNextActivityDate` reads the clock, and the dialog only mounts after
   // a drag or a Select change, i.e. well after hydration — so this can never flash a server value.
   const [date, setDate] = React.useState(() => defaultNextActivityDate());
@@ -251,7 +264,8 @@ export function NextActivityDialog({
   function chooseKind(next: NextActivityKind) {
     setKind(next);
     // Swap the pre-filled title along with the kind, but never overwrite something typed.
-    if (DEFAULT_TITLES.has(title.trim())) setTitle(kindSpec(next).defaultTitle);
+    const typed = title.trim();
+    if (DEFAULT_TITLES.has(typed) || [...DEFAULT_TITLES].some((d) => t.dyn(d) === typed)) setTitle(t.dyn(kindSpec(next).defaultTitle));
     if (!kindSpec(next).canEnd) setEndTime("");
     setErrors({});
   }
@@ -259,7 +273,7 @@ export function NextActivityDialog({
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (submitting) return;
-    const tooLong = moveNoteError(note);
+    const tooLong = moveNoteError(note, t);
     setNoteErr(tooLong);
     const cleanNote = note.trim() || undefined;
     if (noteOnly) {
@@ -297,11 +311,11 @@ export function NextActivityDialog({
             one wording. */}
         <form onSubmit={handleSubmit} noValidate className="grid gap-4">
           <DialogHeader>
-            <DialogTitle>{noteOnly ? `Move to ${stageName}` : "Schedule the next step"}</DialogTitle>
+            <DialogTitle>{noteOnly ? t("Move to {stage}", { stage: stageName }) : t("Schedule the next step")}</DialogTitle>
             <DialogDescription>
               {noteOnly
-                ? `Moving this lead to ${stageName}. Add a note if you like, or skip.`
-                : `Moving this lead to ${stageName}. Schedule a follow-up if you want one, or skip.`}
+                ? t("Moving this lead to {stage}. Add a note if you like, or skip.", { stage: stageName })
+                : t("Moving this lead to {stage}. Schedule a follow-up if you want one, or skip.", { stage: stageName })}
             </DialogDescription>
           </DialogHeader>
 
@@ -313,7 +327,7 @@ export function NextActivityDialog({
               preview of what changes. */}
           <div
             role="radiogroup"
-            aria-label="Activity type"
+            aria-label={t("Activity type")}
             className="flex flex-wrap gap-2"
           >
             {NEXT_ACTIVITY_KINDS.map((k) => {
@@ -334,14 +348,14 @@ export function NextActivityDialog({
                       : "border-border bg-background text-muted-foreground hover:text-foreground hover:bg-muted/50",
                   )}
                 >
-                  {k.label}
+                  {t(k.label)}
                 </button>
               );
             })}
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="next-activity-title">Title</Label>
+            <Label htmlFor="next-activity-title">{t("Title")}</Label>
             <Input
               id="next-activity-title"
               value={title}
@@ -354,13 +368,13 @@ export function NextActivityDialog({
               onChange={(e) => setTitle(e.target.value)}
             />
             {errors.title && (
-              <p id="next-activity-title-error" className="text-xs text-destructive">{errors.title}</p>
+              <p id="next-activity-title-error" className="text-xs text-destructive">{t.dyn(errors.title)}</p>
             )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="next-activity-date">Date</Label>
+              <Label htmlFor="next-activity-date">{t("Date")}</Label>
               <Input
                 id="next-activity-date"
                 type="date"
@@ -372,13 +386,13 @@ export function NextActivityDialog({
                 onChange={(e) => setDate(e.target.value)}
               />
               {errors.date && (
-                <p id="next-activity-date-error" className="text-xs text-destructive">{errors.date}</p>
+                <p id="next-activity-date-error" className="text-xs text-destructive">{t.dyn(errors.date)}</p>
               )}
             </div>
 
             {spec.needsTime && (
               <div className="space-y-1.5">
-                <Label htmlFor="next-activity-time">Time</Label>
+                <Label htmlFor="next-activity-time">{t("Time")}</Label>
                 <Input
                   id="next-activity-time"
                   type="time"
@@ -389,14 +403,14 @@ export function NextActivityDialog({
                   onChange={(e) => setTime(e.target.value)}
                 />
                 {errors.time && (
-                  <p id="next-activity-time-error" className="text-xs text-destructive">{errors.time}</p>
+                  <p id="next-activity-time-error" className="text-xs text-destructive">{t.dyn(errors.time)}</p>
                 )}
               </div>
             )}
 
             {spec.canEnd && (
               <div className="space-y-1.5">
-                <Label htmlFor="next-activity-end">End time (optional)</Label>
+                <Label htmlFor="next-activity-end">{t("End time (optional)")}</Label>
                 <Input
                   id="next-activity-end"
                   type="time"
@@ -407,7 +421,7 @@ export function NextActivityDialog({
                   onChange={(e) => setEndTime(e.target.value)}
                 />
                 {errors.endTime && (
-                  <p id="next-activity-end-error" className="text-xs text-destructive">{errors.endTime}</p>
+                  <p id="next-activity-end-error" className="text-xs text-destructive">{t.dyn(errors.endTime)}</p>
                 )}
               </div>
             )}
@@ -417,18 +431,18 @@ export function NextActivityDialog({
           )}
 
           <div className="space-y-1.5">
-            <Label htmlFor="move-note">Note (optional)</Label>
+            <Label htmlFor="move-note">{t("Note (optional)")}</Label>
             <Textarea
               id="move-note"
               value={note}
               rows={3}
               disabled={submitting}
-              placeholder="Anything worth remembering about this move"
+              placeholder={t("Anything worth remembering about this move")}
               aria-invalid={!!noteErr}
               aria-describedby={noteErr ? "move-note-error" : undefined}
               onChange={(e) => {
                 setNote(e.target.value);
-                if (noteErr) setNoteErr(moveNoteError(e.target.value));
+                if (noteErr) setNoteErr(moveNoteError(e.target.value, t));
               }}
             />
             {noteErr && <p id="move-note-error" className="text-xs text-destructive">{noteErr}</p>}
@@ -443,13 +457,13 @@ export function NextActivityDialog({
 
           <DialogFooter>
             <Button type="button" variant="outline" disabled={submitting} onClick={onCancel}>
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button type="button" variant="ghost" disabled={submitting} onClick={onSkip}>
-              Skip
+              {t("Skip")}
             </Button>
             <Button type="submit" disabled={submitting}>
-              {submitting ? "Moving…" : "Move lead"}
+              {submitting ? t("Moving…") : t("Move lead")}
             </Button>
           </DialogFooter>
         </form>

@@ -59,14 +59,16 @@ describe("leadScopeWhere", () => {
     const u = session("MEMBER", { id: "m1" });
     // toEqual, not toMatchObject: a dropped key here is not a narrower filter, it is the whole
     // company. The exact shape is the contract.
-    expect(leadScopeWhere(u)).toEqual({ companyId: CO, teamId: T1, ownerId: "m1" });
+    expect(leadScopeWhere(u)).toEqual({
+      companyId: CO, teamId: T1,
+      AND: [{ OR: [{ ownerId: "m1" }, { assignments: { some: { userId: "m1" } } }] }],
+    });
   });
 
   it("MEMBER isolation cannot be widened by anything (no toggle exists any more)", () => {
     const a = leadScopeWhere(session("MEMBER", { id: "m1" }));
     const b = leadScopeWhere(session("MEMBER", { id: "m1" }));
     expect(a).toEqual(b);
-    expect(a.ownerId).toBe("m1");
   });
 
   it("COMPANY_ADMIN sees their whole team and no other", () => {
@@ -124,7 +126,10 @@ describe("leadReadScopeWhere", () => {
 
   it("does NOT widen the write scope — the two disagree, on purpose", () => {
     const u = session("MEMBER", { id: "m1" });
-    expect(leadScopeWhere(u)).toEqual({ companyId: CO, teamId: T1, ownerId: "m1" });
+    expect(leadScopeWhere(u)).toEqual({
+      companyId: CO, teamId: T1,
+      AND: [{ OR: [{ ownerId: "m1" }, { assignments: { some: { userId: "m1" } } }] }],
+    });
     expect(leadReadScopeWhere(u)).toEqual({ companyId: CO });
   });
 
@@ -160,8 +165,8 @@ describe("leadReadScopeWhere", () => {
 // `canEdit` the UI draws from, and a predicate that disagreed with the query would put an edit
 // button on a row every mutation then refuses (or, worse, hide one the actor really owns).
 describe("leadInWriteScope", () => {
-  const lead = (over: Partial<{ companyId: string; teamId: string; ownerId: string }> = {}) =>
-    ({ companyId: CO, teamId: T1, ownerId: "m1", ...over });
+  const lead = (over: Partial<{ companyId: string; teamId: string; ownerId: string; assigneeIds: string[] }> = {}) =>
+    ({ companyId: CO, teamId: T1, ownerId: "m1", assigneeIds: [] as string[], ...over });
 
   it("MEMBER: its own lead only — not a teammate's, not another team's", () => {
     const u = session("MEMBER", { id: "m1" });
@@ -204,7 +209,7 @@ describe("leadInWriteScope", () => {
   // predicate must say exactly what a query built from leadScopeWhere would return.
   it("agrees with leadScopeWhere for every actor x row combination", () => {
     const rows = [
-      lead(), lead({ ownerId: "m2" }), lead({ teamId: T2, ownerId: "m3" }), lead({ companyId: "co2" }),
+      lead(), lead({ ownerId: "m2" }), lead({ ownerId: "m9", assigneeIds: ["m2"] }), lead({ teamId: T2, ownerId: "m3" }), lead({ companyId: "co2" }),
     ];
     const actors = [
       session("MEMBER", { id: "m1" }), session("MEMBER", { id: "m2" }),
@@ -216,7 +221,7 @@ describe("leadInWriteScope", () => {
         const matchesQuery =
           r.companyId === s.companyId &&
           (s.teamId === undefined || r.teamId === s.teamId) &&
-          (s.ownerId === undefined || r.ownerId === s.ownerId);
+          (s.AND === undefined || r.ownerId === a.id || r.assigneeIds.includes(a.id));
         expect(leadInWriteScope(a, r), `${a.role}/${a.id} vs ${JSON.stringify(r)}`).toBe(matchesQuery);
       }
     }
@@ -233,7 +238,10 @@ describe("leadReadScopeWhere", () => {
     // toEqual, not toMatchObject: a stray teamId/ownerId here would mean the read never widened.
     expect(leadReadScopeWhere(u)).toEqual({ companyId: CO });
     // The write scope is untouched by the widening. This pair IS the feature.
-    expect(leadScopeWhere(u)).toEqual({ companyId: CO, teamId: T1, ownerId: "m1" });
+    expect(leadScopeWhere(u)).toEqual({
+      companyId: CO, teamId: T1,
+      AND: [{ OR: [{ ownerId: "m1" }, { assignments: { some: { userId: "m1" } } }] }],
+    });
   });
 
   it("is company-wide for a COMPANY_ADMIN and a SUPER_ADMIN too", () => {
@@ -271,8 +279,8 @@ describe("leadReadScopeWhere", () => {
 });
 
 describe("leadInWriteScope", () => {
-  const lead = (over: Partial<{ companyId: string; teamId: string; ownerId: string }> = {}) =>
-    ({ companyId: CO, teamId: T1, ownerId: "m1", ...over });
+  const lead = (over: Partial<{ companyId: string; teamId: string; ownerId: string; assigneeIds: string[] }> = {}) =>
+    ({ companyId: CO, teamId: T1, ownerId: "m1", assigneeIds: [] as string[], ...over });
 
   it("MEMBER: own lead only — not a teammate's, not another team's", () => {
     const u = session("MEMBER", { id: "m1" });
@@ -316,7 +324,7 @@ describe("leadInWriteScope", () => {
       session("SUPER_ADMIN", { companyId: CO }),
     ];
     const rows = [
-      lead(), lead({ ownerId: "m2" }), lead({ teamId: T2, ownerId: "m3" }),
+      lead(), lead({ ownerId: "m2" }), lead({ ownerId: "m9", assigneeIds: ["m2"] }), lead({ teamId: T2, ownerId: "m3" }),
       lead({ companyId: "other-co", ownerId: "x" }),
     ];
     for (const u of actors) {
@@ -325,7 +333,7 @@ describe("leadInWriteScope", () => {
         const matches =
           r.companyId === s.companyId &&
           (s.teamId === undefined || r.teamId === s.teamId) &&
-          (s.ownerId === undefined || r.ownerId === s.ownerId);
+          (s.AND === undefined || r.ownerId === u.id || r.assigneeIds.includes(u.id));
         expect(leadInWriteScope(u, r), `${u.role} ${u.id} -> ${JSON.stringify(r)}`).toBe(matches);
       }
     }

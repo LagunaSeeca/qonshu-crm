@@ -71,6 +71,8 @@ export function localizeNumber(enUs: string, locale: Locale): string {
 }
 
 const MONTHS_AZ = ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avqust", "sentyabr", "oktyabr", "noyabr", "dekabr"];
+// Written out, not sliced: the first three letters of iyun and iyul are the same.
+const MONTHS_AZ_SHORT = ["yan", "fev", "mar", "apr", "may", "iyn", "iyl", "avq", "sen", "okt", "noy", "dek"];
 const MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const DAYS_AZ = ["bazar", "bazar ertəsi", "çərşənbə axşamı", "çərşənbə", "cümə axşamı", "cümə", "şənbə"];
 const DAYS_AZ_SHORT = ["B.", "B.e.", "Ç.a.", "Ç.", "C.a.", "C.", "Ş."];
@@ -78,8 +80,8 @@ const DAYS_EN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday
 
 /** `month` is 0-based, as Date#getUTCMonth returns it. */
 export function monthName(month: number, locale: Locale, width: "long" | "short" = "long"): string {
-  const name = (locale === "az" ? MONTHS_AZ : MONTHS_EN)[month];
-  return width === "short" ? name.slice(0, 3) : name;
+  if (locale === "az") return (width === "short" ? MONTHS_AZ_SHORT : MONTHS_AZ)[month];
+  return width === "short" ? MONTHS_EN[month].slice(0, 3) : MONTHS_EN[month];
 }
 
 /** `day` is 0 = Sunday, as Date#getUTCDay returns it. */

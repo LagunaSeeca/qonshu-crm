@@ -97,9 +97,9 @@ describe("reports (live partner API)", () => {
     expect(csv).toContain("Open tasks (as of today),");
     expect(csv).toContain("Overdue tasks (as of today),");
     expect(csv).not.toContain("links");
-    expect(csv).toContain("Partner,Payments,Payments Amount,Collected,Transferred,Owed");
+    expect(csv).toContain("Building,Payments,Payments Amount,Collected,Transferred,Owed");
     expect(csv).toContain('"Partner, Inc"');
-    expect(csv).toContain("Account,Payment ID,User ID,User Name,Date,Amount,Method,Category");
+    expect(csv).toContain("Building,Payment ID,User ID,User Name,Date,Amount,Method,Category");
     expect(csv).toContain("pay-1");
     expect(csv).toContain("Alice");
 
@@ -288,7 +288,7 @@ describe("reports (live partner API)", () => {
     expect(r.partnerRows[0].paymentsCount).toBe(2);
     expect(r.partnerRows[0].paymentsAmount).toBe(250);
     expect(paymentRowsOf(r).map((p) => p.id)).toEqual(["p-1"]);
-    expect(toCsv(r)).toContain("Skipped accounts");
+    expect(toCsv(r)).toContain("Skipped buildings");
   });
 
   it("skips unconfigured accounts and isolates per-error reasons; one bad account never fails the export", async () => {
@@ -378,7 +378,7 @@ describe("reports (live partner API)", () => {
     expect(r.accountStatuses.filter((s) => s.status === "ok")).toHaveLength(1);
 
     const csv = toCsv(r);
-    expect(csv).toContain("Skipped accounts");
+    expect(csv).toContain("Skipped buildings");
     expect(csv).toContain(`${dupeStatus!.accountName},duplicate partner`);
   });
 

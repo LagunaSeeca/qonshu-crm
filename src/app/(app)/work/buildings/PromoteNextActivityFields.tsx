@@ -17,6 +17,7 @@
 import * as React from "react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useT } from "@/lib/i18n/client";
 import { cn } from "@/lib/utils";
 import {
   NEXT_ACTIVITY_KINDS,
@@ -40,6 +41,7 @@ export function PromoteNextActivityFields({
   today: string;
   onChange(next: NextActivityFields): void;
 }) {
+  const t = useT();
   const spec = kindSpec(fields.kind);
 
   function chooseKind(kind: NextActivityKind) {
@@ -48,8 +50,8 @@ export function PromoteNextActivityFields({
       ...fields,
       kind,
       // Swap the pre-filled title with the kind, but never overwrite something typed.
-      title: NEXT_ACTIVITY_KINDS.some((k) => k.defaultTitle === fields.title.trim())
-        ? nextSpec.defaultTitle
+      title: NEXT_ACTIVITY_KINDS.some((k) => t.dyn(k.defaultTitle) === fields.title.trim())
+        ? t.dyn(nextSpec.defaultTitle)
         : fields.title,
       endTime: nextSpec.canEnd ? fields.endTime : "",
     });
@@ -57,7 +59,7 @@ export function PromoteNextActivityFields({
 
   return (
     <div className="space-y-3">
-      <div role="radiogroup" aria-label="Next activity type" className="flex flex-wrap gap-2">
+      <div role="radiogroup" aria-label={t("Next activity type")} className="flex flex-wrap gap-2">
         {NEXT_ACTIVITY_KINDS.map((k) => {
           const selected = k.kind === fields.kind;
           return (
@@ -76,14 +78,14 @@ export function PromoteNextActivityFields({
                   : "border-border bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground",
               )}
             >
-              {k.label}
+              {t.dyn(k.label)}
             </button>
           );
         })}
       </div>
 
       <div className="space-y-1.5">
-        <Label htmlFor="promote-activity-title">Next activity</Label>
+        <Label htmlFor="promote-activity-title">{t("Next activity")}</Label>
         <Input
           id="promote-activity-title"
           value={fields.title}
@@ -96,14 +98,14 @@ export function PromoteNextActivityFields({
         />
         {errors.title && (
           <p id="promote-activity-title-error" className="text-xs text-destructive">
-            {errors.title}
+            {t.dyn(errors.title)}
           </p>
         )}
       </div>
 
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1.5">
-          <Label htmlFor="promote-activity-date">Date</Label>
+          <Label htmlFor="promote-activity-date">{t("Date")}</Label>
           <Input
             id="promote-activity-date"
             type="date"
@@ -116,14 +118,14 @@ export function PromoteNextActivityFields({
           />
           {errors.date && (
             <p id="promote-activity-date-error" className="text-xs text-destructive">
-              {errors.date}
+              {t.dyn(errors.date)}
             </p>
           )}
         </div>
 
         {spec.needsTime && (
           <div className="space-y-1.5">
-            <Label htmlFor="promote-activity-time">Time</Label>
+            <Label htmlFor="promote-activity-time">{t("Time")}</Label>
             <Input
               id="promote-activity-time"
               type="time"
@@ -135,7 +137,7 @@ export function PromoteNextActivityFields({
             />
             {errors.time && (
               <p id="promote-activity-time-error" className="text-xs text-destructive">
-                {errors.time}
+                {t.dyn(errors.time)}
               </p>
             )}
           </div>
@@ -143,7 +145,7 @@ export function PromoteNextActivityFields({
 
         {spec.canEnd && (
           <div className="space-y-1.5">
-            <Label htmlFor="promote-activity-end">End time (optional)</Label>
+            <Label htmlFor="promote-activity-end">{t("End time (optional)")}</Label>
             <Input
               id="promote-activity-end"
               type="time"
@@ -155,7 +157,7 @@ export function PromoteNextActivityFields({
             />
             {errors.endTime && (
               <p id="promote-activity-end-error" className="text-xs text-destructive">
-                {errors.endTime}
+                {t.dyn(errors.endTime)}
               </p>
             )}
           </div>

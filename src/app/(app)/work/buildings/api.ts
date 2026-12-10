@@ -1,3 +1,6 @@
+import type { MessageKey, Translator } from "@/lib/i18n/core";
+import { serverText } from "@/lib/i18n/server-text";
+
 // A thin fetch wrapper for the page's mutations. Never throws: a network failure is a result with
 // status 0, so every caller renders an inline message instead of an unhandled rejection.
 
@@ -22,8 +25,7 @@ export async function api(method: string, url: string, payload?: unknown): Promi
   }
 }
 
-/** The server's own `message` verbatim when it sent one; otherwise a plain fallback. */
-export function failureMessage(r: ApiResult, fallback: string): string {
-  const m = r.body?.message;
-  return typeof m === "string" && m.trim() ? m : fallback;
+/** The server's own `message` (translated when we know it) when it sent one; otherwise a plain fallback. */
+export function failureMessage(t: Translator, r: ApiResult, fallback: MessageKey): string {
+  return serverText(t, r.body?.message, t(fallback));
 }

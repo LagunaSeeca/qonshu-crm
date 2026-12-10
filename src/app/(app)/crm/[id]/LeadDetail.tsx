@@ -30,6 +30,12 @@ import {
 } from "@/components/ui/select";
 import { OwnerSelectItems } from "@/components/OwnerSelectItems";
 import { PageHeader } from "@/components/PageHeader";
+import { useT } from "@/lib/i18n/client";
+import { createTranslator, type MessageKey, type Translator } from "@/lib/i18n/core";
+import { fmtBaku } from "@/lib/baku-time";
+import { rich } from "@/lib/i18n/rich";
+import { serverText, stageName } from "@/lib/i18n/server-text";
+import { LeadAssignees } from "./LeadAssignees";
 import {
   moveFailureMessage,
   moveSuccessMessage,
@@ -81,6 +87,10 @@ type Props = {
   members: Member[];
   /** People this viewer may reassign the lead to. Only used when `isAdmin`. */
   owners?: { id: string; name: string; teamId: string | null; teamName: string | null }[];
+  /** Everyone on the lead besides its owner. */
+  assignees?: Member[];
+  /** People who can be added. ABSENT for a viewer who may not change the list. */
+  assigneeCandidates?: Member[];
   /** SUPER_ADMIN only: the teams to choose from when the owner takes the lead THEMSELVES. */
   teams?: { id: string; name: string }[];
   /** Only admins (team admin / owner) may change the owner; a member never sees the picker. */
@@ -91,8 +101,8 @@ type Props = {
 
 const ACTIVITY_KINDS = ["NOTE", "CALL", "MEETING", "EMAIL"] as const;
 const PRIORITIES = ["LOW", "MEDIUM", "HIGH"] as const;
-const PRIORITY_LABELS: Record<string, string> = { LOW: "Low", MEDIUM: "Medium", HIGH: "High" };
-const ACTIVITY_KIND_LABELS: Record<string, string> = { NOTE: "Note", CALL: "Call", MEETING: "Meeting", EMAIL: "Email" };
+const PRIORITY_KEYS = { LOW: "Low", MEDIUM: "Medium", HIGH: "High" } as const satisfies Record<string, MessageKey>;
+const ACTIVITY_KIND_KEYS = { NOTE: "Note", CALL: "Call", MEETING: "Meeting", EMAIL: "Email" } as const satisfies Record<string, MessageKey>;
 
 function activityIcon(kind: string) {
   switch (kind) {
@@ -105,13 +115,14 @@ function activityIcon(kind: string) {
 }
 
 function PriorityBadge({ priority }: { priority: string }) {
+  const t = useT();
   switch (priority) {
     case "HIGH":
-      return <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 font-medium">HIGH</Badge>;
+      return <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 font-medium">{t.dyn("HIGH")}</Badge>;
     case "LOW":
-      return <Badge variant="outline" className="text-slate-600 border-slate-300 bg-slate-50 dark:text-slate-400 dark:border-slate-600 dark:bg-slate-900 font-medium">LOW</Badge>;
+      return <Badge variant="outline" className="text-slate-600 border-slate-300 bg-slate-50 dark:text-slate-400 dark:border-slate-600 dark:bg-slate-900 font-medium">{t.dyn("LOW")}</Badge>;
     default:
-      return <Badge variant="outline" className="text-sky-700 border-sky-300 bg-sky-50 dark:text-sky-400 dark:border-sky-700 dark:bg-sky-950 font-medium">MEDIUM</Badge>;
+      return <Badge variant="outline" className="text-sky-700 border-sky-300 bg-sky-50 dark:text-sky-400 dark:border-sky-700 dark:bg-sky-950 font-medium">{t.dyn("MEDIUM")}</Badge>;
   }
 }
 
@@ -131,22 +142,26 @@ export function moveResultToast(
   targetStage: Pick<Stage, "type"> | undefined,
   autoConverted: boolean,
   reason?: string,
+  t: Translator = createTranslator("en"),
 ): { variant: "success" | "warning"; message: string } | null {
   if (targetStage?.type !== "WON") return null;
-  if (autoConverted) return { variant: "success", message: "Lead marked Won — building created." };
+  if (autoConverted) return { variant: "success", message: t("Lead marked Won — building created.") };
   // `building_claimed`: the building is already held by someone else, so retrying as-is will fail
   // too — point at fixing the building name first. Anything else is a generic failure.
   return {
     variant: "warning",
     message:
       reason === "building_claimed"
-        ? 'Lead marked Won, but no building was created: another salesperson already has it. Fix the building name, then use "Convert to building".'
-        : 'Lead marked Won, but the building could not be created automatically. Use "Convert to building" to retry.',
+        ? t('Lead marked Won, but no building was created: another salesperson already has it. Fix the building name, then use "Convert to building".')
+        : t('Lead marked Won, but the building could not be created automatically. Use "Convert to building" to retry.'),
   };
 }
 
-export function LeadDetail({ lead, stages, activities, tasks, attachments, members, owners = [], teams = [], isAdmin = false, groupOwners = false }: Props) {
+export function LeadDetail({ lead, stages, activities, tasks, attachments, members, owners = [], assignees = [], assigneeCandidates, teams = [], isAdmin = false, groupOwners = false }: Props) {
+  const t = useT();
   const router = useRouter();
+  const PRIORITY_LABELS: Record<string, string> = Object.fromEntries(Object.entries(PRIORITY_KEYS).map(([k, v]) => [k, t(v)]));
+  const ACTIVITY_KIND_LABELS: Record<string, string> = Object.fromEntries(Object.entries(ACTIVITY_KIND_KEYS).map(([k, v]) => [k, t(v)]));
 
   // Lead fields
   const [title, setTitle] = useState(lead.title);
@@ -183,10 +198,10 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
       // 409 building_claimed: another salesperson already registered that building. Show the
       // server's message as-is; the form keeps the typed name so it can be edited and resubmitted.
       const body = await res.json().catch(() => ({}));
-      toast.error(res.status === 409 && body?.message ? body.message : "Failed to save. Please try again.");
+      toast.error(res.status === 409 && body?.message ? serverText(t, body.message, t("Failed to save. Please try again.")) : t("Failed to save. Please try again."));
       return;
     }
-    toast.success("Lead saved.");
+    toast.success(t("Lead saved."));
     router.refresh();
   }
 
@@ -231,18 +246,18 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
       const body = (await res.json().catch(() => ({}))) as { message?: string };
       // 400 contact_required: the client's `requiresContact` was stale. Re-routed into the contact
       // dialog rather than reported as a failure, because the user can fix it in two fields.
-      const contact = parseContactRefusal(res.status, body);
+      const contact = parseContactRefusal(res.status, body, t);
       if (contact) return { message: contact.message, contactFields: contact.fields };
-      return { message: moveFailureMessage(res.status, body?.message) };
+      return { message: moveFailureMessage(res.status, body?.message, t) };
     }
     // Body is `{ lead, autoConverted }` — see moveResultToast above for why this matters for
     // Won moves specifically.
     const { autoConverted, reason } = (await res.json()) as { autoConverted: boolean; reason?: string };
     const targetStage = stages.find((s) => s.id === toStageId);
-    const outcome = moveResultToast(targetStage, autoConverted, reason);
+    const outcome = moveResultToast(targetStage, autoConverted, reason, t);
     if (outcome?.variant === "success") toast.success(outcome.message);
     else if (outcome?.variant === "warning") toast.warning(outcome.message);
-    else if (nextActivity && targetStage) toast.success(moveSuccessMessage(targetStage.name, nextActivity));
+    else if (nextActivity && targetStage) toast.success(moveSuccessMessage(stageName(t, targetStage.name), nextActivity, t));
     return null;
   }
 
@@ -285,7 +300,7 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
     if (!pendingStage) return;
     const { stage } = pendingStage;
     // The prompt is asked at CONFIRM time, so cancelling the dialog does not lose a typed reason.
-    const lostReason = stage.type === "LOST" ? (window.prompt("Reason for losing this lead?") ?? null) : null;
+    const lostReason = stage.type === "LOST" ? (window.prompt(t("Reason for losing this lead?")) ?? null) : null;
     setMoving(true);
     const failure = await postMove(stage.id, lostReason, payload);
     setMoving(false);
@@ -333,10 +348,10 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
       const body = (await res.json().catch(() => ({}))) as { message?: string };
       // Inline, with the typed values still on screen. The lead has NOT moved.
       const message =
-        res.status === 403 ? "You don't have permission to edit this lead's contact details."
-        : res.status === 404 ? "This lead no longer exists. Refresh the page."
-        : res.status === 409 && body?.message ? body.message
-        : body?.message || "Couldn't save the contact details. Please try again.";
+        res.status === 403 ? t("You don't have permission to edit this lead's contact details.")
+        : res.status === 404 ? t("This lead no longer exists. Refresh the page.")
+        : res.status === 409 && body?.message ? serverText(t, body.message, t("Couldn't save the contact details. Please try again."))
+        : serverText(t, body?.message, t("Couldn't save the contact details. Please try again."));
       setContactGate({ ...contactGate, error: message, fields: [] });
       return;
     }
@@ -384,10 +399,10 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
     });
     setAddingActivity(false);
     if (!res.ok) {
-      toast.error("Failed to add activity. Please try again.");
+      toast.error(t("Failed to add activity. Please try again."));
       return;
     }
-    toast.success("Activity added.");
+    toast.success(t("Activity added."));
     setActBody("");
     setActOutcome("");
     router.refresh();
@@ -405,7 +420,7 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
       body: JSON.stringify({ done }),
     });
     if (!res.ok) {
-      toast.error("Failed to update task. Please try again.");
+      toast.error(t("Failed to update task. Please try again."));
       return;
     }
     router.refresh();
@@ -422,10 +437,10 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
     });
     setAddingTask(false);
     if (!res.ok) {
-      toast.error("Failed to add task. Please try again.");
+      toast.error(t("Failed to add task. Please try again."));
       return;
     }
-    toast.success("Task added.");
+    toast.success(t("Task added."));
     setTaskTitle("");
     setTaskDue("");
     router.refresh();
@@ -444,10 +459,10 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
     setUploading(false);
     e.target.value = "";
     if (!res.ok) {
-      toast.error("Failed to upload attachment. Please try again.");
+      toast.error(t("Failed to upload attachment. Please try again."));
       return;
     }
-    toast.success("File uploaded.");
+    toast.success(t("File uploaded."));
     router.refresh();
   }
 
@@ -456,7 +471,7 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
   const [converting, setConverting] = useState(false);
 
   const memberMap = Object.fromEntries(members.map((m) => [m.id, m.name]));
-  const stageItems = Object.fromEntries(stages.map((s) => [s.id, s.name]));
+  const stageItems = Object.fromEntries(stages.map((s) => [s.id, stageName(t, s.name)]));
   const currentStage = stages.find((s) => s.id === stageId);
 
   async function handleConvert() {
@@ -468,14 +483,14 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
         body: JSON.stringify({ leadId: lead.id }),
       });
       if (!res.ok) {
-        toast.error("Failed to convert lead");
+        toast.error(t("Failed to convert lead"));
         return;
       }
       const created = await res.json();
-      toast.success(res.status === 201 ? "Converted to building" : "Opening existing building");
+      toast.success(res.status === 201 ? t("Converted to building") : t("Opening existing building"));
       router.push("/accounts/" + created.id);
     } catch {
-      toast.error("Failed to convert lead");
+      toast.error(t("Failed to convert lead"));
     } finally {
       setConverting(false);
     }
@@ -491,14 +506,14 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
             lead.lostReason && (
               <span className="flex items-center gap-1.5 text-destructive">
                 <AlertCircle className="size-3.5" />
-                Lost reason: {lead.lostReason}
+                {t("Lost reason: {reason}", { reason: lead.lostReason })}
               </span>
             )
           }
           action={
             currentStage?.type === "WON" && (
               <Button size="sm" onClick={handleConvert} disabled={converting}>
-                {converting ? "Converting…" : "Convert to building"}
+                {converting ? t("Converting…") : t("Convert to building")}
               </Button>
             )
           }
@@ -507,20 +522,21 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
 
       {/* Two-column layout */}
       <div className="grid grid-cols-1 lg:grid-cols-[380px_1fr] gap-6 items-start">
-        {/* LEFT: Lead fields card */}
+        {/* LEFT: Lead fields card, and who is on the lead */}
+        <div className="space-y-6">
         <Card>
           <CardHeader className="border-b border-border pb-4">
-            <CardTitle className="text-base font-semibold">Lead Details</CardTitle>
+            <CardTitle className="text-base font-semibold">{t("Lead Details")}</CardTitle>
           </CardHeader>
           <CardContent className="pt-4">
             <form onSubmit={handleSave} className="space-y-4">
               <div className="space-y-1.5">
-                <Label htmlFor="title">Title <span className="text-destructive">*</span></Label>
+                <Label htmlFor="title">{t("Title")} <span className="text-destructive">*</span></Label>
                 <Input id="title" value={title} onChange={(e) => setTitle(e.target.value)} required />
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="contactName">Contact Name <span className="text-destructive">*</span></Label>
+                <Label htmlFor="contactName">{t("Contact Name")} <span className="text-destructive">*</span></Label>
                 {/* NOT required here: a contact name is optional until the lead enters a stage
                     flagged `requiresContact`, where the server enforces it and the move dialog
                     collects it. Demanding it on every edit would block a legitimate early-stage
@@ -531,26 +547,26 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <Label htmlFor="email">Email</Label>
+                  <Label htmlFor="email">{t("Email")}</Label>
                   <Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="phone">Phone</Label>
+                  <Label htmlFor="phone">{t("Phone")}</Label>
                   <Input id="phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
                 </div>
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="companyName">Building <span className="text-destructive">*</span></Label>
+                <Label htmlFor="companyName">{t("Building")} <span className="text-destructive">*</span></Label>
                 <Input id="companyName" value={companyName} onChange={(e) => setCompanyName(e.target.value)} required />
               </div>
 
               {isAdmin && owners.length > 0 && (
                 <div className="space-y-1.5">
-                  <Label htmlFor="ownerId">Owner</Label>
+                  <Label htmlFor="ownerId">{t("Owner")}</Label>
                   <Select items={Object.fromEntries(owners.map((o) => [o.id, o.name]))} value={ownerId} onValueChange={(val) => { if (val) setOwnerId(val); }}>
                     <SelectTrigger id="ownerId" className="w-full">
-                      <SelectValue placeholder="Select owner…" />
+                      <SelectValue placeholder={t("Select owner…")} />
                     </SelectTrigger>
                     <SelectContent>
                       <OwnerSelectItems owners={owners} grouped={groupOwners} />
@@ -561,14 +577,14 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
 
               {isAdmin && needsTeamChoice && teams.length > 0 && (
                 <div className="space-y-1.5">
-                  <Label htmlFor="ownerTeamId">Team</Label>
-                  <Select items={Object.fromEntries(teams.map((t) => [t.id, t.name]))} value={teamChoice} onValueChange={(val) => { if (val) setTeamChoice(val); }}>
+                  <Label htmlFor="ownerTeamId">{t("Team")}</Label>
+                  <Select items={Object.fromEntries(teams.map((tm) => [tm.id, tm.name]))} value={teamChoice} onValueChange={(val) => { if (val) setTeamChoice(val); }}>
                     <SelectTrigger id="ownerTeamId" className="w-full">
-                      <SelectValue placeholder="Choose a team…" />
+                      <SelectValue placeholder={t("Choose a team…")} />
                     </SelectTrigger>
                     <SelectContent>
-                      {teams.map((t) => (
-                        <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
+                      {teams.map((tm) => (
+                        <SelectItem key={tm.id} value={tm.id}>{tm.name}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
@@ -576,7 +592,7 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
               )}
 
               <div className="space-y-1.5">
-                <Label>Priority</Label>
+                <Label>{t("Priority")}</Label>
                 <Select items={PRIORITY_LABELS} value={priority} onValueChange={(val) => { if (val) setPriority(val); }}>
                   <SelectTrigger className="w-full">
                     <SelectValue />
@@ -590,22 +606,22 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
               </div>
 
               <div className="space-y-1.5">
-                <Label>Stage</Label>
+                <Label>{t("Stage")}</Label>
                 <Select items={stageItems} value={stageId} onValueChange={(val) => { if (val) handleMove(val); }}>
                   <SelectTrigger className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
                     {stages.map((s) => (
-                      <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
+                      <SelectItem key={s.id} value={s.id}>{stageName(t, s.name)}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
                 {currentStage && (
                   <div className="mt-1">
-                    {currentStage.type === "WON" && <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50 dark:text-green-400 dark:border-green-700 dark:bg-green-950 font-medium text-xs">WON</Badge>}
-                    {currentStage.type === "LOST" && <Badge variant="outline" className="text-red-700 border-red-300 bg-red-50 dark:text-red-400 dark:border-red-700 dark:bg-red-950 font-medium text-xs">LOST</Badge>}
-                    {currentStage.type === "OPEN" && <Badge variant="outline" className="text-sky-700 border-sky-300 bg-sky-50 dark:text-sky-400 dark:border-sky-700 dark:bg-sky-950 font-medium text-xs">OPEN</Badge>}
+                    {currentStage.type === "WON" && <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50 dark:text-green-400 dark:border-green-700 dark:bg-green-950 font-medium text-xs">{t.dyn("WON")}</Badge>}
+                    {currentStage.type === "LOST" && <Badge variant="outline" className="text-red-700 border-red-300 bg-red-50 dark:text-red-400 dark:border-red-700 dark:bg-red-950 font-medium text-xs">{t.dyn("LOST")}</Badge>}
+                    {currentStage.type === "OPEN" && <Badge variant="outline" className="text-sky-700 border-sky-300 bg-sky-50 dark:text-sky-400 dark:border-sky-700 dark:bg-sky-950 font-medium text-xs">{t.dyn("OPEN")}</Badge>}
                   </div>
                 )}
               </div>
@@ -615,12 +631,20 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
               <div className="flex items-center justify-between gap-3">
                 <PriorityBadge priority={priority} />
                 <Button type="submit" disabled={saving} size="sm">
-                  {saving ? "Saving…" : "Save changes"}
+                  {saving ? t("Saving…") : t("Save changes")}
                 </Button>
               </div>
             </form>
           </CardContent>
         </Card>
+
+        <LeadAssignees
+          leadId={lead.id}
+          ownerName={members.find((m) => m.id === lead.ownerId)?.name ?? owners.find((o) => o.id === lead.ownerId)?.name ?? "—"}
+          assignees={assignees}
+          candidates={assigneeCandidates}
+        />
+        </div>
 
         {/* RIGHT: Manual tabs — all panels stay in DOM */}
         <div className="w-full">
@@ -640,7 +664,7 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
                 aria-selected={activeTab === tab}
                 role="tab"
               >
-                {tab === "activity" ? "Activity" : tab === "tasks" ? "Tasks" : "Files"}
+                {tab === "activity" ? t("Activity") : tab === "tasks" ? t("Tasks") : t("Files")}
               </button>
             ))}
           </div>
@@ -649,13 +673,13 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
           <div hidden={activeTab !== "activity"}>
             <Card>
               <CardHeader className="border-b border-border pb-4">
-                <CardTitle className="text-base font-semibold">Activity Timeline</CardTitle>
+                <CardTitle className="text-base font-semibold">{t("Activity Timeline")}</CardTitle>
               </CardHeader>
               <CardContent className="pt-4 space-y-4">
                 {activities.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
                     <MessageSquare className="size-8 mb-2 opacity-40" />
-                    <p className="text-sm">No activity yet</p>
+                    <p className="text-sm">{t("No activity yet")}</p>
                   </div>
                 ) : (
                   <ul className="space-y-3">
@@ -666,12 +690,12 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 text-xs text-muted-foreground mb-0.5">
-                            <span className="font-medium text-foreground">{a.kind}</span>
-                            <span>{new Date(a.occurredAt).toLocaleDateString()}</span>
-                            <span>{(a.authorId ? memberMap[a.authorId] : null) ?? a.authorId ?? "unknown"}</span>
+                            <span className="font-medium text-foreground">{t.dyn(a.kind)}</span>
+                            <span>{fmtBaku(a.occurredAt, "date", t.locale)}</span>
+                            <span>{(a.authorId ? memberMap[a.authorId] : null) ?? a.authorId ?? t("unknown")}</span>
                           </div>
                           <p className="text-foreground">{a.body}</p>
-                          {a.outcome && <p className="text-muted-foreground italic text-xs mt-0.5">Outcome: {a.outcome}</p>}
+                          {a.outcome && <p className="text-muted-foreground italic text-xs mt-0.5">{t("Outcome: {outcome}", { outcome: a.outcome })}</p>}
                         </div>
                       </li>
                     ))}
@@ -681,9 +705,9 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
                 <Separator />
 
                 <form onSubmit={handleAddActivity} className="space-y-3">
-                  <p className="text-sm font-medium text-foreground">Add Activity</p>
+                  <p className="text-sm font-medium text-foreground">{t("Add Activity")}</p>
                   <div className="space-y-1.5">
-                    <Label>Kind</Label>
+                    <Label>{t("Kind")}</Label>
                     <Select items={ACTIVITY_KIND_LABELS} value={actKind} onValueChange={(val) => { if (val) setActKind(val); }}>
                       <SelectTrigger className="w-full">
                         <SelectValue />
@@ -696,27 +720,27 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
                     </Select>
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="actBody">Notes <span className="text-destructive">*</span></Label>
+                    <Label htmlFor="actBody">{t("Notes")} <span className="text-destructive">*</span></Label>
                     <Textarea
                       id="actBody"
                       rows={2}
-                      placeholder="Notes…"
+                      placeholder={t("Notes…")}
                       value={actBody}
                       onChange={(e) => setActBody(e.target.value)}
                       required
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="actOutcome">Outcome (optional)</Label>
+                    <Label htmlFor="actOutcome">{t("Outcome (optional)")}</Label>
                     <Input
                       id="actOutcome"
-                      placeholder="Outcome…"
+                      placeholder={t("Outcome…")}
                       value={actOutcome}
                       onChange={(e) => setActOutcome(e.target.value)}
                     />
                   </div>
                   <Button type="submit" size="sm" disabled={addingActivity}>
-                    {addingActivity ? "Adding…" : "Add activity"}
+                    {addingActivity ? t("Adding…") : t("Add activity")}
                   </Button>
                 </form>
               </CardContent>
@@ -727,42 +751,42 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
           <div hidden={activeTab !== "tasks"}>
             <Card>
               <CardHeader className="border-b border-border pb-4">
-                <CardTitle className="text-base font-semibold">Tasks</CardTitle>
+                <CardTitle className="text-base font-semibold">{t("Tasks")}</CardTitle>
               </CardHeader>
               <CardContent className="pt-4 space-y-4">
                 {tasks.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
                     <CheckCircle2 className="size-8 mb-2 opacity-40" />
-                    <p className="text-sm">No tasks yet</p>
+                    <p className="text-sm">{t("No tasks yet")}</p>
                   </div>
                 ) : (
                   <ul className="space-y-2">
-                    {tasks.map((t) => {
-                      const overdue = isOverdue(t.dueDate, t.done);
+                    {tasks.map((tk) => {
+                      const overdue = isOverdue(tk.dueDate, tk.done);
                       return (
-                        <li key={t.id} className="flex items-center gap-3 text-sm">
+                        <li key={tk.id} className="flex items-center gap-3 text-sm">
                           <button
                             type="button"
                             className="flex-none cursor-pointer text-muted-foreground hover:text-foreground transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
-                            onClick={() => handleToggleTask(t.id, !t.done)}
-                            aria-label={t.done ? "Mark as not done" : "Mark as done"}
+                            onClick={() => handleToggleTask(tk.id, !tk.done)}
+                            aria-label={tk.done ? t("Mark as not done") : t("Mark as done")}
                           >
-                            {t.done
+                            {tk.done
                               ? <CheckCircle2 className="size-4 text-green-600 dark:text-green-400" />
                               : <Circle className="size-4" />
                             }
                           </button>
-                          <span className={t.done ? "line-through text-muted-foreground flex-1 min-w-0" : "flex-1 min-w-0 text-foreground"}>
-                            {t.title}
+                          <span className={tk.done ? "line-through text-muted-foreground flex-1 min-w-0" : "flex-1 min-w-0 text-foreground"}>
+                            {tk.title}
                           </span>
-                          {t.dueDate && (
+                          {tk.dueDate && (
                             <span className="text-xs text-muted-foreground ml-auto shrink-0">
-                              {new Date(t.dueDate).toLocaleDateString()}
+                              {fmtBaku(tk.dueDate, "date", t.locale)}
                             </span>
                           )}
                           {overdue && (
                             <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 font-medium text-xs shrink-0">
-                              Overdue
+                              {t("Overdue")}
                             </Badge>
                           )}
                         </li>
@@ -774,20 +798,20 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
                 <Separator />
 
                 <form onSubmit={handleAddTask} className="space-y-3">
-                  <p className="text-sm font-medium text-foreground">Add Task</p>
+                  <p className="text-sm font-medium text-foreground">{t("Add Task")}</p>
                   <div className="flex gap-2">
                     <div className="flex-1 space-y-1.5">
-                      <Label htmlFor="taskTitle">Title <span className="text-destructive">*</span></Label>
+                      <Label htmlFor="taskTitle">{t("Title")} <span className="text-destructive">*</span></Label>
                       <Input
                         id="taskTitle"
-                        placeholder="New task…"
+                        placeholder={t("New task…")}
                         value={taskTitle}
                         onChange={(e) => setTaskTitle(e.target.value)}
                         required
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <Label htmlFor="taskDue">Due date</Label>
+                      <Label htmlFor="taskDue">{t("Due date")}</Label>
                       <Input
                         id="taskDue"
                         type="date"
@@ -798,7 +822,7 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
                     </div>
                   </div>
                   <Button type="submit" size="sm" disabled={addingTask}>
-                    {addingTask ? "Adding…" : "Add task"}
+                    {addingTask ? t("Adding…") : t("Add task")}
                   </Button>
                 </form>
               </CardContent>
@@ -809,13 +833,13 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
           <div hidden={activeTab !== "files"}>
             <Card>
               <CardHeader className="border-b border-border pb-4">
-                <CardTitle className="text-base font-semibold">Files</CardTitle>
+                <CardTitle className="text-base font-semibold">{t("Files")}</CardTitle>
               </CardHeader>
               <CardContent className="pt-4 space-y-4">
                 {attachments.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
                     <Paperclip className="size-8 mb-2 opacity-40" />
-                    <p className="text-sm">No files yet</p>
+                    <p className="text-sm">{t("No files yet")}</p>
                   </div>
                 ) : (
                   <ul className="space-y-2">
@@ -830,7 +854,7 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
                           {att.filename}
                         </a>
                         <span className="text-xs text-muted-foreground shrink-0">
-                          {(att.size / 1024).toFixed(1)} KB
+                          {t("{size} KB", { size: t.locale === "en" ? (att.size / 1024).toFixed(1) : (att.size / 1024).toFixed(1).replace(".", ",") })}
                         </span>
                       </li>
                     ))}
@@ -842,7 +866,7 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
                 <div className="space-y-2">
                   <Label htmlFor="fileUpload" className="flex items-center gap-1.5 cursor-pointer">
                     <Upload className="size-4" />
-                    Upload attachment
+                    {t("Upload attachment")}
                   </Label>
                   <Input
                     id="fileUpload"
@@ -851,7 +875,7 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
                     disabled={uploading}
                     className="cursor-pointer"
                   />
-                  {uploading && <p className="text-xs text-muted-foreground">Uploading…</p>}
+                  {uploading && <p className="text-xs text-muted-foreground">{t("Uploading…")}</p>}
                 </div>
               </CardContent>
             </Card>
@@ -864,7 +888,7 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
       {contactGate && (
         <ContactDialog
           open
-          stageName={contactGate.stage.name}
+          stageName={stageName(t, contactGate.stage.name)}
           lead={savedContact ?? lead}
           submitting={savingContact}
           error={contactGate.error}
@@ -875,7 +899,7 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
       )}
 
       {wonAsk && !contactGate && (
-        <WonDetailsDialog open stageName={wonAsk.name} onCancel={handleCancelMove} onConfirm={handleConfirmWon} />
+        <WonDetailsDialog open stageName={stageName(t, wonAsk.name)} onCancel={handleCancelMove} onConfirm={handleConfirmWon} />
       )}
 
       {/* Mounted only while a move is pending, so its clock reads (today, the default date) never
@@ -883,7 +907,7 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
       {pendingStage && !contactGate && (
         <NextActivityDialog
           open
-          stageName={pendingStage.stage.name}
+          stageName={stageName(t, pendingStage.stage.name)}
           stageType={pendingStage.stage.type === "WON" || pendingStage.stage.type === "LOST" ? pendingStage.stage.type : "OPEN"}
           submitting={moving}
           error={moveError}

@@ -16,6 +16,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { PageHeader } from "@/components/PageHeader";
+import { rich } from "@/lib/i18n/rich";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/core";
 
 type FieldType = "TEXT" | "NUMBER" | "CURRENCY" | "DATE";
 
@@ -41,10 +44,17 @@ type Props = {
 };
 
 const FIELD_TYPES: FieldType[] = ["TEXT", "NUMBER", "CURRENCY", "DATE"];
-const FIELD_TYPE_LABELS: Record<string, string> = { TEXT: "Text", NUMBER: "Number", CURRENCY: "Currency", DATE: "Date" };
+const FIELD_TYPE_KEYS: Record<FieldType, MessageKey> = { TEXT: "Text", NUMBER: "Number", CURRENCY: "Currency", DATE: "Date" };
 
 export function FieldSettings({ initialDefs, scopeQuery = "", switcher, isTemplate = false }: Props) {
+  const t = useT();
   const router = useRouter();
+  const FIELD_TYPE_LABELS: Record<string, string> = {
+    TEXT: t(FIELD_TYPE_KEYS.TEXT),
+    NUMBER: t(FIELD_TYPE_KEYS.NUMBER),
+    CURRENCY: t(FIELD_TYPE_KEYS.CURRENCY),
+    DATE: t(FIELD_TYPE_KEYS.DATE),
+  };
   const [defs, setDefs] = useState<FieldDef[]>(initialDefs);
 
   // Inline edit state
@@ -67,27 +77,27 @@ export function FieldSettings({ initialDefs, scopeQuery = "", switcher, isTempla
       body: JSON.stringify(patch),
     });
     if (res.status === 409) {
-      toast.error("A field with that label already exists.");
+      toast.error(t("A field with that label already exists."));
     } else if (res.ok) {
       const updated = await res.json() as FieldDef;
       setDefs((prev) => prev.map((d) => (d.id === def.id ? { ...d, label: updated.label, type: updated.type } : d)));
       cancelEdit(def.id);
-      toast.success("Field saved.");
+      toast.success(t("Field saved."));
       router.refresh();
     } else {
-      toast.error("Failed to save field. Please try again.");
+      toast.error(t("Failed to save field. Please try again."));
     }
   }
 
   async function handleDelete(id: string) {
-    if (!confirm("Delete this field? All values stored for it will be removed.")) return;
+    if (!confirm(t("Delete this field? All values stored for it will be removed."))) return;
     const res = await fetch(`/api/account-fields/${id}${scopeQuery}`, { method: "DELETE" });
     if (res.ok) {
       setDefs((prev) => prev.filter((d) => d.id !== id));
-      toast.success("Field deleted.");
+      toast.success(t("Field deleted."));
       router.refresh();
     } else {
-      toast.error("Failed to delete field. Please try again.");
+      toast.error(t("Failed to delete field. Please try again."));
     }
   }
 
@@ -105,7 +115,7 @@ export function FieldSettings({ initialDefs, scopeQuery = "", switcher, isTempla
       body: JSON.stringify({ orderedIds: next.map((d) => d.id) }),
     });
     if (!res.ok) {
-      toast.error("Failed to reorder fields. Please try again.");
+      toast.error(t("Failed to reorder fields. Please try again."));
       setDefs(defs);
       return;
     }
@@ -127,44 +137,45 @@ export function FieldSettings({ initialDefs, scopeQuery = "", switcher, isTempla
     });
     setAdding(false);
     if (res.status === 409) {
-      toast.error("A field with that label already exists.");
+      toast.error(t("A field with that label already exists."));
       return;
     }
     if (!res.ok) {
-      toast.error("Failed to add field. Please try again.");
+      toast.error(t("Failed to add field. Please try again."));
       return;
     }
     const created = await res.json() as FieldDef;
     setDefs((prev) => [...prev, created]);
     setNewLabel("");
     setNewType("TEXT");
-    toast.success("Field added.");
+    toast.success(t("Field added."));
     router.refresh();
   }
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
       <PageHeader
-        title="Custom Fields"
-        subtitle={isTemplate ? "Default fields for newly created teams." : "Define fields shown on every building of this team."}
+        title={t("Custom Fields")}
+        subtitle={isTemplate ? t("Default fields for newly created teams.") : t("Define fields shown on every building of this team.")}
         action={switcher}
       />
 
       {isTemplate && (
         <p className="rounded-lg border border-input bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-          You are editing the <span className="font-medium text-foreground">default template</span>.
-          Changes apply only to teams created later; existing teams keep their own fields.
+          {rich(t("You are editing the {template}. Changes apply only to teams created later; existing teams keep their own fields."), {
+            template: <span className="font-medium text-foreground">{t("default template")}</span>,
+          })}
         </p>
       )}
 
       {/* Fields card */}
       <Card>
         <CardHeader>
-          <CardTitle>Fields</CardTitle>
+          <CardTitle>{t("Fields")}</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
           {defs.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-4 text-center">No custom fields yet — add one below.</p>
+            <p className="text-sm text-muted-foreground py-4 text-center">{t("No custom fields yet — add one below.")}</p>
           ) : (
             <div className="divide-y divide-border">
               {defs.map((def, idx) => {
@@ -181,7 +192,7 @@ export function FieldSettings({ initialDefs, scopeQuery = "", switcher, isTempla
                           value={ed.label ?? def.label}
                           onChange={(e) => setEditing((prev) => ({ ...prev, [def.id]: { ...prev[def.id], label: e.target.value } }))}
                           className="h-7 text-sm w-44"
-                          aria-label="Field label"
+                          aria-label={t("Field label")}
                         />
                       ) : (
                         <span className="text-sm font-medium text-foreground">{def.label}</span>
@@ -202,8 +213,8 @@ export function FieldSettings({ initialDefs, scopeQuery = "", switcher, isTempla
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            {FIELD_TYPES.map((t) => (
-                              <SelectItem key={t} value={t}>{FIELD_TYPE_LABELS[t]}</SelectItem>
+                            {FIELD_TYPES.map((ft) => (
+                              <SelectItem key={ft} value={ft}>{FIELD_TYPE_LABELS[ft]}</SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
@@ -221,7 +232,7 @@ export function FieldSettings({ initialDefs, scopeQuery = "", switcher, isTempla
                         className="h-7 w-7 p-0"
                         onClick={() => handleReorder(def.id, "up")}
                         disabled={idx === 0}
-                        aria-label="Move field up"
+                        aria-label={t("Move field up")}
                       >
                         <ChevronUp className="h-3.5 w-3.5" />
                       </Button>
@@ -232,7 +243,7 @@ export function FieldSettings({ initialDefs, scopeQuery = "", switcher, isTempla
                         className="h-7 w-7 p-0"
                         onClick={() => handleReorder(def.id, "down")}
                         disabled={idx === defs.length - 1}
-                        aria-label="Move field down"
+                        aria-label={t("Move field down")}
                       >
                         <ChevronDown className="h-3.5 w-3.5" />
                       </Button>
@@ -245,7 +256,7 @@ export function FieldSettings({ initialDefs, scopeQuery = "", switcher, isTempla
                             size="sm"
                             className="h-7 w-7 p-0 text-green-600 hover:text-green-700 hover:bg-green-50 dark:hover:bg-green-950"
                             onClick={() => saveEdit(def)}
-                            aria-label="Save field"
+                            aria-label={t("Save field")}
                           >
                             <Check className="h-3.5 w-3.5" />
                           </Button>
@@ -255,7 +266,7 @@ export function FieldSettings({ initialDefs, scopeQuery = "", switcher, isTempla
                             size="sm"
                             className="h-7 w-7 p-0"
                             onClick={() => cancelEdit(def.id)}
-                            aria-label="Cancel edit"
+                            aria-label={t("Cancel edit")}
                           >
                             <X className="h-3.5 w-3.5" />
                           </Button>
@@ -267,7 +278,7 @@ export function FieldSettings({ initialDefs, scopeQuery = "", switcher, isTempla
                           size="sm"
                           className="h-7 w-7 p-0"
                           onClick={() => startEdit(def)}
-                          aria-label="Edit field"
+                          aria-label={t("Edit field")}
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
@@ -279,7 +290,7 @@ export function FieldSettings({ initialDefs, scopeQuery = "", switcher, isTempla
                         size="sm"
                         className="h-7 w-7 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
                         onClick={() => handleDelete(def.id)}
-                        aria-label="Delete field"
+                        aria-label={t("Delete field")}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
@@ -295,37 +306,37 @@ export function FieldSettings({ initialDefs, scopeQuery = "", switcher, isTempla
       {/* Add field card */}
       <Card>
         <CardHeader>
-          <CardTitle>Add Field</CardTitle>
+          <CardTitle>{t("Add Field")}</CardTitle>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleAdd} className="flex flex-wrap gap-3 items-end">
             <div className="space-y-1.5">
-              <Label htmlFor="new-field-label">Label <span className="text-destructive">*</span></Label>
+              <Label htmlFor="new-field-label">{t("Label")} <span className="text-destructive">*</span></Label>
               <Input
                 id="new-field-label"
                 className="w-48"
-                placeholder="e.g. Total area"
+                placeholder={t("e.g. Total area")}
                 value={newLabel}
                 onChange={(e) => setNewLabel(e.target.value)}
                 required
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="new-field-type">Type</Label>
+              <Label htmlFor="new-field-type">{t("Type")}</Label>
               <Select items={FIELD_TYPE_LABELS} value={newType} onValueChange={(v) => { if (v) setNewType(v as FieldType); }}>
                 <SelectTrigger id="new-field-type" className="w-32">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {FIELD_TYPES.map((t) => (
-                    <SelectItem key={t} value={t}>{FIELD_TYPE_LABELS[t]}</SelectItem>
+                  {FIELD_TYPES.map((ft) => (
+                    <SelectItem key={ft} value={ft}>{FIELD_TYPE_LABELS[ft]}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
             <Button type="submit" disabled={adding} className="shrink-0">
               <Plus className="h-4 w-4 mr-1.5" />
-              {adding ? "Adding…" : "Add Field"}
+              {adding ? t("Adding…") : t("Add Field")}
             </Button>
           </form>
         </CardContent>

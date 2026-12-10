@@ -2,15 +2,15 @@ import { Prisma } from "@prisma/client";
 import type { PrismaClient, ProspectPlan } from "@prisma/client";
 import { z } from "zod";
 import { ForbiddenError, NotFoundError, type SessionUser } from "@/lib/auth/guards";
-import { leadScopeWhere, resolveAssignableOwner } from "./scope";
+import { planEntryScopeWhere, resolveAssignableOwner } from "./scope";
 import { normalizeBuildingName } from "./building-claim";
 
 // A PROSPECT PLAN — a salesperson's trip: "Bayil, 5-12 Dec", a name, an area, a date range, and the
 // buildings they mean to visit (Prospect.planId). Sibling of prospects.ts and it holds the same
 // three rules; read the header there for the reasoning.
 //
-//  1. SCOPE IS COMPOSED, NEVER SPREAD: `{ AND: [leadScopeWhere(user), ...filters] }`. A top-level
-//     `OR` beside the scope FAILS OPEN (scope.ts:127-146). leadScopeWhere throws for PARTNER_VIEWER
+//  1. SCOPE IS COMPOSED, NEVER SPREAD: `{ AND: [planEntryScopeWhere(user), ...filters] }`. A top-level
+//     `OR` beside the scope FAILS OPEN (scope.ts:127-146). planEntryScopeWhere throws for PARTNER_VIEWER
 //     and ONBOARDING, so those are refused for free. A plan is visible to exactly whoever sees its
 //     buildings: a MEMBER their own, a COMPANY_ADMIN the team's, a SUPER_ADMIN the company's.
 //  2. SINGLE-ROW ACCESS IS ONE SCOPED QUERY (`findFirst` with id inside the AND), never
@@ -75,7 +75,7 @@ function blankToNull(v: string | null | undefined): string | null {
 function scopedWhere(
   user: SessionUser, filters: Prisma.ProspectPlanWhereInput[],
 ): Prisma.ProspectPlanWhereInput {
-  const scope: Prisma.ProspectPlanWhereInput = leadScopeWhere(user);
+  const scope: Prisma.ProspectPlanWhereInput = planEntryScopeWhere(user);
   return { AND: [scope, ...filters.filter((f) => Object.keys(f).length > 0)] };
 }
 

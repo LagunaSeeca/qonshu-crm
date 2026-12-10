@@ -40,6 +40,9 @@ const Create = z.object({
   // scope.ts); dropped for every other actor, so it cannot be used to plant a lead in another
   // team's book.
   teamId: z.string().optional(),
+  // The other people on the lead, besides its owner. Every id is re-validated against the lead's
+  // team in createLead; one that does not qualify refuses the whole request.
+  assigneeIds: z.array(z.string().min(1)).max(50).optional(),
 });
 export async function POST(req: NextRequest) {
   try {

@@ -2,11 +2,13 @@ import Link from "next/link";
 import { ClipboardCheck, UserX } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { createTranslator, type MessageKey, type Translator } from "@/lib/i18n/core";
+import { rich } from "@/lib/i18n/rich";
 import type { OnboardingQueueRow } from "@/lib/tenant/onboarding";
 
 export type QueueStatus = "all" | "mine" | "unstaffed" | "overdue";
 
-export const QUEUE_STATUS_OPTIONS = [
+export const QUEUE_STATUS_OPTIONS: { value: QueueStatus; label: MessageKey }[] = [
   { value: "all", label: "All" },
   { value: "mine", label: "Mine only" },
   { value: "unstaffed", label: "No onboarding staff" },
@@ -38,13 +40,17 @@ export function filterAndSortQueue(
     );
 }
 
+// Rendered on the SERVER (it takes a function prop), so the translator is passed in, not read from
+// the client context.
 export function OnboardingQueueView({
+  t = createTranslator("en"),
   rows,
   filtered,
   teams,
   activeTeam,
   teamHref,
 }: {
+  t?: Translator;
   rows: OnboardingQueueRow[];
   filtered: boolean;
   teams?: string[];
@@ -57,20 +63,20 @@ export function OnboardingQueueView({
   return (
     <div className="space-y-4">
       {teams && teams.length > 1 && teamHref && (
-        <nav aria-label="Filter by team" className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-muted-foreground">Team</span>
-          {[null, ...teams].map((t) => {
-            const active = (t ?? undefined) === activeTeam;
+        <nav aria-label={t("Filter by team")} className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-muted-foreground">{t("Team")}</span>
+          {[null, ...teams].map((name) => {
+            const active = (name ?? undefined) === activeTeam;
             return (
               <Link
-                key={t ?? "__all__"}
-                href={teamHref(t)}
+                key={name ?? "__all__"}
+                href={teamHref(name)}
                 aria-current={active ? "true" : undefined}
                 className={`rounded-full border px-3 py-0.5 text-xs transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                   active ? "bg-primary text-primary-foreground border-primary" : "border-border hover:bg-muted/40"
                 }`}
               >
-                {t ?? "All teams"}
+                {name ?? t("All teams")}
               </Link>
             );
           })}
@@ -81,31 +87,32 @@ export function OnboardingQueueView({
         <div className="flex flex-col items-center justify-center py-16 text-center rounded-lg border border-dashed border-border">
           <ClipboardCheck className="size-8 mb-2 opacity-40 text-muted-foreground" />
           <p className="text-muted-foreground text-sm">
-            {filtered ? "No buildings match these filters" : "No buildings are mid-onboarding"}
+            {filtered ? t("No buildings match these filters") : t("No buildings are mid-onboarding")}
           </p>
           <p className="text-xs text-muted-foreground mt-1">
-            {filtered ? "Try clearing the search or filters" : "Every building in your scope has finished its checklist"}
+            {filtered ? t("Try clearing the search or filters") : t("Every building in your scope has finished its checklist")}
           </p>
         </div>
       ) : (
         <>
           <p className="text-sm text-muted-foreground" aria-live="polite">
-            <span className="font-medium text-foreground tabular-nums">{rows.length}</span>{" "}
-            {rows.length === 1 ? "building" : "buildings"} onboarding
-            {unstaffed > 0 && <> · <span className="tabular-nums">{unstaffed}</span> with no onboarding staff</>}
-            {overdue > 0 && <> · <span className="tabular-nums">{overdue}</span> with overdue steps</>}
-            . Most neglected first.
+            {rich(rows.length === 1 ? t("{count} building onboarding") : t("{count} buildings onboarding"), {
+              count: <span className="font-medium text-foreground tabular-nums">{rows.length}</span>,
+            })}
+            {unstaffed > 0 && <> · {rich(t("{count} with no onboarding staff"), { count: <span className="tabular-nums">{unstaffed}</span> })}</>}
+            {overdue > 0 && <> · {rich(t("{count} with overdue steps"), { count: <span className="tabular-nums">{overdue}</span> })}</>}
+            . {t("Most neglected first.")}
           </p>
           <div className="rounded-lg border border-border overflow-x-auto">
             <Table>
               <TableHeader>
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
-                  <TableHead className="font-semibold text-foreground">Building</TableHead>
-                  <TableHead className="font-semibold text-foreground">Team</TableHead>
-                  <TableHead className="font-semibold text-foreground">Building manager</TableHead>
-                  <TableHead className="font-semibold text-foreground w-48">Progress</TableHead>
-                  <TableHead className="font-semibold text-foreground">Next step</TableHead>
-                  <TableHead className="text-right font-semibold text-foreground">Overdue</TableHead>
+                  <TableHead className="font-semibold text-foreground">{t("Building")}</TableHead>
+                  <TableHead className="font-semibold text-foreground">{t("Team")}</TableHead>
+                  <TableHead className="font-semibold text-foreground">{t("Building manager")}</TableHead>
+                  <TableHead className="font-semibold text-foreground w-48">{t("Progress")}</TableHead>
+                  <TableHead className="font-semibold text-foreground">{t("Next step")}</TableHead>
+                  <TableHead className="text-right font-semibold text-foreground">{t("Overdue")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -124,9 +131,9 @@ export function OnboardingQueueView({
                           <Badge
                             variant="outline"
                             className="ml-2 align-middle border-amber-500/50 text-amber-700 dark:text-amber-400"
-                            title="No onboarding staff are assigned to this building"
+                            title={t("No onboarding staff are assigned to this building")}
                           >
-                            <UserX className="size-3" aria-hidden /> No onboarding staff
+                            <UserX className="size-3" aria-hidden /> {t("No onboarding staff")}
                           </Badge>
                         )}
                       </TableCell>
@@ -136,7 +143,7 @@ export function OnboardingQueueView({
                         <div className="flex items-center gap-2">
                           <div
                             role="progressbar"
-                            aria-label={`${r.accountName} onboarding progress`}
+                            aria-label={t("{name} onboarding progress", { name: r.accountName })}
                             aria-valuemin={0}
                             aria-valuemax={r.total}
                             aria-valuenow={r.done}
@@ -149,12 +156,12 @@ export function OnboardingQueueView({
                           </span>
                         </div>
                       </TableCell>
-                      <TableCell className="max-w-64 truncate" title={r.nextStepTitle ?? undefined}>
-                        {r.nextStepTitle ?? <span className="text-muted-foreground">—</span>}
+                      <TableCell className="max-w-64 truncate" title={r.nextStepTitle ? t.dyn(r.nextStepTitle) : undefined}>
+                        {r.nextStepTitle ? t.dyn(r.nextStepTitle) : <span className="text-muted-foreground">—</span>}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {r.overdueCount > 0 ? (
-                          <Badge variant="destructive">{r.overdueCount} overdue</Badge>
+                          <Badge variant="destructive">{t("{count} overdue", { count: t.num(r.overdueCount) })}</Badge>
                         ) : (
                           <span className="text-muted-foreground">0</span>
                         )}

@@ -1,7 +1,7 @@
 import type { PrismaClient, Account } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
 import { assertCan, can, NotFoundError } from "@/lib/auth/guards";
-import { listAccounts, getAccount } from "./accounts";
+import { listAccounts, listAccountsForView, getAccount, getAccountForView } from "./accounts";
 import { bakuToday } from "@/lib/baku-time";
 import { inclusiveEndDate } from "@/lib/reports/period";
 import { fetchAllPayments, countUniquePayers, type AllPayments } from "./partner-payments";
@@ -187,7 +187,11 @@ export async function getCompanyAnalytics(
   // `paymentsByAccount` INSTEAD OF the caller paging the same partner/range a second time. It is
   // opt-in because the rows carry payer identity (user_id / user_name): only a caller that gates
   // detail on `view_payment_detail` may ask for them (today: getReport). Nothing is persisted.
-  opts?: { accountId?: string; includePayments?: boolean },
+  //
+  // `readScope` widens a COMPANY_ADMIN from their own team to every building (accountReadScopeWhere).
+  // Passed by the surfaces that SHOW analytics: /analytics, its API and the dashboard's building and
+  // usage tiles. Off by default, so the reports keep matching their team-scoped rows.
+  opts?: { accountId?: string; includePayments?: boolean; readScope?: boolean },
 ): Promise<CompanyAnalytics> {
   // TWO GATES, AND THE SECOND ONE CHANGES THE RETURN TYPE.
   //
@@ -211,16 +215,19 @@ export async function getCompanyAnalytics(
   // upstream instead of silently widening to company-wide.
   // Every branch resolves through a scope-aware reader (listAccounts / getAccount, both built on
   // accountScopeWhere), so the fan-out below can only reach accounts the caller may see: a member
-  // their managed accounts, a team admin their team, a partner exactly their own account.
+  // their managed accounts, a team admin their team (every team with `readScope`), a partner exactly
+  // their own account.
+  const list = opts?.readScope ? listAccountsForView : listAccounts;
+  const getOne = opts?.readScope ? getAccountForView : getAccount;
   let accounts: Account[];
   if (user.role === "PARTNER_VIEWER") {
-    accounts = await listAccounts(db, user); // pinned to user.accountId; empty when unset
+    accounts = await list(db, user); // pinned to user.accountId; empty when unset
   } else if (opts?.accountId) {
-    const acc = await getAccount(db, user, opts.accountId);
+    const acc = await getOne(db, user, opts.accountId);
     if (!acc) throw new NotFoundError("account not in scope");
     accounts = [acc];
   } else {
-    accounts = await listAccounts(db, user);
+    accounts = await list(db, user);
   }
 
   // The Partner API takes plain YYYY-MM-DD bounds.

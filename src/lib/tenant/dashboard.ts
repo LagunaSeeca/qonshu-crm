@@ -1,10 +1,10 @@
 import type { PrismaClient } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/guards";
-import { leadScopeWhere, accountScopeWhere } from "./scope";
+import { leadScopeWhere, accountScopeWhere, planEntryScopeWhere } from "./scope";
 import { listCompanySettlements } from "./settlements";
 import { listCompanyServiceFees } from "./service-fees";
-import { listAccounts } from "./accounts";
+import { listAccounts, listAccountsForView } from "./accounts";
 import { getCompanyAnalytics, hasMoney, type CompanyAnalytics } from "./company-analytics";
 import { openWorkWhere, type WorkAudience } from "./work";
 import { inclusiveEnd, inclusiveEndDate } from "@/lib/reports/period";
@@ -167,7 +167,7 @@ function workAudience(user: SessionUser): WorkAudience {
  *   `status=open|won|lost|all`, `mine=1`, `teamId=<id>|all`, `who=team`.
  *
  * Per role, so the destination's row count equals the tile:
- *   MEMBER        `?status=open&mine=1`      -- own leads, which is the member's whole scope
+ *   MEMBER        `?status=open&mine=1`      -- leads they own or are assigned to, their whole scope
  *   COMPANY_ADMIN `?status=open&teamId=<id>` -- their one team, matching leadScopeWhere
  *   SUPER_ADMIN   `?status=open&teamId=all`  -- every team in the company context
  * `mine=1` is emitted ONLY for a MEMBER: for an admin the tile counts the team, so pinning the
@@ -213,11 +213,20 @@ export async function getDashboardStats(
   db: PrismaClient,
   user: SessionUser,
   range: { from: Date; to: Date },
-  opts?: { analytics?: CompanyAnalytics },
+  // `readScope`: the dashboard PAGE passes it, the reports do not. It widens the BUILDING AND USAGE
+  // tiles of a COMPANY_ADMIN to every team's buildings, because that is what /accounts and /analytics
+  // list now and a tile must equal the page it opens. Everything else here keeps its own scope: the
+  // finance block matches the team-scoped Settlements and Service fees pages, and leads, meetings
+  // and tasks are the team's.
+  opts?: { analytics?: CompanyAnalytics; readScope?: boolean },
 ): Promise<DashboardStatsResult> {
   // leadScopeWhere throws for PARTNER_VIEWER / companyless callers, so the CRM numbers below can
-  // never be computed outside a scope. Member = own leads, team admin = team, super admin = company.
+  // never be computed outside a scope. Member = the leads they own or are assigned to, team admin =
+  // team, super admin = company. A lead with several people on it is still ONE row in every query
+  // below (the membership is an EXISTS test, not a join), so it counts once.
   const leadWhere = leadScopeWhere(user);
+  // Planner entries and prospects belong to one person each; the lead scope would add a colleague's.
+  const personalWhere = planEntryScopeWhere(user);
   const { companyId } = leadWhere;
   // Stages of the teams in view: the caller's own team, or every team's (not the org template
   // rows, teamId null) for a super admin.
@@ -238,9 +247,9 @@ export async function getDashboardStats(
   // permission failure being avoided — it is the dashboard deciding the figure does not belong in
   // a money-free DTO at all, and saving the query while it is at it.
   const withMoney = can(user, "view_money_analytics");
-  // The account-relation filter for the counts below. It is the SAME scope listAccounts() reads
-  // under (both are accountScopeWhere), so filtering through the relation describes exactly the
-  // row set the old `accountId: { in: [...] }` list did — without materializing the ids.
+  // The account-relation filter for the MEETING AND TASK counts below: the caller's own book
+  // (accountScopeWhere), never the wider read scope, so the numbers match /work. Filtering through
+  // the relation avoids materializing the ids.
   const accountWhere = accountScopeWhere(user);
   const [leads, stages, accounts, analytics, settlements, serviceFees] = await Promise.all([
     // Only the fields the roll-ups below read. For a SUPER_ADMIN `leadWhere` is the whole company,
@@ -253,8 +262,8 @@ export async function getDashboardStats(
       orderBy: [{ order: "asc" }, { name: "asc" }],
       select: { id: true, name: true, type: true, teamId: true, team: { select: { name: true } } },
     }),
-    listAccounts(db, user),
-    opts?.analytics ?? getCompanyAnalytics(db, user, range),
+    opts?.readScope ? listAccountsForView(db, user) : listAccounts(db, user),
+    opts?.analytics ?? getCompanyAnalytics(db, user, range, { readScope: opts?.readScope }),
     // THE RANGE IS PASSED, not defaulted. Called without a period, listCompanySettlements falls
     // back to currentSettlementPeriod() (this calendar month), so the three cash KPIs described a
     // different window from every other figure in this DTO: the period selector moved sales,
@@ -347,13 +356,13 @@ export async function getDashboardStats(
       // Counted on `completedAt`, the moment it was ticked, like `occurredAt` on the other three --
       // NOT on `dueDate`: a meeting planned for Monday and done on Friday belongs to Friday. Rows
       // ticked before the column existed were backfilled with their dueDate.
-      db.planEntry.count({ where: { AND: [leadWhere, { kind: "MEETING", done: true, completedAt: inPeriod }] } }),
+      db.planEntry.count({ where: { AND: [personalWhere, { kind: "MEETING", done: true, completedAt: inPeriod }] } }),
       // BUILDING-REGISTER VISITS. ProspectAttempt has no visibility columns of its own -- the
       // parent Prospect is the authorization (prospects.ts listAttempts) -- so it is scoped THROUGH
-      // THE RELATION. Prospect carries companyId/teamId/ownerId with the same meaning as Lead,
-      // which is why `leadWhere` is the right scope for it (prospects.ts scopedWhere does the same).
+      // THE RELATION. Prospect carries its own companyId/teamId/ownerId and belongs to one person,
+      // which is why `personalWhere` is the right scope for it (prospects.ts scopedWhere does the same).
       // There is no `done` flag: an attempt is a record of something that already happened.
-      db.prospectAttempt.count({ where: { companyId, prospect: leadWhere, channel: "VISIT", occurredAt: inPeriod } }),
+      db.prospectAttempt.count({ where: { companyId, prospect: personalWhere, channel: "VISIT", occurredAt: inPeriod } }),
       // ---- OPEN / OVERDUE: period-independent, one shared where-builder. ----
       db.task.count({ where: openWhere.task }),
       db.task.count({ where: overdueWhere.task }),

@@ -1,13 +1,13 @@
 import type { PrismaClient, PlatformInstallSnapshot } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
 import { NotFoundError } from "@/lib/auth/guards";
-import { getAccount, getWritableAccount } from "./accounts";
+import { getAccountForView, getWritableAccount } from "./accounts";
 
 export async function getAccountInstallSnapshots(db: PrismaClient, user: SessionUser, accountId: string): Promise<PlatformInstallSnapshot[]> {
-  const acc = await getAccount(db, user, accountId);
+  const acc = await getAccountForView(db, user, accountId);
   if (!acc) throw new NotFoundError("account not in scope");
   return db.platformInstallSnapshot.findMany({
-    // acc.companyId, not user.companyId: getAccount has already decided the caller may see this
+    // acc.companyId, not user.companyId: getAccountForView has already decided the caller may see this
     // account, and a SUPER_ADMIN acting on it has no companyId of its own to filter by.
     where: { companyId: acc.companyId, accountId },
     orderBy: { capturedOn: "asc" },

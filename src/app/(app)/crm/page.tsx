@@ -5,6 +5,7 @@ import { prisma } from "@/db/client";
 import { listStages } from "@/lib/tenant/stages";
 import { listLeadCards } from "@/lib/tenant/leads";
 import { PageHeader } from "@/components/PageHeader";
+import { getT } from "@/lib/i18n/server";
 import { TeamSwitcher } from "@/components/TeamSwitcher";
 import { Board } from "./Board";
 import { loadTeams, resolveViewScope } from "../_lib/pickers";
@@ -13,6 +14,7 @@ export default async function CrmBoardPage({ searchParams }: { searchParams: Pro
   const user = await getSessionUser();
   if (!user) redirect("/login");
   const sp = await searchParams;
+  const t = await getT();
 
   // The owner has no team of their own: the board shows ONE team's pipeline at a time, picked by
   // `?teamId=`. Everyone else always gets their own team's pipeline.
@@ -29,8 +31,8 @@ export default async function CrmBoardPage({ searchParams }: { searchParams: Pro
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Sales CRM"
-        subtitle="Manage your pipeline"
+        title={t("Sales CRM")}
+        subtitle={t("Manage your pipeline")}
         action={isSuper && teamId ? <TeamSwitcher teams={teams} value={teamId} /> : undefined}
       />
       <Board

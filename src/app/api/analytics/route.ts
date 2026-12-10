@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
     }
     const accountId = sp.get("accountId") ?? undefined;
     return NextResponse.json(
-      await getCompanyAnalytics(prisma, user, { from: range.from, to: range.to }, { accountId }),
+      await getCompanyAnalytics(prisma, user, { from: range.from, to: range.to }, { accountId, readScope: true }),
     );
   } catch (e) { return errorResponse(e); }
 }

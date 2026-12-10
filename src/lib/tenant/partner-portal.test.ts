@@ -6,7 +6,7 @@ import { getAccount, listAccounts } from "./accounts";
 import { getCompanyAnalytics, hasMoney } from "./company-analytics";
 import { listCompanySettlements } from "./settlements";
 import { listCompanyServiceFees } from "./service-fees";
-import { leadScopeWhere, leadReadScopeWhere, accountScopeWhere } from "./scope";
+import { leadMembership, leadScopeWhere, leadReadScopeWhere, accountScopeWhere } from "./scope";
 import { listLeadCards, getLeadForView } from "./leads";
 import { createUser, InvalidUserRoleError } from "./users";
 import { ForbiddenError } from "@/lib/auth/guards";
@@ -244,10 +244,10 @@ describe("partner portal security", () => {
     const listAdmin = await listAccounts(testPrisma, adminUser);
     expect(listAdmin).toHaveLength(2);
 
-    // Scope: admin = their team; member = their team AND their own rows. UNCHANGED by the
+    // Scope: admin = their team; member = their team AND the rows they own or are assigned to. UNCHANGED by the
     // company-wide CRM read — this is the WRITE scope, and it is the gate on every mutation.
     expect(leadScopeWhere(adminUser)).toEqual({ companyId: adminUser.companyId, teamId: adminUser.teamId });
-    expect(leadScopeWhere(memberUser)).toEqual({ companyId: memberUser.companyId, teamId: memberUser.teamId, ownerId: memberUser.id });
+    expect(leadScopeWhere(memberUser)).toEqual({ companyId: memberUser.companyId, teamId: memberUser.teamId, AND: [leadMembership(memberUser.id)] });
     // The READ scope is company-wide for both, and the account scope is untouched by either: a
     // member still sees only the accounts they manage or are assigned to (asserted above).
     expect(leadReadScopeWhere(adminUser)).toEqual({ companyId: adminUser.companyId });

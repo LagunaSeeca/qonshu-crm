@@ -3,6 +3,7 @@ import { prisma } from "@/db/client";
 import { getSessionUser } from "@/lib/auth/session";
 import { getReport, toCsv } from "@/lib/tenant/reports";
 import { resolvePeriod, type PeriodType } from "@/lib/reports/period";
+import { getT } from "@/lib/i18n/server";
 import { errorResponse, UnauthorizedError } from "@/lib/http";
 
 export async function GET(req: NextRequest) {
@@ -25,7 +26,7 @@ export async function GET(req: NextRequest) {
       label: period.label,
       accountId: sp.get("accountId") ?? undefined,
     });
-    const csv = toCsv(report);
+    const csv = toCsv(report, await getT());
     return new NextResponse(csv, {
       headers: {
         "Content-Type": "text/csv; charset=utf-8",

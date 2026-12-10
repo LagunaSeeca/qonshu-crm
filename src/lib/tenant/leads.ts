@@ -1,6 +1,7 @@
 import type { PrismaClient, Lead, Priority, Prisma, Stage, StageType, TaskKind } from "@prisma/client";
 import { ForbiddenError, NotFoundError, isAdmin, type SessionUser } from "@/lib/auth/guards";
-import { leadInWriteScope, leadReadScopeWhere, leadScopeWhere, resolveLeadOwner } from "./scope";
+import { leadInWriteScope, leadMembership, leadReadScopeWhere, leadScopeWhere, resolveLeadOwner } from "./scope";
+import { addLeadAssignees, canManageLeadAssignees, pruneLeadAssignments, type LeadPerson } from "./lead-assignments";
 import { assertBuildingUnclaimed, BuildingClaimedError, normalizeBuildingName } from "./building-claim";
 import { removeLeadDir } from "@/lib/files/storage";
 import { convertLeadToAccount } from "./lead-conversion";
@@ -108,6 +109,9 @@ export type CreateLeadInput = {
   // owner — a COMPANY_ADMIN or MEMBER cannot move a lead with a forged teamId.
   teamId?: string;
   expectedCloseDate?: Date | null;
+  // People who work the lead WITH its owner. Validated against the database in the same
+  // transaction (lead-assignments.ts); one person who may not be assigned refuses the create.
+  assigneeIds?: string[];
 };
 
 // Create a lead and claim its building, in ONE transaction.
@@ -168,7 +172,7 @@ export async function createLeadInTx(tx: Tx, user: SessionUser, data: CreateLead
 
   await assertBuildingUnclaimed(tx, { companyId, key: buildingKey, user, name: data.companyName });
 
-  return tx.lead.create({
+  const lead = await tx.lead.create({
     data: {
       companyId, teamId, buildingKey, ownerId,
       title: data.title, contactName: blankToNull(data.contactName), stageId: data.stageId,
@@ -181,6 +185,9 @@ export async function createLeadInTx(tx: Tx, user: SessionUser, data: CreateLead
       wonAt: stage.type === "WON" ? new Date() : null,
     },
   });
+  // The creator either owns the lead or is an admin, and both may assign: no second gate needed.
+  if (data.assigneeIds?.length) await addLeadAssignees(tx, lead, data.assigneeIds);
+  return lead;
 }
 
 function searchFilter(q: string): Prisma.LeadWhereInput {
@@ -199,8 +206,8 @@ function searchFilter(q: string): Prisma.LeadWhereInput {
 // = opts.ownerId`. For a MEMBER the scope had just pinned `ownerId: user.id`, and that line
 // OVERWROTE it — so `GET /api/leads?ownerId=<colleague>` handed a member another person's book.
 // As an AND a filter can only ever narrow what the scope already allows.
-// NESTED, NOT SPREAD. This was `{ ...scope, AND: applied }`, which is safe ONLY because LeadScope
-// happens to have no `AND` key of its own — luck, not design. The literal's `AND` would REPLACE a
+// NESTED, NOT SPREAD. This was `{ ...scope, AND: applied }`, which was safe ONLY because LeadScope
+// had no `AND` key of its own. IT HAS ONE NOW: a MEMBER's "own or assigned" test. The literal's `AND` would REPLACE a
 // scope's `AND` rather than add to it, and the result is not a narrower query, it is a WIDER one
 // (scope.ts's composition rule spells the failure out: a clobbered membership test returns the
 // whole team). `{ AND: [scope, ...filters] }` cannot fail that way whatever shape the scope grows.
@@ -246,7 +253,11 @@ export type LeadCard = {
   // contactName is NULLABLE: Lead.contactName became optional in the schema, so the DTO follows
   // the column rather than asserting a value the database no longer guarantees.
   id: string; title: string; stageId: string; contactName: string | null; phone: string | null;
-  priority: Priority; ownerName: string; lastActivityAt: string | null; nextDate: string | null;
+  priority: Priority; ownerName: string;
+  // Everyone else working this lead, by name. The OWNER IS NOT IN IT: `ownerName` is the person in
+  // charge and the UI shows them first, then these.
+  assignees: LeadPerson[];
+  lastActivityAt: string | null; nextDate: string | null;
   // The holding team, so a board spanning teams can label whose pipeline a card sits in.
   teamId: string; teamName: string;
   // Whether THIS actor may mutate THIS lead — leadInWriteScope, per row. Never an authorization.
@@ -292,6 +303,27 @@ function truncateNote(body: string): string {
   return t.length > NOTE_PREVIEW_MAX ? `${t.slice(0, NOTE_PREVIEW_MAX - 1).trimEnd()}…` : t;
 }
 
+// The assignment rows as every lead read loads them, oldest first so the order is stable.
+const ASSIGNEES = {
+  orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { userId: true, user: { select: { name: true } } },
+} satisfies Prisma.Lead$assignmentsArgs;
+type WithAssignments = { ownerId: string; assignments: { userId: string; user: { name: string } }[] };
+
+function toPeople(l: WithAssignments): LeadPerson[] {
+  return l.assignments.filter((a) => a.userId !== l.ownerId).map((a) => ({ id: a.userId, name: a.user.name }));
+}
+function withAssigneeIds<T extends WithAssignments>(l: T) {
+  return { ...l, assigneeIds: l.assignments.map((a) => a.userId) };
+}
+
+/** Who works this lead besides its owner. The same gate as the lead's own page: the write scope. */
+export async function listLeadAssignees(db: PrismaClient, user: SessionUser, leadId: string): Promise<LeadPerson[]> {
+  const lead = await db.lead.findFirst({
+    where: { AND: [{ id: leadId }, leadScopeWhere(user)] }, select: { ownerId: true, assignments: ASSIGNEES },
+  });
+  return lead ? toPeople(lead) : [];
+}
+
 export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: {
   stageId?: string; q?: string; status?: LeadCardStatus; mine?: boolean; teamId?: string | "all";
   /**
@@ -323,7 +355,9 @@ export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: 
     opts?.stageId ? { stageId: opts.stageId } : {},
     opts?.q ? searchFilter(opts.q) : {},
     opts?.status && opts.status !== "all" ? { stage: { type: STATUS_TO_TYPE[opts.status] } } : {},
-    opts?.mine ? { ownerId: user.id } : {},
+    // "Mine" is the leads I own AND the ones I am assigned to: the same set a MEMBER's dashboard
+    // counts. Its OR is nested inside its own element, like searchFilter's.
+    opts?.mine ? leadMembership(user.id) : {},
     opts?.teamId && opts.teamId !== "all" ? { teamId: opts.teamId } : {},
     // Composed THROUGH composeScoped like every other filter (`{ AND: [scope, ...] }`), never
     // spread beside the scope — see the rule in scope.ts.
@@ -335,6 +369,7 @@ export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: 
     include: {
       owner: { select: { name: true, email: true } },
       team: { select: { name: true } },
+      assignments: ASSIGNEES,
       // One more join on a query that already does three, for the badge. Read from the STAGE and
       // not from a list of names, because the flag is per team and per stage.
       stage: { select: { requiresContact: true, type: true } },
@@ -371,7 +406,8 @@ export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: 
     ownerName: l.owner?.name ?? l.owner?.email ?? "—",
     teamId: l.teamId,
     teamName: l.team?.name ?? "—",
-    canEdit: leadInWriteScope(user, l),
+    assignees: toPeople(l),
+    canEdit: leadInWriteScope(user, withAssigneeIds(l)),
     lastActivityAt: l.activities[0]?.occurredAt.toISOString() ?? null,
     nextDate: l.expectedCloseDate?.toISOString() ?? null,
     overdueTasks: l._count.tasks,
@@ -384,7 +420,8 @@ export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: 
 }
 
 export async function getLead(db: PrismaClient, user: SessionUser, id: string): Promise<Lead | null> {
-  return db.lead.findFirst({ where: { id, ...leadScopeWhere(user) } });
+  // `{ AND: [{ id }, scope] }`, not `{ id, ...scope }`: the scope carries an `AND` (see scope.ts).
+  return db.lead.findFirst({ where: { AND: [{ id }, leadScopeWhere(user)] } });
 }
 
 // EXACTLY WHAT A COLLEAGUE WHO DOES NOT OWN THIS LEAD MAY SEE: the header fields, who is in charge
@@ -414,6 +451,8 @@ export type LeadView = {
   // Who is in charge.
   ownerId: string;
   ownerName: string;
+  // Who else works it, without the owner.
+  assignees: LeadPerson[];
   teamId: string;
   teamName: string;
   // Where it sits.
@@ -430,6 +469,8 @@ export type LeadView = {
   nextActivityKind: TaskKind | null;
   // A drawing hint, per leadInWriteScope. The server re-checks on every mutation via getLead.
   canEdit: boolean;
+  // May this viewer change who is assigned? Owner, team admin or super admin; never an assignee.
+  canManageAssignees: boolean;
 };
 
 export async function getLeadForView(
@@ -437,13 +478,14 @@ export async function getLeadForView(
 ): Promise<LeadView | null> {
   const lead = await db.lead.findFirst({
     // READ scope: company-wide, and it still throws for PARTNER_VIEWER and ONBOARDING.
-    where: { id, ...leadReadScopeWhere(user) },
+    where: { AND: [{ id }, leadReadScopeWhere(user)] },
     select: {
       id: true, title: true, contactName: true, companyName: true, email: true, phone: true,
       priority: true, source: true, expectedCloseDate: true, lostReason: true,
       companyId: true, ownerId: true, teamId: true, stageId: true,
       owner: { select: { name: true, email: true } },
       team: { select: { name: true } },
+      assignments: ASSIGNEES,
       stage: { select: { name: true, type: true, requiresContact: true } },
       tasks: {
         where: { done: false, dueDate: { not: null } },
@@ -452,6 +494,7 @@ export async function getLeadForView(
     },
   });
   if (!lead) return null;
+  const canEdit = leadInWriteScope(user, withAssigneeIds(lead));
   return {
     id: lead.id,
     title: lead.title,
@@ -464,6 +507,7 @@ export async function getLeadForView(
     expectedCloseDate: lead.expectedCloseDate?.toISOString() ?? null,
     ownerId: lead.ownerId,
     ownerName: lead.owner?.name ?? lead.owner?.email ?? "—",
+    assignees: toPeople(lead),
     teamId: lead.teamId,
     teamName: lead.team?.name ?? "—",
     stageId: lead.stageId,
@@ -474,7 +518,8 @@ export async function getLeadForView(
     lostReason: lead.lostReason ?? null,
     nextActivityAt: lead.tasks[0]?.dueDate?.toISOString() ?? null,
     nextActivityKind: lead.tasks[0]?.kind ?? null,
-    canEdit: leadInWriteScope(user, lead),
+    canEdit,
+    canManageAssignees: canEdit && canManageLeadAssignees(user, lead),
   };
 }
 
@@ -569,6 +614,8 @@ export async function updateLead(
       // defaults to the lead's current one, so no transfer happens unless one was asked for.
       const assigned = await resolveLeadOwner(tx, user, data.ownerId, data.teamId ?? found.teamId);
       update.ownerId = assigned.ownerId;
+      // Before the task cleanup in either branch below, which keeps whoever is still assigned.
+      await pruneLeadAssignments(tx, { id, ownerId: assigned.ownerId, teamId: assigned.teamId });
       if (assigned.teamId !== found.teamId) {
         await transferTeam(tx, found, assigned.teamId, assigned.ownerId, user, update);
       } else {
@@ -645,7 +692,8 @@ async function remapStage(
   return { stageId: to.id, fromName: from.name, toName: to.name };
 }
 
-// After a transfer the lead is visible to its new owner and to the new team's admins — and to
+// After a transfer the lead is visible to its new owner, to the people still assigned to it (the
+// caller has already pruned those who no longer qualify) and to the new team's admins — and to
 // nobody else, by the rules in scope.ts. An OPEN task still assigned to someone outside that
 // set is work nobody can open, so the assignment is dropped (the task itself survives, now
 // unassigned, for the new team to pick up). DONE tasks keep their assignee: that is history.
@@ -654,7 +702,8 @@ async function clearUnseeableAssignees(tx: Tx, lead: Lead, toTeamId: string, toO
     where: { companyId: lead.companyId, teamId: toTeamId, role: "COMPANY_ADMIN", status: "ACTIVE" },
     select: { id: true },
   });
-  const allowed = [toOwnerId, ...admins.map((a) => a.id)];
+  const assigned = await tx.leadAssignment.findMany({ where: { leadId: lead.id }, select: { userId: true } });
+  const allowed = [toOwnerId, ...admins.map((a) => a.id), ...assigned.map((a) => a.userId)];
   await tx.task.updateMany({
     where: { leadId: lead.id, done: false, assigneeId: { not: null, notIn: allowed } },
     data: { assigneeId: null },
@@ -664,6 +713,13 @@ async function clearUnseeableAssignees(tx: Tx, lead: Lead, toTeamId: string, toO
 export async function deleteLead(db: PrismaClient, user: SessionUser, id: string): Promise<void> {
   const found = await getLead(db, user, id);
   if (!found) throw new NotFoundError("lead not in scope");
+  // AN ASSIGNEE WORKS THE LEAD; THEY DO NOT GET TO DESTROY IT. Being in the write scope used to mean
+  // being its owner or an admin, so the scope alone was enough. Deleting also removes everybody
+  // else's access, which is the same decision as managing who is on the lead, so it has the same
+  // gate.
+  if (!canManageLeadAssignees(user, found)) {
+    throw new ForbiddenError("only the owner of a lead or a team admin may delete it");
+  }
   // found.companyId, not user.companyId: the row is the authority on which tenant's upload
   // directory holds its files, and a SUPER_ADMIN has no companyId at all.
   await removeLeadDir(found.companyId, id);

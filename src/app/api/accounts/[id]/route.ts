@@ -5,7 +5,7 @@ import { prisma } from "@/db/client";
 import { getSessionUser } from "@/lib/auth/session";
 import { assertRole } from "@/lib/auth/guards";
 import {
-  getAccount, updateAccount, deleteAccount,
+  getAccountForView, updateAccount, deleteAccount,
   InvalidTrialError, InvalidStatusTransitionError,
 } from "@/lib/tenant/accounts";
 import { maskAccount } from "@/lib/tenant/account-dto";
@@ -14,7 +14,7 @@ import { errorResponse, UnauthorizedError } from "@/lib/http";
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const user = await getSessionUser(); if (!user) throw new UnauthorizedError();
-    const account = await getAccount(prisma, user, (await params).id);
+    const account = await getAccountForView(prisma, user, (await params).id);
     if (!account) return NextResponse.json({ error: "not_found" }, { status: 404 });
     return NextResponse.json(maskAccount(account, user));
   } catch (e) { return errorResponse(e); }
@@ -43,7 +43,7 @@ const Patch = z.object({
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const user = await getSessionUser(); if (!user) throw new UnauthorizedError();
-    assertRole(user, ["COMPANY_ADMIN", "MEMBER"]);
+    assertRole(user, ["COMPANY_ADMIN", "MEMBER", "SUPPORT"]);
     const d = Patch.parse(await req.json());
     const id = (await params).id;
     const account: Account = await updateAccount(prisma, user, id, d);

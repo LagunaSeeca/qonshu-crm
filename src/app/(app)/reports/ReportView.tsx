@@ -28,6 +28,8 @@ import {
 import { formatMoney } from "@/lib/money";
 import type { PeriodKey } from "@/lib/reports/period";
 import { PeriodControl, INVALID_RANGE_MESSAGE } from "@/components/PeriodControl";
+import { useT } from "@/lib/i18n/client";
+import { periodLabel } from "@/lib/i18n/server-text";
 
 // A caller without `view_money_analytics` (a sales manager) gets rows with no payment columns at
 // all — the keys are absent, not zero, so a money figure cannot be rendered as a real "₼0".
@@ -106,11 +108,14 @@ function SummaryRow({
 
 // Same marker and wording as the settlements page: a self-collecting building owes nothing, which
 // is not the same as "unknown" (retrieval failed) or 0 (settled).
-const NA = (
-  <span className="text-muted-foreground font-normal" title="Not applicable: this building collects its own money">
-    n/a
-  </span>
-);
+function NotApplicable() {
+  const t = useT();
+  return (
+    <span className="text-muted-foreground font-normal" title={t("Not applicable: this building collects its own money")}>
+      {t("n/a")}
+    </span>
+  );
+}
 
 function buildQuery(period: PeriodKey, from: string, to: string, accountId: string): URLSearchParams {
   const sp = new URLSearchParams({ period });
@@ -123,6 +128,7 @@ function buildQuery(period: PeriodKey, from: string, to: string, accountId: stri
 }
 
 export function ReportView({ accounts, initialReport }: Props) {
+  const t = useT();
   const [report, setReport] = useState<ReportResult>(initialReport);
   const [period, setPeriod] = useState<PeriodKey>("MONTH");
   const [customFrom, setCustomFrom] = useState("");
@@ -143,13 +149,13 @@ export function ReportView({ accounts, initialReport }: Props) {
         return;
       }
       if (!res.ok) {
-        toast.error("Failed to load report.");
+        toast.error(t("Failed to load report."));
         return;
       }
       setRangeError(null);
       setReport(await res.json());
     } catch {
-      toast.error("Failed to load report.");
+      toast.error(t("Failed to load report."));
     } finally {
       setLoading(false);
     }
@@ -187,7 +193,7 @@ export function ReportView({ accounts, initialReport }: Props) {
         return;
       }
       if (!res.ok) {
-        toast.error("Failed to download CSV.");
+        toast.error(t("Failed to download CSV."));
         return;
       }
       const blob = await res.blob();
@@ -202,7 +208,7 @@ export function ReportView({ accounts, initialReport }: Props) {
       a.remove();
       URL.revokeObjectURL(url);
     } catch {
-      toast.error("Failed to download CSV.");
+      toast.error(t("Failed to download CSV."));
     } finally {
       setDownloading(false);
     }
@@ -223,9 +229,9 @@ export function ReportView({ accounts, initialReport }: Props) {
   // not be retrieved from the partner API this request. Render the second case as "unknown" —
   // never 0 and never blank, both of which read as "this partner collected nothing", a false
   // statement about money. The CSV does the same via cashCell() in reports.ts.
-  const cash = (n: number | undefined) => (n === undefined ? "unknown" : formatMoney(n));
+  const cash = (n: number | undefined) => (n === undefined ? t("unknown") : formatMoney(n, { locale: t.locale }));
   const accountItems: Record<string, string> = {
-    ALL: "All buildings",
+    ALL: t("All buildings"),
     ...Object.fromEntries(accounts.map((a) => [a.id, a.name])),
   };
 
@@ -249,7 +255,7 @@ export function ReportView({ accounts, initialReport }: Props) {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="ALL">All buildings</SelectItem>
+            <SelectItem value="ALL">{t("All buildings")}</SelectItem>
             {accounts.map((a) => (
               <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
             ))}
@@ -265,7 +271,7 @@ export function ReportView({ accounts, initialReport }: Props) {
           disabled={downloading}
         >
           <Download className="size-4" />
-          {downloading ? "Downloading…" : "Download CSV"}
+          {downloading ? t("Downloading…") : t("Download CSV")}
         </Button>
       </div>
 
@@ -274,42 +280,42 @@ export function ReportView({ accounts, initialReport }: Props) {
       <div className={cn("space-y-6", loading && "opacity-60 pointer-events-none transition-opacity")} aria-busy={loading}>
       {/* Period label */}
       <div>
-        <h2 className="text-lg font-semibold tracking-tight">{report.label}</h2>
+        <h2 className="text-lg font-semibold tracking-tight">{periodLabel(t, report.label)}</h2>
         {report.accountName && (
-          <p className="text-sm text-muted-foreground mt-0.5">Building: {report.accountName}</p>
+          <p className="text-sm text-muted-foreground mt-0.5">{t("Building: {name}", { name: report.accountName })}</p>
         )}
       </div>
 
       {/* KPI summary */}
       <Card>
         <CardHeader className="border-b border-border pb-4">
-          <CardTitle className="text-base font-semibold">Summary</CardTitle>
+          <CardTitle className="text-base font-semibold">{t("Summary")}</CardTitle>
         </CardHeader>
         <CardContent className="pt-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
             <div className="space-y-2">
-              <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Sales</h3>
-              <SummaryRow label="Open leads" value={k.sales.openLeads.toLocaleString()} />
-              <SummaryRow label="Won this period" value={k.sales.wonInPeriod.toLocaleString()} />
+              <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{t("Sales")}</h3>
+              <SummaryRow label={t("Open leads")} value={t.num(k.sales.openLeads)} />
+              <SummaryRow label={t("Won this period")} value={t.num(k.sales.wonInPeriod)} />
             </div>
             <div className="space-y-2">
-              <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Activity</h3>
-              <SummaryRow label="Meetings done" value={k.activity.meetingsDone.toLocaleString()} />
-              <SummaryRow label="Open tasks" value={k.activity.openTasks.toLocaleString()} />
-              <SummaryRow label="Overdue" value={k.activity.overdueTasks.toLocaleString()} warning />
+              <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{t("Activity")}</h3>
+              <SummaryRow label={t("Meetings done")} value={t.num(k.activity.meetingsDone)} />
+              <SummaryRow label={t("Open tasks")} value={t.num(k.activity.openTasks)} />
+              <SummaryRow label={t("Overdue")} value={t.num(k.activity.overdueTasks)} warning />
             </div>
             <div className="space-y-2">
-              <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Buildings</h3>
-              <SummaryRow label="Buildings" value={k.partners.accounts.toLocaleString()} />
+              <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{t("Buildings")}</h3>
+              <SummaryRow label={t("Buildings")} value={t.num(k.partners.accounts)} />
               <SummaryRow
-                label="App users (active/total)"
-                value={`${k.partners.activeAppUsers.toLocaleString()}/${k.partners.appUsers.toLocaleString()}`}
+                label={t("App users (active/total)")}
+                value={`${t.num(k.partners.activeAppUsers)}/${t.num(k.partners.appUsers)}`}
               />
-              <SummaryRow label="Users engaged" value={k.partners.engagedUsers.toLocaleString()} />
-              {money && <SummaryRow label="Payments amount" value={formatMoney(money.partners.paymentsAmount)} />}
+              <SummaryRow label={t("Users engaged")} value={t.num(k.partners.engagedUsers)} />
+              {money && <SummaryRow label={t("Payments amount")} value={formatMoney(money.partners.paymentsAmount, { locale: t.locale })} />}
               <SummaryRow
-                label="App installs (iOS/Android)"
-                value={`${k.partners.appInstalls.toLocaleString()} (${k.partners.installsIos.toLocaleString()}/${k.partners.installsAndroid.toLocaleString()})`}
+                label={t("App installs (iOS/Android)")}
+                value={`${t.num(k.partners.appInstalls)} (${t.num(k.partners.installsIos)}/${t.num(k.partners.installsAndroid)})`}
               />
             </div>
             {/* The whole Finance block, heading included, is absent without money analytics.
@@ -317,17 +323,17 @@ export function ReportView({ accounts, initialReport }: Props) {
                 "not shown to you". */}
             {money && (
               <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Finance</h3>
-                {money.finance.collected !== undefined && <SummaryRow label="Collected (Qonshu-held)" value={formatMoney(money.finance.collected)} />}
+                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{t("Finance")}</h3>
+                {money.finance.collected !== undefined && <SummaryRow label={t("Collected (Qonshu-held)")} value={formatMoney(money.finance.collected, { locale: t.locale })} />}
                 {money.finance.selfCollected !== undefined && money.finance.selfCollected > 0 && (
                   <SummaryRow
-                    label="Collected by self-collecting buildings (separate; not included above)"
-                    value={formatMoney(money.finance.selfCollected)}
+                    label={t("Collected by self-collecting buildings (separate; not included above)")}
+                    value={formatMoney(money.finance.selfCollected, { locale: t.locale })}
                   />
                 )}
-                {money.finance.transferred !== undefined && <SummaryRow label="Transferred" value={formatMoney(money.finance.transferred)} />}
-                {money.finance.owed !== undefined && <SummaryRow label="Owed" value={formatMoney(money.finance.owed)} emphasize />}
-                <SummaryRow label="Service fees outstanding" value={formatMoney(money.finance.serviceFeesOutstanding)} />
+                {money.finance.transferred !== undefined && <SummaryRow label={t("Transferred")} value={formatMoney(money.finance.transferred, { locale: t.locale })} />}
+                {money.finance.owed !== undefined && <SummaryRow label={t("Owed")} value={formatMoney(money.finance.owed, { locale: t.locale })} emphasize />}
+                <SummaryRow label={t("Service fees outstanding")} value={formatMoney(money.finance.serviceFeesOutstanding, { locale: t.locale })} />
               </div>
             )}
           </div>
@@ -337,25 +343,25 @@ export function ReportView({ accounts, initialReport }: Props) {
       {/* Buildings table */}
       <Card>
         <CardHeader className="border-b border-border pb-4">
-          <CardTitle className="text-base font-semibold">Buildings</CardTitle>
+          <CardTitle className="text-base font-semibold">{t("Buildings")}</CardTitle>
         </CardHeader>
         <CardContent className="pt-4">
           {rows.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
               <FileBarChart className="size-8 mb-2 opacity-40" />
-              <p className="text-sm">No building activity for this period</p>
+              <p className="text-sm">{t("No building activity for this period")}</p>
             </div>
           ) : (
             <div className="rounded-lg border border-border overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
-                    <TableHead className="font-semibold text-foreground">Building</TableHead>
-                    {money && <TableHead className="text-right font-semibold text-foreground">Payments</TableHead>}
-                    {money && <TableHead className="text-right font-semibold text-foreground">Payments Amount</TableHead>}
-                    {showCash && <TableHead className="text-right font-semibold text-foreground">Collected (Qonshu-held)</TableHead>}
-                    {showCash && <TableHead className="text-right font-semibold text-foreground">Transferred</TableHead>}
-                    {showCash && <TableHead className="text-right font-semibold text-foreground">Owed</TableHead>}
+                    <TableHead className="font-semibold text-foreground">{t("Building")}</TableHead>
+                    {money && <TableHead className="text-right font-semibold text-foreground">{t("Payments")}</TableHead>}
+                    {money && <TableHead className="text-right font-semibold text-foreground">{t("Payments Amount")}</TableHead>}
+                    {showCash && <TableHead className="text-right font-semibold text-foreground">{t("Collected (Qonshu-held)")}</TableHead>}
+                    {showCash && <TableHead className="text-right font-semibold text-foreground">{t("Transferred")}</TableHead>}
+                    {showCash && <TableHead className="text-right font-semibold text-foreground">{t("Owed")}</TableHead>}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -364,22 +370,22 @@ export function ReportView({ accounts, initialReport }: Props) {
                       <TableCell className="font-medium">
                         {r.accountName}
                         {r.collectionMode === "SELF" && (
-                          <Badge variant="secondary" className="ml-2 align-middle">Self-collecting</Badge>
+                          <Badge variant="secondary" className="ml-2 align-middle">{t("Self-collecting")}</Badge>
                         )}
                       </TableCell>
                       {/* Narrowed per row as well as per report: `paymentsCount` is simply not a
                           key on a usage-only row, so this cannot render an invented 0. */}
                       {"paymentsCount" in r && (
                         <>
-                          <TableCell className="text-right tabular-nums">{r.paymentsCount.toLocaleString()}</TableCell>
-                          <TableCell className="text-right tabular-nums">{formatMoney(r.paymentsAmount)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{t.num(r.paymentsCount)}</TableCell>
+                          <TableCell className="text-right tabular-nums">{formatMoney(r.paymentsAmount, { locale: t.locale })}</TableCell>
                         </>
                       )}
                       {showCash && (
                         <>
                           <TableCell className="text-right tabular-nums">{cash(r.collected)}</TableCell>
                           <TableCell className="text-right tabular-nums">{cash(r.transferred)}</TableCell>
-                          <TableCell className="text-right tabular-nums font-medium">{r.collectionMode === "SELF" ? NA : cash(r.owed)}</TableCell>
+                          <TableCell className="text-right tabular-nums font-medium">{r.collectionMode === "SELF" ? <NotApplicable /> : cash(r.owed)}</TableCell>
                         </>
                       )}
                     </TableRow>

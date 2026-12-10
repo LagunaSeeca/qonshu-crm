@@ -5,6 +5,7 @@ import type { PrismaClient, User, UserStatus, Role } from "@prisma/client";
 import { ForbiddenError, NotFoundError, isAdmin, type SessionUser } from "@/lib/auth/guards";
 import { hashPassword } from "@/lib/auth/password";
 import { pruneAssignmentsOutsideTeam } from "./account-assignments";
+import { pruneLeadAssignmentsOutsideTeam } from "./lead-assignments";
 
 export class InvalidUserRoleError extends Error {}
 
@@ -24,6 +25,7 @@ export class EmailTakenError extends Error {}
 //   COMPANY_ADMIN  adds MEMBERs to its OWN team, and partner logins for its OWN team's accounts.
 //   MEMBER         cannot administer users at all.
 //   ONBOARDING     activation staff. teamId null; company-wide, but sees only ASSIGNED accounts.
+//   SUPPORT        support staff. teamId null; sees and edits EVERY building, never payments.
 //   PARTNER_VIEWER a building's representative. teamId null, pinned to one Account.
 //
 // Three rules are load-bearing and repeated in each function:
@@ -36,6 +38,8 @@ export class EmailTakenError extends Error {}
 //      Same reasoning as rule 1, one step stronger: an ONBOARDING login is a COMPANY-WIDE identity
 //      (no team filter at all — see accountScopeWhere), so a team admin able to mint one would be
 //      minting a role whose reach exceeds their own.
+//   4. SUPPORT follows rule 3 in full, including password, email and status: it edits EVERY team's
+//      buildings, so a team admin holding a support login would edit buildings their own cannot.
 
 // The roles that live on a team. PARTNER_VIEWER is deliberately absent: a partner login belongs to
 // an Account, never to a team, and carries teamId null. ONBOARDING is absent for the same reason in
@@ -98,6 +102,8 @@ export async function listUsers(
 //   SUPER_ADMIN    every active admin/member (it must name an owner explicitly; see scope.ts)
 //   COMPANY_ADMIN  its own team's active admins and members
 //   MEMBER         itself, and nothing else — a member's rows are always its own
+//   SUPPORT        every active admin/member of the company: the manager of a building they create
+//                  (scope.ts resolveAccountManager). Never themselves; support owns nothing.
 //   PARTNER_VIEWER nothing: partners cannot own records
 //
 // `includeSuperAdmins` is OPT-IN AND LEAD-ONLY. Accounts and Tasks are fed by this same function,
@@ -122,10 +128,15 @@ export async function listAssignableUsers(
     return self ? [self] : [];
   }
 
-  if (!isAdmin(user)) throw new ForbiddenError(`${user.role} cannot be offered an owner picker`);
+  if (!isAdmin(user) && user.role !== "SUPPORT") {
+    throw new ForbiddenError(`${user.role} cannot be offered an owner picker`);
+  }
   let scope: Prisma.UserWhereInput;
   if (user.role === "SUPER_ADMIN") {
     scope = user.companyId ? { companyId: user.companyId } : {};
+  } else if (user.role === "SUPPORT") {
+    if (!user.companyId) throw new ForbiddenError("no company context");
+    scope = { companyId: user.companyId, teamId: { not: null } };
   } else {
     if (!user.companyId) throw new ForbiddenError("no company context");
     if (!user.teamId) throw new ForbiddenError("COMPANY_ADMIN is not on a team");
@@ -167,8 +178,8 @@ export async function createUser(
     role: Role;
     accountId?: string | null;
     teamId?: string | null;
-    // READ ON THE ONBOARDING BRANCH ONLY, and only ever from a SUPER_ADMIN (that branch is
-    // SUPER_ADMIN-gated before this value is touched). Every other role derives its company from
+    // READ FOR THE TEAMLESS ROLES ONLY (ONBOARDING, SUPPORT), and only ever from a SUPER_ADMIN: a
+    // COMPANY_ADMIN creating a SUPPORT user gets their own company, whatever this says. Every other role derives its company from
     // the named team or the named account, which is why this argument does not exist for them —
     // see the note above about a client-supplied companyId being one more cross-tenant field to
     // police. An ONBOARDING user has NEITHER a team NOR an account, so there is nothing left to
@@ -187,29 +198,29 @@ export async function createUser(
   if (args.role === "COMPANY_ADMIN" && user.role !== "SUPER_ADMIN") {
     throw new ForbiddenError("only the super admin can create a team admin");
   }
-  // Rule 3: ONBOARDING is the owner's to grant. ForbiddenError, not InvalidUserRoleError, because
+  // Rules 3 and 4: ONBOARDING and SUPPORT are the owner's to grant. ForbiddenError, not InvalidUserRoleError, because
   // this is an authorization refusal rather than a malformed request — a COMPANY_ADMIN asking for
   // one is asking for something they are not allowed to have, not something that cannot exist.
-  if (args.role === "ONBOARDING" && user.role !== "SUPER_ADMIN") {
-    throw new ForbiddenError("only the super admin can create an onboarding user");
+  if ((args.role === "ONBOARDING" || args.role === "SUPPORT") && user.role !== "SUPER_ADMIN") {
+    throw new ForbiddenError("only the super admin can create an onboarding or support user");
   }
 
   let companyId: string;
   let teamId: string | null;
   let accountId: string | null = null;
 
-  if (args.role === "ONBOARDING") {
+  if (args.role === "ONBOARDING" || args.role === "SUPPORT") {
     // TEAM FORCED TO NULL, and a named team REJECTED rather than dropped (rule 2's shape): an
-    // onboarding user works every team's buildings and is confined by AccountAssignment rows, so a
-    // teamId would be a filter that means nothing — and silently honouring one would create a role
+    // onboarding user works every team's buildings and is confined by AccountAssignment rows (and a
+    // support user works all of them), so a teamId would be a filter that means nothing — and silently honouring one would create a role
     // the scope helpers do not expect to find a team on.
-    if (args.teamId) throw new InvalidUserRoleError("teamId is not allowed for ONBOARDING");
+    if (args.teamId) throw new InvalidUserRoleError(`teamId is not allowed for ${args.role}`);
     if (args.accountId) throw new InvalidUserRoleError("accountId is only allowed for PARTNER_VIEWER");
     // The SUPER_ADMIN's own companyId may legitimately be null (it sits above the org), but an
     // ONBOARDING user must have a company — accountScopeWhere's requireCompany throws otherwise and
     // the login would be unusable. Named explicitly, never defaulted.
     const named = args.companyId ?? user.companyId;
-    if (!named) throw new InvalidUserRoleError("companyId is required to create an onboarding user");
+    if (!named) throw new InvalidUserRoleError("companyId is required to create this user");
     companyId = named;
     teamId = null;
   } else if (args.role === "PARTNER_VIEWER") {
@@ -321,7 +332,7 @@ export async function setUserTeam(
   if (id === user.id) throw new ForbiddenError("you cannot change your own team");
   const found = await getUser(db, user, id);
   if (!found) throw new NotFoundError("user not in scope");
-  // ONBOARDING, SUPER_ADMIN and PARTNER_VIEWER are teamless by design (see the role table at the
+  // ONBOARDING, SUPPORT, SUPER_ADMIN and PARTNER_VIEWER are teamless by design (see the role table at the
   // top of this file); putting any of them on a team would create a role shape the scope functions
   // do not model.
   if (!TEAM_ROLES.includes(found.role)) {
@@ -335,6 +346,8 @@ export async function setUserTeam(
     const moved = await tx.user.update({ where: { id: found.id }, data: { teamId: team.id } });
     // Atomic with the move: the grants they held on their OLD team's buildings die with the move.
     await pruneAssignmentsOutsideTeam(tx, { userId: moved.id, role: moved.role, teamId: moved.teamId });
+    // And so do their places on that team's leads.
+    await pruneLeadAssignmentsOutsideTeam(tx, { userId: moved.id, teamId: moved.teamId });
     return moved;
   });
 }

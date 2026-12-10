@@ -2,6 +2,7 @@ import { prisma } from "@/db/client";
 import type { SessionUser } from "@/lib/auth/guards";
 import { leadReadScopeWhere } from "@/lib/tenant/scope";
 import { listStageNamesForView, type StageNameView } from "@/lib/tenant/stages";
+import type { MessageKey } from "@/lib/i18n/core";
 import { LIST_MINE_DEFAULT, mineParam, type MineDefault } from "./mine";
 
 // THE CRM IS NOW READ-OPEN AND WRITE-CLOSED: every CRM user sees every building in the company
@@ -96,7 +97,7 @@ function fallbackTeam(teams: CrmTeam[], user: SessionUser): TeamView {
 export { BOARD_MINE_DEFAULT, LIST_MINE_DEFAULT, mineParam, resolveMineOnly, resolveBoardMineOnly, resolveListMineOnly } from "./mine";
 
 export type CrmStatus = "open" | "won" | "lost" | "all";
-export const CRM_STATUSES: readonly { value: CrmStatus; label: string }[] = [
+export const CRM_STATUSES: readonly { value: CrmStatus; label: MessageKey }[] = [
   { value: "all", label: "All statuses" },
   { value: "open", label: "Open" },
   { value: "won", label: "Won" },

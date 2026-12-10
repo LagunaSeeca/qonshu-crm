@@ -14,6 +14,13 @@ export type StageOption = { id: string; name: string };
 
 // The owner has no team of their own, so they pick one. Everyone else never sees a team list.
 export async function loadTeams(user: SessionUser): Promise<TeamOption[]> {
+  // SUPPORT has no team either, and names a manager from any team when it adds a building, so its
+  // picker needs the team names to group people by. Names only; managing teams stays the owner's.
+  if (user.role === "SUPPORT" && user.companyId) {
+    return prisma.team.findMany({
+      where: { companyId: user.companyId }, orderBy: { createdAt: "asc" }, select: { id: true, name: true },
+    });
+  }
   if (user.role !== "SUPER_ADMIN") return [];
   const teams = await listTeams(prisma, user);
   return teams.map((t) => ({ id: t.id, name: t.name }));

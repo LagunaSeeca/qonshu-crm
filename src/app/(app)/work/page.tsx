@@ -24,13 +24,14 @@ import { AddTask } from "./AddTask";
 import { PlanEntry } from "./PlanEntry";
 import { PlannedCard } from "./PlannedCard";
 import { fmtBaku, isOverdue } from "@/lib/baku-time";
+import { getT } from "@/lib/i18n/server";
 import { toClientRow } from "./buildings/adapt";
 import { BuildingsTab } from "./buildings/BuildingsTab";
 import { parseFilters } from "./buildings/filters";
 import { PlanBuildings } from "./buildings/PlanBuildings";
 import { WorkTabs } from "./buildings/WorkTabs";
-import { RangeEmpty, RangeFilter, WhoToggle, countLabel } from "./RangeFilter";
-import { filterMeetings, filterOpenWork, parseCustomDates, parseRange, parseWho } from "./range";
+import { RangeEmpty, RangeFilter, WhoToggle } from "./RangeFilter";
+import { countLabel, filterMeetings, filterOpenWork, parseCustomDates, parseRange, parseWho } from "./range";
 import { areaOptions, dueSoonRows, isRowOverdue, overdueCount } from "./buildings/types";
 
 // `"LEAD" | "ACCOUNT"` ON PURPOSE, not WorkTaskParentType: a "NONE" row has no parent and no
@@ -48,6 +49,7 @@ export default async function WorkPage({
 }) {
   const user = await getSessionUser();
   if (!user) redirect("/login");
+  const t = await getT();
 
   const sp = await searchParams;
   const view = sp.view === "buildings" ? "buildings" : "upcoming";
@@ -122,8 +124,8 @@ export default async function WorkPage({
   return (
     <div className="space-y-6">
       <PageHeader
-        title="My Work"
-        subtitle="Planned time, open tasks, meetings and the buildings you plan to approach"
+        title={t("My Work")}
+        subtitle={t("Planned time, open tasks, meetings and the buildings you plan to approach")}
         action={
           view === "buildings" ? (
             // Every one of these is load-bearing. Rendered bare, the dialog has no plans to pick,
@@ -191,12 +193,12 @@ export default async function WorkPage({
           <CardHeader className="border-b border-border pb-4">
             <div className="flex items-center gap-2">
               <Building2 className="size-4 text-muted-foreground" />
-              <CardTitle className="text-base font-semibold">Buildings to contact</CardTitle>
+              <CardTitle className="text-base font-semibold">{t("Buildings to contact")}</CardTitle>
               <Link
                 href="/work?view=buildings&due=overdue"
                 className="ml-auto rounded text-sm text-sky-700 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none dark:text-sky-400"
               >
-                View all
+                {t("View all")}
               </Link>
             </div>
           </CardHeader>
@@ -205,11 +207,11 @@ export default async function WorkPage({
               {dueSoon.slice(0, 5).map((r) => (
                 <li key={r.id} className="flex items-center gap-3 py-2 text-sm">
                   <span className="min-w-0 flex-1 truncate font-medium">{r.buildingName}</span>
-                  <span className="hidden text-muted-foreground sm:inline">{r.area || "No area"}</span>
-                  <span className="text-muted-foreground">{r.dueDate ? fmtBaku(r.dueDate, "date") : ""}</span>
+                  <span className="hidden text-muted-foreground sm:inline">{r.area || t("No area")}</span>
+                  <span className="text-muted-foreground">{r.dueDate ? fmtBaku(r.dueDate, "date", t.locale) : ""}</span>
                   {isRowOverdue(r, nowIso) && (
                     <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 font-medium text-xs">
-                      Overdue
+                      {t("Overdue")}
                     </Badge>
                   )}
                 </li>
@@ -224,9 +226,9 @@ export default async function WorkPage({
         <CardHeader className="border-b border-border pb-4">
           <div className="flex items-center gap-2">
             <ListTodo className="size-4 text-muted-foreground" />
-            <CardTitle className="text-base font-semibold">{who === "team" ? "Team tasks" : "Tasks"}</CardTitle>
+            <CardTitle className="text-base font-semibold">{who === "team" ? t("Team tasks") : t("Tasks")}</CardTitle>
             <Badge variant="outline" className="font-normal text-xs tabular-nums">
-              {countLabel(untimedTasks.length, allUntimed.length, range)}
+              {countLabel(untimedTasks.length, allUntimed.length, range, t)}
             </Badge>
           </div>
         </CardHeader>
@@ -234,49 +236,49 @@ export default async function WorkPage({
           {untimedTasks.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
               <CheckCircle2 className="size-8 mb-2 opacity-40" />
-              <RangeEmpty range={range} total={allUntimed.length} noun="tasks" nothingAtAll="No open tasks" who={who} />
+              <RangeEmpty range={range} total={allUntimed.length} section="tasks" nothingAtAll={t("No open tasks")} who={who} />
             </div>
           ) : (
             <div className="rounded-lg border border-border overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
-                    <TableHead className="font-semibold text-foreground">Task</TableHead>
-                    <TableHead className="font-semibold text-foreground">Related to</TableHead>
-                    <TableHead className="font-semibold text-foreground">Assignee</TableHead>
-                    <TableHead className="font-semibold text-foreground">Due date</TableHead>
-                    <TableHead className="font-semibold text-foreground">Status</TableHead>
+                    <TableHead className="font-semibold text-foreground">{t("Task")}</TableHead>
+                    <TableHead className="font-semibold text-foreground">{t("Related to")}</TableHead>
+                    <TableHead className="font-semibold text-foreground">{t("Assignee")}</TableHead>
+                    <TableHead className="font-semibold text-foreground">{t("Due date")}</TableHead>
+                    <TableHead className="font-semibold text-foreground">{t("Status")}</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {untimedTasks.map((t) => {
-                    const overdue = isOverdue(t.dueDate, now);
+                  {untimedTasks.map((task) => {
+                    const overdue = isOverdue(task.dueDate, now);
                     return (
-                      <TableRow key={`${t.parentType}-${t.id}`} className="hover:bg-muted/40 transition-colors duration-150">
-                        <TableCell className="font-medium text-foreground">{t.title}</TableCell>
+                      <TableRow key={`${task.parentType}-${task.id}`} className="hover:bg-muted/40 transition-colors duration-150">
+                        <TableCell className="font-medium text-foreground">{t.dyn(task.title)}</TableCell>
                         <TableCell>
-                          {t.parentType !== "NONE" && t.parentId ? (
+                          {task.parentType !== "NONE" && task.parentId ? (
                             <Link
-                              href={parentHref(t.parentType, t.parentId)}
+                              href={parentHref(task.parentType, task.parentId)}
                               className="text-sky-700 dark:text-sky-400 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 rounded"
                             >
-                              {t.parentTitle}
+                              {task.parentTitle}
                             </Link>
                           ) : (
                             /* A free-standing planned entry has no parent to link to. */
                             <span className="text-muted-foreground">—</span>
                           )}
                         </TableCell>
-                        <TableCell className="max-w-40 truncate text-foreground" title={t.assigneeName}>
-                          {t.assigneeName}
+                        <TableCell className="max-w-40 truncate text-foreground" title={task.assigneeName}>
+                          {task.assigneeName}
                         </TableCell>
                         <TableCell className="text-muted-foreground">
-                          {t.dueDate ? fmtBaku(t.dueDate, "date") : "—"}
+                          {task.dueDate ? fmtBaku(task.dueDate, "date", t.locale) : "—"}
                         </TableCell>
                         <TableCell>
                           {overdue && (
                             <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 font-medium text-xs">
-                              Overdue
+                              {t("Overdue")}
                             </Badge>
                           )}
                         </TableCell>
@@ -295,9 +297,9 @@ export default async function WorkPage({
         <CardHeader className="border-b border-border pb-4">
           <div className="flex items-center gap-2">
             <CalendarCheck className="size-4 text-muted-foreground" />
-            <CardTitle className="text-base font-semibold">Recent Meetings</CardTitle>
+            <CardTitle className="text-base font-semibold">{t("Recent Meetings")}</CardTitle>
             <Badge variant="outline" className="font-normal text-xs tabular-nums">
-              {countLabel(shownMeetings.length, meetings.length, range)}
+              {countLabel(shownMeetings.length, meetings.length, range, t)}
             </Badge>
           </div>
         </CardHeader>
@@ -305,7 +307,7 @@ export default async function WorkPage({
           {shownMeetings.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
               <MessageSquare className="size-8 mb-2 opacity-40" />
-              <RangeEmpty range={range} total={meetings.length} noun="meetings" nothingAtAll="No meetings yet" who={who} />
+              <RangeEmpty range={range} total={meetings.length} section="meetings" nothingAtAll={t("No meetings yet")} who={who} />
             </div>
           ) : (
             <ul className="space-y-3">
@@ -316,7 +318,7 @@ export default async function WorkPage({
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 text-xs text-muted-foreground mb-0.5">
-                      <span>{fmtBaku(m.occurredAt, "date")}</span>
+                      <span>{fmtBaku(m.occurredAt, "date", t.locale)}</span>
                       <span>·</span>
                       <Link
                         href={parentHref(m.parentType, m.parentId)}
@@ -326,7 +328,7 @@ export default async function WorkPage({
                       </Link>
                     </div>
                     <p className="text-foreground">{m.body}</p>
-                    {m.outcome && <p className="text-muted-foreground italic text-xs mt-0.5">Outcome: {m.outcome}</p>}
+                    {m.outcome && <p className="text-muted-foreground italic text-xs mt-0.5">{t("Outcome")}: {m.outcome}</p>}
                   </div>
                 </li>
               ))}

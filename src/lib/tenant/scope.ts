@@ -1,5 +1,5 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
-import { ForbiddenError, type SessionUser } from "@/lib/auth/guards";
+import { can, ForbiddenError, type SessionUser } from "@/lib/auth/guards";
 
 // WHAT THIS REPLACES: the old visibility.ts, whose member-isolation branch was
 // `if (shareAllLeads || role === COMPANY_ADMIN) return { companyId }` with `shareAllLeads ??
@@ -8,17 +8,22 @@ import { ForbiddenError, type SessionUser } from "@/lib/auth/guards";
 // absolute and not configurable:
 //
 //   SUPER_ADMIN    every team in the company it is scoped to
-//   COMPANY_ADMIN  its own team, all owners ("Team Admin")
-//   MEMBER         LEADS: its own rows only — ALWAYS, with no setting that widens it
+//   COMPANY_ADMIN  its own team, all owners ("Team Admin"). It READS every building in the
+//                  company (accountReadScopeWhere) and WRITES only its own team's.
+//   MEMBER         LEADS: the ones it OWNS **or** is ASSIGNED to (see leadScopeWhere)
 //                  ACCOUNTS: the ones it MANAGES **or** is ASSIGNED to (see accountScopeWhere)
+//                  PERSONAL ROWS (planner, prospects): its own only (see planEntryScopeWhere)
 //   ONBOARDING     no CRM at all; ONLY the accounts it is ASSIGNED to
+//   SUPPORT        no CRM at all; EVERY account in the company. No payments: that half is a
+//                  capability question and lives in guards.ts, not here.
 //   PARTNER_VIEWER no CRM at all; exactly one Account
 //
 // ACCESS TO A BUILDING NOW COMES FROM ASSIGNMENT, not only from ownership. The product owner's
 // words: "every sales manager and assigned onboarding member should only see their buildings data.
 // Several team members can be assigned to one building." So the ACCOUNT scope is a MEMBERSHIP test
-// (manager OR an AccountAssignment row), while the LEAD scope is unchanged — a lead still belongs
-// to exactly the person selling it, and there is no such thing as a lead assignment.
+// (manager OR an AccountAssignment row). THE LEAD SCOPE IS NOW THE SAME SHAPE (owner OR a
+// LeadAssignment row): "For one lead several people can be assigned." Lead.ownerId is still the one
+// person in charge; an assignee works the lead with them.
 //
 // Every rule fails closed: a missing companyId, a missing teamId where one is required, or a
 // role this module does not know, all raise ForbiddenError rather than degrading to a broader
@@ -30,7 +35,15 @@ import { ForbiddenError, type SessionUser } from "@/lib/auth/guards";
 // session, so it is a pure function — which is also why it can be unit-tested exhaustively
 // without a database (see scope.test.ts).
 
-export type LeadScope = { companyId: string; teamId?: string; ownerId?: string };
+// `companyId` and `teamId` stay TOP-LEVEL because callers read `scope.companyId` off it to scope a
+// sibling table. There is deliberately NO `ownerId` key any more: a lead's membership test is an OR
+// and lives under `AND`, so a caller that still tried to read an owner off this would not compile.
+// The composition rule on accountScopeWhere applies here word for word: never spread this beside
+// another `AND` or `OR`.
+export type LeadScope = { companyId: string; teamId?: string; AND?: Prisma.LeadWhereInput[] };
+
+// The scope of a row that IS personal to its owner. Flat on purpose: see planEntryScopeWhere.
+export type PlanEntryScope = { companyId: string; teamId?: string; ownerId?: string };
 
 // The LEAD **READ** scope — company-wide, and deliberately a different type from LeadScope so the
 // two can never be passed to each other's callers by accident. See leadReadScopeWhere.
@@ -91,9 +104,8 @@ function requireTeam(user: SessionUser): string {
 // `leadReadScopeWhere` below is the wide one. It is tempting to look at the pair and "simplify"
 // them into one company-wide function. DO NOT. This function is not only the lead list's filter:
 //
-//   * plan-entries.ts:33 returns it VERBATIM as the PlanEntry scope. PlanEntry has no parent
-//     record, so these three columns ARE its authorization — widening here hands every member
-//     their whole company's PERSONAL PLANNERS.
+//   * (plan entries and prospects USED to borrow it verbatim. They now have planEntryScopeWhere,
+//     split out precisely so that a change here can never again reach somebody's planner.)
 //   * work.ts (getMyWork, upcoming meetings) and dashboard.ts build their parent filters from it,
 //     so widening here rewrites every private "my work" list and every dashboard number.
 //   * tasks.ts, attachments.ts and activities.ts read `.companyId` off it as their gate, and
@@ -102,6 +114,11 @@ function requireTeam(user: SessionUser): string {
 //
 // So: a colleague's lead is READABLE through leadReadScopeWhere and getLeadForView, and it stays
 // UNTOUCHABLE through this one. Reads widen; writes do not.
+//
+// THE MEMBER BRANCH IS "OWN **OR** ASSIGNED", and that is not a widening by role: each extra row is
+// there because the owner, their team admin or a super admin put this person on that lead
+// (lead-assignments.ts). `teamId` stays beside it, so an assignment can never reach across teams:
+// a member who changes team loses the lead at once, even before the leftover row is pruned.
 // =============================================================================================
 export function leadScopeWhere(user: SessionUser): LeadScope {
   // Partner logins never see the sales pipeline — CRM, dashboard, reports and "my work" all
@@ -116,14 +133,44 @@ export function leadScopeWhere(user: SessionUser): LeadScope {
   // Stated as its own branch rather than left to the fail-closed throw at the bottom so the reason
   // is visible and so the error message says what it means.
   if (user.role === "ONBOARDING") throw new ForbiddenError("onboarding staff cannot access the CRM");
+  // SUPPORT looks after LIVE buildings. "All buildings" in that role's brief means accounts; the
+  // sales pipeline, the dashboard, the reports and My Work stay closed to it through this throw.
+  if (user.role === "SUPPORT") throw new ForbiddenError("support staff cannot access the CRM");
+  const companyId = requireCompany(user);
+  if (user.role === "SUPER_ADMIN") return { companyId };
+  const teamId = requireTeam(user);
+  if (user.role === "COMPANY_ADMIN") return { companyId, teamId };
+  if (user.role === "MEMBER") return { companyId, teamId, AND: [leadMembership(user.id)] };
+  // Unreachable today. Kept so that adding a Role without revisiting this file is a 403 rather
+  // than an unscoped read.
+  throw new ForbiddenError(`role ${user.role} has no lead scope`);
+}
+
+/** "This person works the lead": they own it, or somebody assigned them to it. */
+export function leadMembership(userId: string): Prisma.LeadWhereInput {
+  return { OR: [{ ownerId: userId }, { assignments: { some: { userId } } }] };
+}
+
+// THE SCOPE OF A PERSONAL ROW: a planner entry, a prospect, a prospecting plan or attempt.
+//
+// These tables carry their own companyId/teamId/ownerId and have no lead to inherit access from, so
+// these three columns ARE their authorization. They used to borrow leadScopeWhere, which was only
+// correct while a lead also belonged to exactly one person. Now that a lead can have several people
+// on it, the two questions have different answers: being assigned to a colleague's lead must not
+// show you that colleague's planner.
+//
+// FLAT, ON PURPOSE: no `AND`, so every existing spread of it stays safe. The refusals are the same
+// as the lead scope's, in the same words.
+export function planEntryScopeWhere(user: SessionUser): PlanEntryScope {
+  if (user.role === "PARTNER_VIEWER") throw new ForbiddenError("partners cannot access the CRM");
+  if (user.role === "ONBOARDING") throw new ForbiddenError("onboarding staff cannot access the CRM");
+  if (user.role === "SUPPORT") throw new ForbiddenError("support staff cannot access the CRM");
   const companyId = requireCompany(user);
   if (user.role === "SUPER_ADMIN") return { companyId };
   const teamId = requireTeam(user);
   if (user.role === "COMPANY_ADMIN") return { companyId, teamId };
   if (user.role === "MEMBER") return { companyId, teamId, ownerId: user.id };
-  // Unreachable today. Kept so that adding a Role without revisiting this file is a 403 rather
-  // than an unscoped read.
-  throw new ForbiddenError(`role ${user.role} has no lead scope`);
+  throw new ForbiddenError(`role ${user.role} has no planner scope`);
 }
 
 // THE LEAD **READ** SCOPE: company-wide, for the CRM board/list and the lead detail page only.
@@ -136,11 +183,11 @@ export function leadScopeWhere(user: SessionUser): LeadScope {
 // WHAT IS **NOT** WIDENED, and why this is a separate function rather than an edit to
 // leadScopeWhere:
 //
-//   ACCOUNTS           `accountScopeWhere` is UNTOUCHED. Accounts carry residents' data, payments
-//                      and settlements, and a PARTNER_VIEWER stays pinned to their single account.
+//   ACCOUNTS           have their own pair (accountScopeWhere / accountReadScopeWhere), with a
+//                      narrower read: only a COMPANY_ADMIN's is wider than its write.
 //   WRITES             every mutation still resolves through leadScopeWhere (via getLead), so a
-//                      colleague's lead is read-only to everyone but its owner, their team admin
-//                      and a super admin.
+//                      colleague's lead is read-only to everyone but its owner, the people
+//                      assigned to it, their team admin and a super admin.
 //   CHILD RECORDS      notes, the activity log, tasks and attachments all read through
 //                      leadScopeWhere, so they are not merely hidden in the UI — they are
 //                      unreachable. getLeadForView does not fetch them at all.
@@ -150,13 +197,14 @@ export function leadScopeWhere(user: SessionUser): LeadScope {
 //                      block above.
 //
 // THE THROWS ARE THE SAME ONES. Widening must never reach a role that has no CRM at all, so
-// PARTNER_VIEWER and ONBOARDING are refused here in exactly the words leadScopeWhere uses — and a
+// PARTNER_VIEWER, ONBOARDING and SUPPORT are refused here in exactly the words leadScopeWhere uses — and a
 // COMPANY_ADMIN or MEMBER still goes through `requireTeam`, so a teamless member fails CLOSED here
 // exactly as it does today (company-wide-for-everyone is not an excuse to stop checking that the
 // session is coherent). An unknown role throws.
 export function leadReadScopeWhere(user: SessionUser): LeadReadScope {
   if (user.role === "PARTNER_VIEWER") throw new ForbiddenError("partners cannot access the CRM");
   if (user.role === "ONBOARDING") throw new ForbiddenError("onboarding staff cannot access the CRM");
+  if (user.role === "SUPPORT") throw new ForbiddenError("support staff cannot access the CRM");
   const companyId = requireCompany(user);
   if (user.role === "SUPER_ADMIN") return { companyId };
   // Deliberately kept even though teamId is not in the returned filter: a COMPANY_ADMIN or MEMBER
@@ -174,7 +222,8 @@ export function leadReadScopeWhere(user: SessionUser): LeadReadScope {
 // Needed because the read scope now returns rows the caller may not touch, and each row therefore
 // has to carry a per-row `canEdit` so the UI can render the pencil on some cards and not others.
 // It mirrors leadScopeWhere branch for branch: same role refusals, same company check, same team
-// check, same owner check.
+// check, same owner-or-assigned check. `assigneeIds` is REQUIRED: a caller that forgot to load them
+// would otherwise draw an assignee's own lead as read-only and nobody would learn why.
 //
 // THE SERVER NEVER TRUSTS THIS VALUE, and no mutation may ever be gated on it. `canEdit` travels
 // to the browser, which means it is a hint about what to draw and nothing more. Every lead
@@ -188,25 +237,31 @@ export function leadReadScopeWhere(user: SessionUser): LeadReadScope {
 // up a page that the read scope already allowed; the throw still happens, at the write.
 export function leadInWriteScope(
   user: SessionUser,
-  lead: { companyId: string; teamId: string; ownerId: string },
+  lead: { companyId: string; teamId: string; ownerId: string; assigneeIds: readonly string[] },
 ): boolean {
-  if (user.role === "PARTNER_VIEWER" || user.role === "ONBOARDING") return false;
+  if (user.role === "PARTNER_VIEWER" || user.role === "ONBOARDING" || user.role === "SUPPORT") return false;
   if (!user.companyId || lead.companyId !== user.companyId) return false;
   if (user.role === "SUPER_ADMIN") return true;
   if (!user.teamId || lead.teamId !== user.teamId) return false;
   if (user.role === "COMPANY_ADMIN") return true;
-  if (user.role === "MEMBER") return lead.ownerId === user.id;
+  if (user.role === "MEMBER") return lead.ownerId === user.id || lead.assigneeIds.includes(user.id);
   return false;
 }
 
-// THE WHERE every tenant-scoped Account read must start from. A MEMBERSHIP TEST, not an ownership
-// one.
+// THE WHERE every tenant-scoped Account WRITE must start from, and every read that has not been
+// deliberately moved to accountReadScopeWhere below. A MEMBERSHIP TEST, not an ownership one.
 //
 //   PARTNER_VIEWER  exactly one account, by id                                      (unchanged)
 //   SUPER_ADMIN     the whole company it was given a context for                    (unchanged)
 //   COMPANY_ADMIN   its own team                                                     (unchanged)
 //   MEMBER          accounts it MANAGES **or** is ASSIGNED to, inside its own team   (RELAXED)
-//   ONBOARDING      accounts it is ASSIGNED to, company-wide, NO team key            (new)
+//   ONBOARDING      accounts it is ASSIGNED to, company-wide, NO team key
+//   SUPPORT         the whole company, NO team key (teamId is null, like ONBOARDING)
+//
+// SUPPORT IS COMPANY-WIDE BY THE OWNER'S RULE: "support should see all buildings, and their
+// analytics, except payments. And they should be able to edit all". So read and write scope are the
+// same set here, and what SUPPORT may not touch (money, deletion, people, assignments) is refused by
+// capability in guards.ts and the services, never by hiding the row.
 //
 // THE MEMBER RELAXATION IS DELIBERATE. It used to be `accountManagerId: user.id` — own rows only.
 // Several sales managers now legitimately work one building, so the manager column alone no longer
@@ -251,6 +306,8 @@ export function accountScopeWhere(user: SessionUser): AccountScope {
   if (user.role === "ONBOARDING") {
     return { companyId, AND: [{ assignments: { some: { userId: user.id } } }] };
   }
+  // Also before requireTeam, for the same reason.
+  if (user.role === "SUPPORT") return { companyId };
   const teamId = requireTeam(user);
   if (user.role === "COMPANY_ADMIN") return { companyId, teamId };
   if (user.role === "MEMBER") {
@@ -272,6 +329,42 @@ export function accountScopeWhere(user: SessionUser): AccountScope {
     };
   }
   throw new ForbiddenError(`role ${user.role} has no account scope`);
+}
+
+// THE ACCOUNT **READ** SCOPE. Exactly accountScopeWhere, except that a COMPANY_ADMIN reads every
+// team's buildings.
+//
+// THE PRODUCT DECISION, in the owner's words: "sales managers should be able to see their own
+// buildings data... But team lead and admin can see all of them." The same read-open, write-closed
+// split the leads have, for one role only.
+//
+// USE IT ONLY WHERE NOTHING CAN BE WRITTEN THROUGH THE RESULT: the buildings list, the building page
+// and its read-only tabs, and usage analytics. A mutation that resolved its row through this would
+// let a team lead edit, or delete, another team's building. The default for anything new is
+// accountScopeWhere; reaching for this one is a decision.
+//
+// `requireTeam` is kept although the team is not in the filter: a COMPANY_ADMIN with no team is a
+// broken session, and it must fail closed here just as it does on the write side.
+export function accountReadScopeWhere(user: SessionUser): AccountScope {
+  if (user.role === "COMPANY_ADMIN") {
+    const companyId = requireCompany(user);
+    requireTeam(user);
+    return { companyId };
+  }
+  return accountScopeWhere(user);
+}
+
+// For a row that ALREADY came back from accountReadScopeWhere: may this viewer edit it?
+//
+// A COMPANY_ADMIN is the only role whose read set is wider than its write set, so the team is the
+// only thing left to compare; for everybody else "it was readable" already answers the scope half
+// and the edit_accounts capability answers the rest.
+//
+// LIKE leadInWriteScope, A DRAWING HINT. It decides which controls a page shows. The server's
+// authority is the accountScopeWhere lookup inside every mutation.
+export function canEditReadableAccount(user: SessionUser, account: { teamId: string }): boolean {
+  if (!can(user, "edit_accounts")) return false;
+  return user.role !== "COMPANY_ADMIN" || account.teamId === user.teamId;
 }
 
 export type AssignableOwner = { ownerId: string; teamId: string };
@@ -306,6 +399,9 @@ export async function resolveAssignableOwner(
   // here, plus OWNABLE_ROLES below refusing to LOAD one as a candidate, means the role can neither
   // assign nor be assigned.
   if (user.role === "ONBOARDING") throw new ForbiddenError("onboarding staff cannot own records");
+  // SUPPORT is the same on the owning side. It may open a building FOR a manager; that single path is
+  // resolveAccountManager below, so this shared resolver (leads, prospects, plans, tasks) stays shut.
+  if (user.role === "SUPPORT") throw new ForbiddenError("support staff cannot own records");
 
   // A MEMBER is ALWAYS the owner of what it creates. A supplied ownerId is ignored outright
   // rather than rejected: every create form posts the field, and a member who tampers with it
@@ -340,6 +436,43 @@ export async function resolveAssignableOwner(
   }
 
   throw new ForbiddenError(`role ${user.role} cannot assign owners`);
+}
+
+// ACCOUNT-ONLY: SUPPORT may create a building, and must name the manager it belongs to.
+//
+// Support edits every building but owns none, so like a super admin it has no default to fall back
+// on. A wrapper rather than a branch in resolveAssignableOwner because that one also answers for
+// leads, prospects and plan entries, none of which SUPPORT may create for anybody.
+export async function resolveAccountManager(
+  db: UserReader,
+  user: SessionUser,
+  ownerId?: string,
+): Promise<AssignableOwner> {
+  if (user.role !== "SUPPORT") return resolveAssignableOwner(db, user, ownerId);
+  const companyId = requireCompany(user);
+  if (!ownerId) throw new ForbiddenError("support staff must name the manager explicitly");
+  const candidate = await loadOwnable(db, ownerId);
+  if (candidate.companyId !== companyId) throw new ForbiddenError("owner is not assignable");
+  if (!candidate.teamId) throw new ForbiddenError("owner is not on a team");
+  return { ownerId: candidate.id, teamId: candidate.teamId };
+}
+
+// CONVERSION ONLY: the manager of a building made from a lead is the LEAD'S OWNER, also when the
+// person converting it is a MEMBER who is only assigned to that lead.
+//
+// Null for everybody else (including a MEMBER converting their own lead), so the ordinary resolver
+// decides. `ownerId` is read off the lead row, never off a request, and is still re-checked here:
+// an owner who has since been deactivated cannot be given a building.
+export async function resolveConvertedLeadOwner(
+  db: UserReader, user: SessionUser, ownerId: string, teamId: string,
+): Promise<AssignableOwner | null> {
+  if (user.role !== "MEMBER" || ownerId === user.id) return null;
+  const companyId = requireCompany(user);
+  // The converter reached the lead through leadScopeWhere, so the lead is on their team.
+  if (teamId !== requireTeam(user)) throw new ForbiddenError("owner is not assignable");
+  const owner = await loadOwnable(db, ownerId);
+  if (owner.companyId !== companyId) throw new ForbiddenError("owner is not assignable");
+  return { ownerId: owner.id, teamId };
 }
 
 // LEAD-ONLY: the super admin may own a LEAD, and nothing else.

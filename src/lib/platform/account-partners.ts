@@ -179,8 +179,12 @@ export async function setAccountPartner(
         // written. Leaving the proposer behind blocks that person from confirming the next
         // proposal on this account, which is somebody else's proposal (same reason
         // rejectPartnerLink nulls it — ../tenant/partner-link-approval.ts).
+        // The apartment count goes too: it was read under the permission being withdrawn here.
         where: { id: accountId },
-        data: { externalPartnerKey: null, partnerLinkConfirmedAt: null, partnerLinkProposedById: null },
+        data: {
+          externalPartnerKey: null, partnerLinkConfirmedAt: null, partnerLinkProposedById: null,
+          unitCount: null, unitCountSyncedAt: null,
+        },
       });
       // Only worth an audit row when something was actually unlinked. The name goes into the row:
       // after the clear the column is null, so the row is the only record of what it held.
@@ -238,7 +242,12 @@ export async function setAccountPartner(
         // actor is the same person who would otherwise confirm it a second later. Leaving it
         // pending would make the owner approve their own explicit assignment, and would make this
         // path write a link that silently reads as "not configured".
-        where: { id: accountId }, data: { externalPartnerKey: name, partnerLinkConfirmedAt: new Date() },
+        where: { id: accountId },
+        data: {
+          externalPartnerKey: name, partnerLinkConfirmedAt: new Date(),
+          // Pointed at a DIFFERENT complex: the stored apartment count describes the old one.
+          ...(name !== account.externalPartnerKey ? { unitCount: null, unitCountSyncedAt: null } : {}),
+        },
       });
       await recordPartnerLinkChange(tx as PrismaClient, {
         companyId: account.companyId, accountId: account.id, accountName: account.name,

@@ -1,7 +1,7 @@
 import type { PrismaClient, AccountFieldDef, AccountFieldType } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
-import { ForbiddenError, NotFoundError, can } from "@/lib/auth/guards";
-import { getAccount, getWritableAccount } from "./accounts";
+import { assertCan, ForbiddenError, NotFoundError, can } from "@/lib/auth/guards";
+import { getAccountForView, getWritableAccount } from "./accounts";
 
 // CUSTOM ACCOUNT FIELDS ARE PER TEAM.
 //
@@ -39,6 +39,9 @@ export function defScopeWhere(user: SessionUser): FieldDefScope {
   // `account.teamId`, NOT the reader's team, so an assigned ONBOARDING user still sees the
   // building's custom fields read-only. Only the DEFINITION set is closed to them.
   if (user.role === "ONBOARDING") throw new ForbiddenError("onboarding staff have no field definition set");
+  // SUPPORT likewise: teamless, so no set of its own. It reads and fills in VALUES on every building
+  // (keyed off the account's team); which columns a team has is that team admin's decision.
+  if (user.role === "SUPPORT") throw new ForbiddenError("support staff have no field definition set");
   // A SUPER_ADMIN sits above every company and so has companyId null (see scope.ts). The template
   // still belongs to a company, so the caller must supply the context — same contract as every
   // other scope helper, and the same fail-closed answer when it does not.
@@ -70,6 +73,9 @@ export async function resolveFieldDefScope(
   // Same rule as defScopeWhere. Stated explicitly rather than left to the fail-closed throw at the
   // bottom, so the refusal is legible at the top of the function with the other one.
   if (user.role === "ONBOARDING") throw new ForbiddenError("onboarding staff have no field definition set");
+  // SUPPORT likewise: teamless, so no set of its own. It reads and fills in VALUES on every building
+  // (keyed off the account's team); which columns a team has is that team admin's decision.
+  if (user.role === "SUPPORT") throw new ForbiddenError("support staff have no field definition set");
 
   if (user.role === "SUPER_ADMIN") {
     // REQUIRED, not defaulted: a SUPER_ADMIN has no team, and guessing one would edit the wrong
@@ -174,7 +180,7 @@ export type AccountFieldRow = { fieldDefId: string; label: string; type: Account
 // transferred account immediately reads against its NEW team's definitions (see
 // remapFieldValuesToTeam in ./accounts.ts, which moves the values to match).
 export async function getAccountFields(db: PrismaClient, user: SessionUser, accountId: string): Promise<AccountFieldRow[]> {
-  const acc = await getAccount(db, user, accountId);
+  const acc = await getAccountForView(db, user, accountId);
   if (!acc) throw new NotFoundError("account not in scope");
   const [defs, values] = await Promise.all([
     db.accountFieldDef.findMany({
@@ -183,7 +189,7 @@ export async function getAccountFields(db: PrismaClient, user: SessionUser, acco
     db.accountFieldValue.findMany({ where: { companyId: acc.companyId, accountId } }),
   ]);
   const valueMap = new Map(values.map((v) => [v.fieldDefId, v.value]));
-  // A CURRENCY column is money, and this read is open to roles (ONBOARDING) that every other
+  // A CURRENCY column is money, and this read is open to roles (ONBOARDING, SUPPORT) that every other
   // surface keeps away from money. Blank the value rather than drop the row: the column stays
   // visible, the figure does not.
   const mayViewMoney = can(user, "view_financials");
@@ -207,9 +213,12 @@ export async function setAccountFieldValue(db: PrismaClient, user: SessionUser, 
   // another team's field, which would have shown that team a value from a book they cannot see.
   const def = await db.accountFieldDef.findFirst({
     where: { id: fieldDefId, companyId: acc.companyId, teamId: acc.teamId },
-    select: { id: true },
+    select: { id: true, type: true },
   });
   if (!def) throw new NotFoundError("field def not in scope");
+  // MONEY IS WRITTEN ONLY BY WHO MAY READ IT. getAccountFields blanks this value for a role without
+  // view_financials (SUPPORT), so a save from such a form would overwrite a real figure with "".
+  if (def.type === "CURRENCY") assertCan(user, "view_financials");
   return db.accountFieldValue.upsert({
     where: { accountId_fieldDefId: { accountId, fieldDefId } },
     create: { companyId: acc.companyId, accountId, fieldDefId, value },

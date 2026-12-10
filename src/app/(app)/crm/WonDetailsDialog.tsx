@@ -22,6 +22,8 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/core";
 
 export type OnlinePaymentsAnswer = "yes" | "no" | "unsure";
 export type CollectionAnswer = "QONSHU" | "SELF";
@@ -57,13 +59,13 @@ export function buildWonDetails(
   };
 }
 
-const ONLINE_OPTIONS: readonly { value: OnlinePaymentsAnswer; label: string }[] = [
+const ONLINE_OPTIONS: readonly { value: OnlinePaymentsAnswer; label: MessageKey }[] = [
   { value: "yes", label: "Yes" },
   { value: "no", label: "No" },
   { value: "unsure", label: "Not sure" },
 ];
 
-const COLLECTION_OPTIONS: readonly { value: CollectionAnswer; label: string }[] = [
+const COLLECTION_OPTIONS: readonly { value: CollectionAnswer; label: MessageKey }[] = [
   { value: "QONSHU", label: "Yes, we collect" },
   { value: "SELF", label: "No, they collect" },
 ];
@@ -71,18 +73,19 @@ const COLLECTION_OPTIONS: readonly { value: CollectionAnswer; label: string }[] 
 function Choice<T extends string>({
   label, options, value, onChange, disabled, error, errorId,
 }: {
-  label: string;
-  options: readonly { value: T; label: string }[];
+  label: MessageKey;
+  options: readonly { value: T; label: MessageKey }[];
   value: T | null;
   onChange(v: T): void;
   disabled?: boolean;
   error?: string;
   errorId: string;
 }) {
+  const t = useT();
   const labelId = `${errorId}-label`;
   return (
     <div className="space-y-1.5">
-      <p id={labelId} className="text-sm font-medium">{label}</p>
+      <p id={labelId} className="text-sm font-medium">{t(label)}</p>
       <div role="radiogroup" aria-labelledby={labelId} aria-describedby={error ? errorId : undefined} className="flex flex-wrap gap-2">
         {options.map((o) => {
           const selected = o.value === value;
@@ -102,12 +105,12 @@ function Choice<T extends string>({
                   : "border-border bg-background text-muted-foreground hover:text-foreground hover:bg-muted/50",
               )}
             >
-              {o.label}
+              {t(o.label)}
             </button>
           );
         })}
       </div>
-      {error && <p id={errorId} className="text-xs text-destructive">{error}</p>}
+      {error && <p id={errorId} className="text-xs text-destructive">{t.dyn(error)}</p>}
     </div>
   );
 }
@@ -121,6 +124,7 @@ export interface WonDetailsDialogProps {
 }
 
 export function WonDetailsDialog({ open, stageName, submitting = false, onCancel, onConfirm }: WonDetailsDialogProps) {
+  const t = useT();
   const [online, setOnline] = React.useState<OnlinePaymentsAnswer | null>(null);
   const [collection, setCollection] = React.useState<CollectionAnswer | null>(null);
   const [errors, setErrors] = React.useState<WonDetailsErrors>({});
@@ -149,8 +153,8 @@ export function WonDetailsDialog({ open, stageName, submitting = false, onCancel
       <DialogContent showCloseButton={!submitting} className="sm:max-w-md">
         <form onSubmit={handleSubmit} noValidate className="grid gap-4">
           <DialogHeader>
-            <DialogTitle>Closing as {stageName}</DialogTitle>
-            <DialogDescription>Two quick questions before this lead becomes a building.</DialogDescription>
+            <DialogTitle>{t("Closing as {stage}", { stage: stageName })}</DialogTitle>
+            <DialogDescription>{t("Two quick questions before this lead becomes a building.")}</DialogDescription>
           </DialogHeader>
 
           <Choice
@@ -183,9 +187,9 @@ export function WonDetailsDialog({ open, stageName, submitting = false, onCancel
 
           <DialogFooter>
             <Button type="button" variant="outline" disabled={submitting} onClick={onCancel}>
-              Cancel
+              {t("Cancel")}
             </Button>
-            <Button type="submit" disabled={submitting}>Continue</Button>
+            <Button type="submit" disabled={submitting}>{t("Continue")}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

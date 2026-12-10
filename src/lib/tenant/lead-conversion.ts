@@ -4,6 +4,7 @@ import type { SessionUser } from "@/lib/auth/guards";
 import { assertCan, can, NotFoundError } from "@/lib/auth/guards";
 import { leadScopeWhere } from "./scope";
 import { createAccount, getWritableAccount, isPartnerKeyConflict, InvalidTrialError } from "./accounts";
+import { carryAssigneesToAccount } from "./lead-assignments";
 import { seedOnboardingChecklist } from "./onboarding-seed";
 import type { WonDetails } from "./leads";
 
@@ -18,7 +19,7 @@ import type { WonDetails } from "./leads";
 // Scoped lead lookup. Same rule as getLead() in leads.ts, re-derived from the shared
 // leadScopeWhere rather than imported, so this module never points back at leads.ts.
 function getLeadInScope(db: PrismaClient, user: SessionUser, id: string): Promise<Lead | null> {
-  return db.lead.findFirst({ where: { id, ...leadScopeWhere(user) } });
+  return db.lead.findFirst({ where: { AND: [{ id }, leadScopeWhere(user)] } });
 }
 
 // Unscoped by company on purpose: Account.sourceLeadId is @unique platform-wide, so there is at
@@ -246,6 +247,14 @@ export async function convertLeadToAccount(
   // A lead whose building is already an account converts no second time. The account may however
   // be a TRIAL that this conversion is the signature on — see promoteDemoAccount.
   if (existing) {
+    // THE TRIAL IS BEING SIGNED: whoever joined the lead since it started gets the building too.
+    // FIRST, because applyWonDetailsToExisting resolves the account through the caller's own scope,
+    // and the caller may be exactly such a person. DEMO only: on a building that is already a
+    // customer, access is administered on the building, and re-running a conversion must not hand
+    // back an assignment somebody has since removed.
+    if (existing.status === "DEMO" && (await leadStage(db, lead))?.type !== "LOST") {
+      await carryAssigneesToAccount(db, existing, lead.id, user.id);
+    }
     const current = wonDetails ? await applyWonDetailsToExisting(db, user, existing, wonDetails) : existing;
     return { account: await promoteDemoAccount(db, user, lead, current), created: false };
   }

@@ -7,6 +7,7 @@ import { getDashboardStats } from "@/lib/tenant/dashboard";
 import { countOverdueMeetings, getUpcomingMeetings } from "@/lib/tenant/work";
 import { leadScopeWhere } from "@/lib/tenant/scope";
 import { resolvePeriod } from "@/lib/reports/period";
+import { getT } from "@/lib/i18n/server";
 import { PageHeader } from "@/components/PageHeader";
 import { Skeleton } from "@/components/ui/skeleton";
 import { OkrDashboardCard } from "@/components/okr/OkrDashboardCard";
@@ -21,6 +22,7 @@ export default async function Dashboard() {
   const user = await getSessionUser();
   if (!user) redirect("/login");
 
+  const t = await getT();
   const period = resolvePeriod({ type: "MONTH" });
   const now = new Date();
   const wantPanel = user.role !== "PARTNER_VIEWER";
@@ -28,7 +30,7 @@ export default async function Dashboard() {
   // Parallel with the stats and NOT inside getDashboardStats (reports.ts reuses that). A failure
   // here degrades to the panel's own error state and must never block the KPIs.
   const [stats, meetings, overdueMeetings] = await Promise.all([
-    getDashboardStats(prisma, user, { from: period.from, to: period.to }),
+    getDashboardStats(prisma, user, { from: period.from, to: period.to }, { readScope: true }),
     wantPanel
       ? getUpcomingMeetings(prisma, user, { limit: FETCH_LIMIT }).catch(() => null)
       : Promise.resolve(null),
@@ -62,8 +64,8 @@ export default async function Dashboard() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Dashboard"
-        subtitle="Overview of your sales pipeline, activity, buildings and finances"
+        title={t("Dashboard")}
+        subtitle={t("Overview of your sales pipeline, activity, buildings and finances")}
       />
 
       <DashboardView initialStats={stats} initialPeriod="MONTH" upcoming={upcoming} />

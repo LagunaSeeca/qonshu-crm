@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { fmtBaku } from "@/lib/baku-time";
+import { formatMoney } from "@/lib/money";
 import { areas, az } from "./az";
 import { createTranslator, dayName, localizeNumber, monthName, parseLocale } from "./core";
 
@@ -52,5 +54,20 @@ describe("translator", () => {
     expect(monthName(11, "az")).toBe("dekabr");
     expect(monthName(11, "en", "short")).toBe("Dec");
     expect(dayName(1, "az")).toBe("bazar ertəsi");
+  });
+});
+
+describe("locale-aware formatters", () => {
+  it("formats dates in Baku time with Azerbaijani months", () => {
+    // 20:30Z on 31 Dec is already 1 January in Baku, so the month must come from Baku too.
+    expect(fmtBaku("2026-12-31T20:30:00Z", "dateTime", "az")).toBe("01 yan 2027, 00:30");
+    expect(fmtBaku("2026-09-10T06:00:00Z", "date", "az")).toBe("10 sen 2026");
+    expect(fmtBaku("2026-12-10T06:00:00Z", "date")).toBe("10 Dec 2026");
+  });
+
+  it("puts the manat sign after the amount in Azerbaijani only", () => {
+    expect(formatMoney(1234.5, { decimals: 2, locale: "az" })).toBe("1\u00a0234,50\u00a0₼");
+    expect(formatMoney(-5, { locale: "az" })).toBe("-5\u00a0₼");
+    expect(formatMoney(1234)).toBe("₼1,234");
   });
 });

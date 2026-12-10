@@ -1,8 +1,11 @@
+"use client";
+
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
+import { useT } from "@/lib/i18n/client";
 import { cn } from "@/lib/utils";
 import { CustomRange } from "./CustomRange";
-import { PRESET_RANGES, RANGE_LABELS, RANGE_PHRASES, rangeHref, type CustomDates, type Range, type Who } from "./range";
+import { PRESET_RANGES, RANGE_EMPTY, RANGE_LABELS, rangeHref, type CustomDates, type Range, type RangeSection, type Who } from "./range";
 
 // LINKS, NOT CLIENT STATE, like WorkTabs: `?range=` is the source of truth and the server renders
 // the filtered cards, so a reload or a shared URL restores the same view.
@@ -12,9 +15,10 @@ import { PRESET_RANGES, RANGE_LABELS, RANGE_PHRASES, rangeHref, type CustomDates
 const FOCUS = "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
 export function RangeFilter({ range, who = "me", custom }: { range: Range; who?: Who; custom?: CustomDates }) {
+  const t = useT();
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <div role="group" aria-label="Time range" className="flex flex-wrap items-center gap-1">
+      <div role="group" aria-label={t("Time range")} className="flex flex-wrap items-center gap-1">
         {PRESET_RANGES.map((r) => (
           <Link
             key={r}
@@ -22,7 +26,7 @@ export function RangeFilter({ range, who = "me", custom }: { range: Range; who?:
             aria-current={range === r ? "true" : undefined}
             className={buttonVariants({ size: "sm", variant: range === r ? "default" : "outline" })}
           >
-            {RANGE_LABELS[r]}
+            {t(RANGE_LABELS[r])}
           </Link>
         ))}
       </div>
@@ -35,34 +39,31 @@ export function RangeFilter({ range, who = "me", custom }: { range: Range; who?:
 export function RangeEmpty({
   range,
   total,
-  noun,
+  section,
   nothingAtAll,
   who = "me",
 }: {
   range: Range;
   /** How many rows exist outside the range filter. */
   total: number;
-  noun: string;
+  section: RangeSection;
+  /** Already translated. */
   nothingAtAll: string;
   who?: Who;
 }) {
+  const t = useT();
   if (range === "all" || total === 0) return <p className="text-sm">{nothingAtAll}</p>;
   return (
     <p className="text-sm">
-      No {noun} {RANGE_PHRASES[range]}.{" "}
+      {t(RANGE_EMPTY[section][range])}{" "}
       <Link
         href={rangeHref("all", who)}
         className={cn("rounded text-sky-700 underline-offset-2 hover:underline dark:text-sky-400", FOCUS)}
       >
-        Show all {total}
+        {t("Show all {count}", { count: t.num(total) })}
       </Link>
     </p>
   );
-}
-
-/** "3" when unfiltered, "3 of 12" when a range is narrowing the section. */
-export function countLabel(shown: number, total: number, range: Range): string {
-  return range === "all" ? String(shown) : `${shown} of ${total}`;
 }
 
 /**
@@ -70,6 +71,7 @@ export function countLabel(shown: number, total: number, range: Range): string {
  * state, like the range filter: it keeps `?range=` and the tab, and the server re-checks the role.
  */
 export function WhoToggle({ who, range, custom }: { who: Who; range: Range; custom?: CustomDates }) {
+  const t = useT();
   const seg = (w: Who, label: string) => (
     <Link
       key={w}
@@ -85,9 +87,9 @@ export function WhoToggle({ who, range, custom }: { who: Who; range: Range; cust
     </Link>
   );
   return (
-    <div role="group" aria-label="Whose work" className="inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5">
-      {seg("me", "My work")}
-      {seg("team", "Team")}
+    <div role="group" aria-label={t("Whose work")} className="inline-flex items-center gap-0.5 rounded-lg bg-muted p-0.5">
+      {seg("me", t("My work"))}
+      {seg("team", t("Team"))}
     </div>
   );
 }

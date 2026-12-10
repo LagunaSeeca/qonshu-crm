@@ -1,6 +1,6 @@
 import type { PrismaClient, Role, AccountAssignment, Account, Prisma } from "@prisma/client";
 import { assertCan, ForbiddenError, NotFoundError, type SessionUser } from "@/lib/auth/guards";
-import { getAccount } from "./accounts";
+import { getAccount, getAccountForView } from "./accounts";
 
 // ============================== THIS TABLE IS AN AUTHORIZATION INPUT =============================
 //
@@ -35,7 +35,7 @@ export type AssignmentCandidate = { id: string; name: string; role: Role };
 // in this list, because it is teamless and therefore exempt from the team-match test below.
 const TEAM_SCOPED_ASSIGNABLE: readonly Role[] = ["MEMBER", "COMPANY_ADMIN"];
 
-// The WHOLE allowlist. PARTNER_VIEWER and SUPER_ADMIN are absent, and must stay absent — see the
+// The WHOLE allowlist. PARTNER_VIEWER, SUPPORT and SUPER_ADMIN are absent, and must stay absent — see the
 // REFUSED ROLES note in assertEligible.
 const ASSIGNABLE_ROLES: readonly Role[] = [...TEAM_SCOPED_ASSIGNABLE, "ONBOARDING"];
 
@@ -68,6 +68,8 @@ type CandidateRow = {
 //   PARTNER_VIEWER  a building's own representative, pinned to exactly one account via
 //                   User.accountId. Assigning one to a SECOND building would hand an outside party
 //                   another customer's residents. There is no legitimate case; this is a hard no.
+//   SUPPORT         already sees and edits every building in the company, so a row would grant nothing
+//                   and, like the one below, only mislead.
 //   SUPER_ADMIN     already sees every team of the company it is given a context for. A row would
 //                   grant nothing it did not have, so it could only MISLEAD — an assignee list that
 //                   implies the owner was staffed onto this building, and a revoke that appears to
@@ -245,12 +247,14 @@ export async function listAccountAssignees(
   // sufficient gate on its own. A PARTNER_VIEWER's accountScopeWhere pins them to their own
   // account, so `getAccount` SUCCEEDS for it — without this line the building's own
   // representative could read the names and roles of every employee assigned to them.
-  // manage_onboarding is exactly the right list (ONBOARDING | MEMBER | COMPANY_ADMIN |
+  // manage_onboarding is exactly the right list (ONBOARDING | SUPPORT | MEMBER | COMPANY_ADMIN |
   // SUPER_ADMIN): it admits the assigned onboarding user this function exists to serve while
   // excluding partner logins. The gate lives HERE, not in the route, so a future second caller
   // cannot reintroduce the leak by forgetting it.
   assertCan(user, "manage_onboarding");
-  const account = await getAccount(db, user, accountId);
+  // The READ scope: a team admin looking at another team's building sees who staffs it. Granting and
+  // revoking go through requireAdministrableAccount above, which stays on the write scope.
+  const account = await getAccountForView(db, user, accountId);
   // Empty list, not a throw: mirrors listAsks/listAccountTasks, so a sub-resource read of an
   // invisible account is indistinguishable from an empty one.
   if (!account) return [];

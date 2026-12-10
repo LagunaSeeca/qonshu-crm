@@ -1,7 +1,9 @@
 import type { PrismaClient } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
 import { NotFoundError, assertCan, can } from "@/lib/auth/guards";
-import { getAccount } from "./accounts";
+import { getAccountForView } from "./accounts";
+import { bakuToday } from "@/lib/baku-time";
+import { inclusiveEndDate } from "@/lib/reports/period";
 import { fetchPartnerStats } from "@/lib/partner-api/client";
 import { fetchAllPayments, countUniquePayers } from "./partner-payments";
 import { resolvePartnerCredentials, type PartnerCredentials } from "@/lib/partner-api/credentials";
@@ -103,11 +105,6 @@ export type AccountPayments = {
   pageCount: number;
 };
 
-// The partner API takes `YYYY-MM-DD` calendar bounds; our resolved range is a pair of Dates.
-function isoDate(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
-
 // invalid-key / unknown-partner are surfaced verbatim so the UI can guide the fix; everything
 // else (network, timeout, 5xx, non-JSON, zod validation, or a decrypt failure) collapses to a
 // single "unavailable". No cause is ever echoed onward — it may carry the URL or secret material.
@@ -200,7 +197,7 @@ export async function getAccountAnalytics(
   // browser. Asserted before the scope lookup: id-independent, so no 403/404 oracle.
   assertCan(user, "view_usage_analytics");
   const withMoney = can(user, "view_money_analytics");
-  const acc = await getAccount(db, user, accountId); // tenancy chokepoint: foreign account -> null
+  const acc = await getAccountForView(db, user, accountId); // tenancy chokepoint: foreign account -> null
   if (!acc) throw new NotFoundError("account not in scope");
 
   // THIS IS A PURE READ. It used to end with a WRITE hiding inside it — tryAutoLink, which
@@ -231,8 +228,9 @@ export async function getAccountAnalytics(
     baseUrl: creds.baseUrl,
     apiKey: creds.apiKey,
     partner: creds.partner,
-    dateFrom: isoDate(range.from),
-    dateTo: isoDate(range.to),
+    // Baku calendar days, the last one inclusive; `range` is half-open (see resolvePeriod).
+    dateFrom: bakuToday(range.from),
+    dateTo: inclusiveEndDate(range.to),
   };
 
   try {
@@ -269,7 +267,7 @@ export async function listAccountPayments(
   // that states it.
   assertCan(user, "view_financials");
   assertCan(user, "view_payment_detail");
-  const acc = await getAccount(db, user, accountId);
+  const acc = await getAccountForView(db, user, accountId);
   // Fail closed: a foreign / out-of-scope account yields an empty page, never another partner's
   // transactions.
   if (!acc) return { status: "not-configured", rows: [], total: 0, page: opts.page ?? 1, pageCount: 0 };
@@ -287,8 +285,8 @@ export async function listAccountPayments(
       baseUrl: creds.baseUrl,
       apiKey: creds.apiKey,
       partner: creds.partner,
-      dateFrom: isoDate(opts.from),
-      dateTo: isoDate(opts.to),
+      dateFrom: bakuToday(opts.from),
+      dateTo: inclusiveEndDate(opts.to),
       page: opts.page,
       pageSize: opts.pageSize,
     });

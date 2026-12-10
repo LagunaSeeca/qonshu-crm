@@ -7,9 +7,11 @@ import { CalendarClock } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { bakuToday, fmtBaku, isOverdue } from "@/lib/baku-time";
+import { useT } from "@/lib/i18n/client";
+import type { Translator } from "@/lib/i18n/core";
 import type { PlannedItem } from "@/lib/tenant/work";
-import { RangeEmpty, countLabel } from "./RangeFilter";
-import { DEFAULT_RANGE, type Range } from "./range";
+import { RangeEmpty } from "./RangeFilter";
+import { DEFAULT_RANGE, countLabel, type Range } from "./range";
 
 // THE PLANNER'S OWN CARD: what is booked, when, and against whom — and the one place a booking
 // can be closed off.
@@ -56,13 +58,13 @@ function doneEndpoint(item: PlannedItem): string | null {
     : `/api/accounts/${item.parentId}/tasks/${item.id}`;
 }
 
-function ago(value: Date, now: Date): string {
+function ago(value: Date, now: Date, t: Translator): string {
   const mins = Math.floor((now.getTime() - value.getTime()) / 60000);
-  if (mins < 60) return `${Math.max(mins, 1)} min ago`;
+  if (mins < 60) return t("{count} min ago", { count: Math.max(mins, 1) });
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} h ago`;
+  if (hours < 24) return t("{count} h ago", { count: hours });
   const days = Math.floor(hours / 24);
-  return `${days} day${days === 1 ? "" : "s"} ago`;
+  return t.n(days, "{count} day ago", "{count} days ago");
 }
 
 function timeRange(item: PlannedItem): string {
@@ -72,10 +74,11 @@ function timeRange(item: PlannedItem): string {
 }
 
 function TargetChip({ item }: { item: PlannedItem }) {
+  const t = useT();
   // parentId is null exactly when parentType is "NONE" (work.ts), and there is nothing to link to:
   // a free-standing entry is the planner's own time.
   if (item.parentType === "NONE" || !item.parentId) {
-    return <span className="text-xs text-muted-foreground">No building</span>;
+    return <span className="text-xs text-muted-foreground">{t("No building")}</span>;
   }
   const href = item.parentType === "LEAD" ? `/crm/${item.parentId}` : `/accounts/${item.parentId}`;
   return (
@@ -104,6 +107,7 @@ function Row({
   busy: boolean;
   onDone(item: PlannedRow): void;
 }) {
+  const t = useT();
   const end = item.dueDate ?? item.startAt;
   const endpoint = doneEndpoint(item);
   return (
@@ -121,7 +125,7 @@ function Row({
             className="size-4"
             // The full title, because a dense list of checkboxes is otherwise unreadable to a
             // screen reader — and because "done" is irreversible from this card.
-            aria-label={`Mark done: ${item.title}`}
+            aria-label={t("Mark done: {title}", { title: t.dyn(item.title) })}
             checked={done}
             disabled={busy || done}
             onChange={(e) => {
@@ -133,12 +137,13 @@ function Row({
         <span
           className={done ? "font-medium text-muted-foreground line-through" : "font-medium text-foreground"}
         >
-          {item.title}
+          {/* dyn: the title the Plan dialog pre-fills is ours, not something a person typed. */}
+          {t.dyn(item.title)}
         </span>
         <TargetChip item={item} />
         {item.assigneeName && (
           <span className="text-xs text-muted-foreground">
-            <span className="sr-only">Assignee: </span>
+            <span className="sr-only">{t("Assignee")}: </span>
             {item.assigneeName}
           </span>
         )}
@@ -147,11 +152,11 @@ function Row({
             {/* The WORD "Overdue" is always present: the amber border and amber text are a second
                 signal, never the only one. */}
             <Badge variant="outline" className={AMBER_BADGE}>
-              Overdue
+              {t("Overdue")}
             </Badge>
             {end && (
               <span className={`text-xs ${AMBER_TEXT}`}>
-                {fmtBaku(end, "date")} · {ago(end instanceof Date ? end : new Date(end), now)}
+                {fmtBaku(end, "date", t.locale)} · {ago(end instanceof Date ? end : new Date(end), now, t)}
               </span>
             )}
           </>
@@ -185,6 +190,7 @@ export function PlannedCard({
   /** How many planned rows exist before the range filter, to tell "none this week" from "none". */
   total?: number;
 }) {
+  const t = useT();
   const router = useRouter();
   const now = new Date(nowIso);
   const today = bakuToday(now);
@@ -210,14 +216,14 @@ export function PlannedCard({
       });
       if (!res.ok) {
         setDoneKeys((k) => k.filter((x) => x !== key));
-        toast.error("Couldn't mark that done. Please try again.");
+        toast.error(t("Couldn't mark that done. Please try again."));
         return;
       }
-      toast.success("Marked done.");
+      toast.success(t("Marked done."));
       router.refresh();
     } catch {
       setDoneKeys((k) => k.filter((x) => x !== key));
-      toast.error("Couldn't mark that done. Please try again.");
+      toast.error(t("Couldn't mark that done. Please try again."));
     } finally {
       setBusyKeys((k) => k.filter((x) => x !== key));
     }
@@ -240,7 +246,7 @@ export function PlannedCard({
   }
 
   const dayLabel = (key: string) =>
-    key === today ? "Today" : key === tomorrow ? "Tomorrow" : fmtBaku(`${key}T00:00:00Z`, "date");
+    key === today ? t("Today") : key === tomorrow ? t("Tomorrow") : fmtBaku(`${key}T00:00:00Z`, "date", t.locale);
 
   const row = (item: PlannedRow, isOverdueRow: boolean) => {
     const key = rowKey(item);
@@ -262,9 +268,9 @@ export function PlannedCard({
       <CardHeader className="border-b border-border pb-4">
         <div className="flex items-center gap-2">
           <CalendarClock className="size-4 text-muted-foreground" />
-          <CardTitle className="text-base font-semibold">Planned</CardTitle>
+          <CardTitle className="text-base font-semibold">{t("Planned")}</CardTitle>
           <Badge variant="outline" className="font-normal text-xs tabular-nums">
-            {countLabel(items.length, total, range)}
+            {countLabel(items.length, total, range, t)}
           </Badge>
         </div>
       </CardHeader>
@@ -276,8 +282,8 @@ export function PlannedCard({
               <RangeEmpty
                 range={range}
                 total={total}
-                noun="planned items"
-                nothingAtAll="Nothing planned. Use Plan to add time for a lead, a building, or your own work."
+                section="planned"
+                nothingAtAll={t("Nothing planned. Use Plan to add time for a lead, a building, or your own work.")}
               />
             </div>
             {total === 0 && planButton}
@@ -287,12 +293,12 @@ export function PlannedCard({
             {/* Expanded, at the top, and counted: a missed meeting is the thing you most need to
                 see on opening this page. */}
             {overdue.length > 0 && (
-              <Group label={`Earlier (${overdue.length})`}>
+              <Group label={t("Earlier ({count})", { count: t.num(overdue.length) })}>
                 {overdue.map((item) => row(item, true))}
               </Group>
             )}
             {[...byDay.entries()].map(([key, rows]) => (
-              <Group key={key || "undated"} label={key ? dayLabel(key) : "No date"}>
+              <Group key={key || "undated"} label={key ? dayLabel(key) : t("No date")}>
                 {rows.map((item) => row(item, false))}
               </Group>
             ))}

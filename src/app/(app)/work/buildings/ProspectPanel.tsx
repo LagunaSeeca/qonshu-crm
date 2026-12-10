@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { fmtBaku } from "@/lib/baku-time";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/core";
 import { api, failureMessage } from "./api";
 import { OutreachForm } from "./OutreachForm";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "./Sheet";
@@ -40,6 +42,7 @@ function draftOf(row: ProspectRow): Draft {
 }
 
 function DetailsForm({ row, onSaved }: { row: ProspectRow; onSaved(patch: Partial<ProspectRow>): void }) {
+  const t = useT();
   const [draft, setDraft] = React.useState<Draft>(() => draftOf(row));
   const [errors, setErrors] = React.useState<Partial<Record<keyof Draft | "form", string>>>({});
   const [saving, setSaving] = React.useState(false);
@@ -50,9 +53,9 @@ function DetailsForm({ row, onSaved }: { row: ProspectRow; onSaved(patch: Partia
     e.preventDefault();
     if (saving) return;
     const next: typeof errors = {};
-    if (!draft.buildingName.trim()) next.buildingName = "Enter a building name.";
-    if (draft.phone.trim() && !/\d/.test(draft.phone)) next.phone = "A phone number needs at least one digit.";
-    if (draft.email.trim() && !/^\S+@\S+\.\S+$/.test(draft.email.trim())) next.email = "Enter a valid email address.";
+    if (!draft.buildingName.trim()) next.buildingName = t("Enter a building name.");
+    if (draft.phone.trim() && !/\d/.test(draft.phone)) next.phone = t("A phone number needs at least one digit.");
+    if (draft.email.trim() && !/^\S+@\S+\.\S+$/.test(draft.email.trim())) next.email = t("Enter a valid email address.");
     setErrors(next);
     if (Object.keys(next).length > 0) return;
 
@@ -67,7 +70,7 @@ function DetailsForm({ row, onSaved }: { row: ProspectRow; onSaved(patch: Partia
     });
     setSaving(false);
     if (!res.ok) {
-      setErrors({ form: failureMessage(res, "Couldn't save the changes. Please try again.") });
+      setErrors({ form: failureMessage(t, res, "Couldn't save the changes. Please try again.") });
       return;
     }
     onSaved({
@@ -81,10 +84,10 @@ function DetailsForm({ row, onSaved }: { row: ProspectRow; onSaved(patch: Partia
     setErrors({});
   }
 
-  const field = (id: keyof Draft, label: string, type = "text") => (
+  const field = (id: keyof Draft, label: MessageKey, type = "text") => (
     <div className="space-y-1.5">
       <Label htmlFor={`prospect-${id}`} className="text-xs">
-        {label}
+        {t(label)}
       </Label>
       <Input
         id={`prospect-${id}`}
@@ -108,7 +111,7 @@ function DetailsForm({ row, onSaved }: { row: ProspectRow; onSaved(patch: Partia
       {field("email", "Email", "email")}
       <div className="space-y-1.5">
         <Label htmlFor="prospect-notes" className="text-xs">
-          Notes
+          {t("Notes")}
         </Label>
         <Textarea id="prospect-notes" rows={3} maxLength={2000} value={draft.notes} onChange={set("notes")} />
       </div>
@@ -118,14 +121,15 @@ function DetailsForm({ row, onSaved }: { row: ProspectRow; onSaved(patch: Partia
         </p>
       )}
       <Button type="submit" size="sm" variant="outline">
-        {saving ? "Saving…" : "Save details"}
+        {saving ? t("Saving…") : t("Save details")}
       </Button>
     </form>
   );
 }
 
 function ReadOnlyDetails({ row }: { row: ProspectRow }) {
-  const items: [string, React.ReactNode][] = [
+  const t = useT();
+  const items: [MessageKey, React.ReactNode][] = [
     ["Address", row.address],
     ["Contact", row.contactName],
     [
@@ -150,7 +154,7 @@ function ReadOnlyDetails({ row }: { row: ProspectRow }) {
     <dl className="space-y-2 text-sm">
       {items.map(([label, value]) => (
         <div key={label} className="grid grid-cols-[5.5rem_1fr] gap-2">
-          <dt className="text-muted-foreground">{label}</dt>
+          <dt className="text-muted-foreground">{t(label)}</dt>
           <dd className="min-w-0 break-words">{value || <span className="text-muted-foreground">—</span>}</dd>
         </div>
       ))}
@@ -167,6 +171,7 @@ function History({
   readOnly: boolean;
   onRemoved(attemptId: string): void;
 }) {
+  const t = useT();
   const attempts = row.attempts ?? [];
   const [error, setError] = React.useState<string | null>(null);
 
@@ -174,7 +179,7 @@ function History({
     setError(null);
     const res = await api("DELETE", `/api/prospects/${row.id}/attempts/${a.id}`);
     if (!res.ok) {
-      setError(failureMessage(res, "Couldn't remove that attempt. Only its author can."));
+      setError(failureMessage(t, res, "Couldn't remove that attempt. Only its author can."));
       return;
     }
     onRemoved(a.id);
@@ -183,7 +188,7 @@ function History({
   if (attempts.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
-        {readOnly ? "No outreach was logged before this building was promoted." : "No outreach logged yet. Your first call or visit will show up here."}
+        {readOnly ? t("No outreach was logged before this building was promoted.") : t("No outreach logged yet. Your first call or visit will show up here.")}
       </p>
     );
   }
@@ -195,18 +200,18 @@ function History({
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <p className="font-medium">
-                  {channelLabel(a.channel)} · {outcomeLabel(a.outcome)}
+                  {channelLabel(a.channel, t)} · {outcomeLabel(a.outcome, t)}
                 </p>
-                <p className="text-xs text-muted-foreground">{fmtBaku(a.occurredAt, "dateTime")}</p>
+                <p className="text-xs text-muted-foreground">{fmtBaku(a.occurredAt, "dateTime", t.locale)}</p>
               </div>
               {!readOnly && (
                 <button
                   type="button"
                   className="shrink-0 text-xs text-muted-foreground underline underline-offset-2 hover:text-destructive"
                   onClick={() => remove(a)}
-                  aria-label={`Remove ${channelLabel(a.channel)} on ${fmtBaku(a.occurredAt, "dateTime")}`}
+                  aria-label={t("Remove {channel} on {date}", { channel: channelLabel(a.channel, t), date: fmtBaku(a.occurredAt, "dateTime", t.locale) })}
                 >
-                  Remove
+                  {t("Remove")}
                 </button>
               )}
             </div>
@@ -216,7 +221,7 @@ function History({
       </ul>
       {attempts.length !== row.attemptCount && (
         <p className="text-xs text-muted-foreground">
-          Showing {attempts.length} of {row.attemptCount} logged attempts.
+          {t("Showing {shown} of {total} logged attempts.", { shown: attempts.length, total: row.attemptCount })}
         </p>
       )}
       {error && (
@@ -247,6 +252,7 @@ export function ProspectPanel({
   onDeleted(id: string): void;
   onPromote(id: string): void;
 }) {
+  const t = useT();
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   const [deleteError, setDeleteError] = React.useState<string | null>(null);
 
@@ -260,7 +266,7 @@ export function ProspectPanel({
     if (!row) return;
     const res = await api("DELETE", `/api/prospects/${row.id}`);
     if (!res.ok) {
-      setDeleteError(failureMessage(res, "Couldn't delete this building. Please try again."));
+      setDeleteError(failureMessage(t, res, "Couldn't delete this building. Please try again."));
       return;
     }
     onDeleted(row.id);
@@ -276,13 +282,13 @@ export function ProspectPanel({
             <SheetHeader>
               <SheetTitle>{row.buildingName}</SheetTitle>
               <SheetDescription>
-                in {row.area}
+                {t("in {area}", { area: row.area })}
                 {promoted && row.promotedLeadId && (
                   <>
                     {" "}
-                    · Promoted →{" "}
+                    · {t("Promoted")} →{" "}
                     <Link href={`/crm/${row.promotedLeadId}`} className="underline underline-offset-2">
-                      Open lead
+                      {t("Open lead")}
                     </Link>
                   </>
                 )}
@@ -292,7 +298,7 @@ export function ProspectPanel({
 
             <section aria-labelledby="prospect-details-h" className="space-y-3">
               <h3 id="prospect-details-h" className="text-sm font-semibold">
-                Details
+                {t("Details")}
               </h3>
               {promoted ? (
                 <ReadOnlyDetails row={row} />
@@ -303,7 +309,7 @@ export function ProspectPanel({
 
             <section aria-labelledby="prospect-outreach-h" className="space-y-3">
               <h3 id="prospect-outreach-h" className="text-sm font-semibold">
-                Outreach
+                {t("Outreach")}
               </h3>
               {!promoted && (
                 <OutreachForm
@@ -319,20 +325,20 @@ export function ProspectPanel({
             {!promoted && (
               <div className="mt-auto space-y-2 border-t border-border pt-3">
                 <Button type="button" className="w-full" onClick={() => onPromote(row.id)}>
-                  Make qualified
+                  {t("Make qualified")}
                 </Button>
                 {confirmDelete ? (
                   <div className="flex items-center gap-2">
                     <Button type="button" variant="destructive" size="sm" onClick={handleDelete}>
-                      Delete building
+                      {t("Delete building")}
                     </Button>
                     <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDelete(false)}>
-                      Keep it
+                      {t("Keep it")}
                     </Button>
                   </div>
                 ) : (
                   <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmDelete(true)}>
-                    Delete…
+                    {t("Delete…")}
                   </Button>
                 )}
                 {deleteError && (

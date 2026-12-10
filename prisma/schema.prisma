@@ -11,6 +11,8 @@ enum Role {
   COMPANY_ADMIN
   MEMBER
   ONBOARDING
+  // Company-wide, no team. Sees and edits every building, never payments, never the CRM.
+  SUPPORT
   PARTNER_VIEWER
 }
 
@@ -55,6 +57,7 @@ model Company {
   serviceFees        ServiceFee[]
   installSnapshots   PlatformInstallSnapshot[]
   accountAssignments AccountAssignment[]
+  leadAssignments    LeadAssignment[]
   onboardingSteps    OnboardingStep[]
   planEntries        PlanEntry[]
   prospects          Prospect[]
@@ -108,6 +111,7 @@ model User {
   account                 Account?                  @relation(fields: [accountId], references: [id])
   createdInstallSnapshots PlatformInstallSnapshot[]
   accountAssignments      AccountAssignment[]
+  leadAssignments         LeadAssignment[]
   planEntries             PlanEntry[]               @relation("PlanEntryOwner")
   prospects               Prospect[]                @relation("ProspectOwner")
   prospectPlans           ProspectPlan[]            @relation("ProspectPlanOwner")
@@ -195,11 +199,11 @@ model Stage {
 }
 
 model Lead {
-  id                String       @id @default(cuid())
+  id                String           @id @default(cuid())
   companyId         String
-  company           Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  company           Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
   teamId            String
-  team              Team         @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  team              Team             @relation(fields: [teamId], references: [id], onDelete: Restrict)
   // The BUILDING this lead is for, normalized, and the thing a team actually claims. Unique per
   // company, so one building is worked by exactly one team at a time. A LOST lead KEEPS its
   // claim (owner decision) — hence a plain unique index and deliberately NOT stage-aware
@@ -214,24 +218,26 @@ model Lead {
   phone             String?
   companyName       String?
   source            String?
-  priority          Priority     @default(MEDIUM)
+  priority          Priority         @default(MEDIUM)
   stageId           String
-  stage             Stage        @relation(fields: [stageId], references: [id])
+  stage             Stage            @relation(fields: [stageId], references: [id])
   ownerId           String
-  owner             User         @relation("LeadOwner", fields: [ownerId], references: [id])
+  owner             User             @relation("LeadOwner", fields: [ownerId], references: [id])
   expectedCloseDate DateTime?
   lostReason        String?
   // When this lead was WON, set once at the moment of the transition. Replaces the old
   // `updatedAt`-based "won in period" metric, which re-counted an old won lead into the current
   // period every time anyone edited it. Null for a lead that has never been won.
   wonAt             DateTime?
-  createdAt         DateTime     @default(now())
-  updatedAt         DateTime     @updatedAt
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
   activities        Activity[]
   tasks             Task[]
   attachments       Attachment[]
   // The Prospect this lead was promoted from, if any (1:1, set by the promote action).
   prospect          Prospect?
+  // Everyone working this lead BESIDES its owner. See LeadAssignment.
+  assignments       LeadAssignment[]
 
   @@unique([companyId, buildingKey])
   @@index([companyId])
@@ -240,6 +246,23 @@ model Lead {
   @@index([companyId, teamId])
   @@index([teamId, ownerId])
   @@index([companyId, wonAt])
+}
+
+// One row = "this user works this lead alongside its owner". AUTHORIZATION INPUT: a row puts the lead
+// in the user's write scope (leadScopeWhere). The owner is never also listed here, so there is one
+// source for "who is in charge" (Lead.ownerId) and one for "who else is on it".
+model LeadAssignment {
+  id        String   @id @default(cuid())
+  companyId String
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  leadId    String
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([leadId, userId])
+  @@index([userId, leadId])
 }
 
 model Activity {
@@ -444,6 +467,13 @@ model Account {
   // Same Decimal shape as ServiceFee.amount; a generated fee copies this value, so changing the
   // rate later does not rewrite fees already issued.
   monthlyServiceFee       Decimal?
+  // How many APARTMENTS the partner system lists for this building (the denominator of the
+  // penetration rate), and when that was last read. Written only by src/lib/tenant/unit-counts.ts,
+  // which counts them from a payload full of resident data and keeps nothing but this integer.
+  // NULL = never counted, which is not the same as 0. Both are cleared when the partner link is
+  // cleared or pointed at another complex, because the number belongs to the linked complex.
+  unitCount               Int?
+  unitCountSyncedAt       DateTime?
   activities              AccountActivity[]
   tasks                   AccountTask[]
   asks                    AccountAsk[]

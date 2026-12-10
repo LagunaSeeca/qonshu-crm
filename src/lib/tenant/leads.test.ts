@@ -640,7 +640,7 @@ describe("listLeadCards filters and lastNote", () => {
     expect(JSON.stringify(card)).not.toMatch(/SECRET|older NOTE/);
     // The exact key set: a money figure or a child list added to a colleague's card fails here.
     expect(Object.keys(card).sort()).toEqual([
-      "canEdit", "contactName", "id", "lastActivityAt", "lastNote", "missingContact", "nextActivityAt",
+      "assignees", "canEdit", "contactName", "id", "lastActivityAt", "lastNote", "missingContact", "nextActivityAt",
       "nextActivityKind", "nextDate", "overdueTasks", "ownerName", "phone", "priority", "stageId",
       "stageRequiresContact", "teamId", "teamName", "title",
     ]);

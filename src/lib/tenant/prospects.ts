@@ -3,7 +3,7 @@ import type {
   PrismaClient, Prospect, ProspectAttempt, ProspectBuildingType, ProspectChannel, ProspectOutcome,
 } from "@prisma/client";
 import { ForbiddenError, NotFoundError, isAdmin, type SessionUser } from "@/lib/auth/guards";
-import { leadScopeWhere, resolveAssignableOwner } from "./scope";
+import { planEntryScopeWhere, resolveAssignableOwner } from "./scope";
 import { normalizeBuildingName } from "./building-claim";
 import { bakuToInstant } from "@/lib/baku-time";
 import { ContactRequiredError, createLeadInTx, type ContactField, type NextActivityInput } from "./leads";
@@ -19,10 +19,10 @@ import { ContactRequiredError, createLeadInTx, type ContactField, type NextActiv
 //
 // THREE RULES THIS MODULE EXISTS TO HOLD:
 //
-//  1. SCOPE IS COMPOSED, NEVER SPREAD. Every query is `{ AND: [leadScopeWhere(user), ...filters] }`.
+//  1. SCOPE IS COMPOSED, NEVER SPREAD. Every query is `{ AND: [planEntryScopeWhere(user), ...filters] }`.
 //     See the composition rule at scope.ts:127-146: a top-level `OR` (or a clobbered `AND`) beside
 //     a scope object does not narrow the query, it FAILS OPEN and returns the whole team. Because
-//     the scope comes from `leadScopeWhere`, PARTNER_VIEWER and ONBOARDING are refused for free —
+//     the scope comes from `planEntryScopeWhere`, PARTNER_VIEWER and ONBOARDING are refused for free —
 //     that function throws for both, and the planning register is as much "the CRM" as the board.
 //
 //  2. STATUS IS COMPUTED, NEVER STORED. There is deliberately no status column (schema.prisma:851).
@@ -134,19 +134,18 @@ function blankToNull(v: string | null | undefined): string | null {
 function scopedWhere(
   user: SessionUser, filters: Prisma.ProspectWhereInput[],
 ): Prisma.ProspectWhereInput {
-  // LeadScope is { companyId, teamId?, ownerId? } and Prospect carries all three columns with the
-  // same meaning (schema.prisma:835-840), which is why the lead WRITE scope is the right scope
-  // here rather than a second one invented for this table: a prospect belongs to exactly the
-  // person planning it, there is no such thing as a prospect assignment, and every operation on
-  // one is a write or a write in waiting.
-  const scope: Prisma.ProspectWhereInput = leadScopeWhere(user);
+  // PlanEntryScope is { companyId, teamId?, ownerId? } and Prospect carries all three columns with
+  // the same meaning, which is why the PERSONAL-ROW scope is the right one here: a prospect belongs
+  // to exactly the person planning it and there is no such thing as a prospect assignment. It is
+  // NOT the lead scope, which also admits the people assigned to a lead.
+  const scope: Prisma.ProspectWhereInput = planEntryScopeWhere(user);
   return { AND: [scope, ...filters.filter((f) => Object.keys(f).length > 0)] };
 }
 
 // The company the ACTOR is scoped to. Read off the scope rather than off the session so the
-// fail-closed checks in leadScopeWhere (no company, no team, refused role) all run first.
+// fail-closed checks in planEntryScopeWhere (no company, no team, refused role) all run first.
 function scopeCompanyId(user: SessionUser): string {
-  return leadScopeWhere(user).companyId;
+  return planEntryScopeWhere(user).companyId;
 }
 
 type AttemptSummary = Pick<ProspectAttempt, "channel" | "outcome" | "note" | "occurredAt" | "authorId">;
@@ -414,7 +413,7 @@ function dueInstant(v: string | null | undefined): Date | null {
 // owner's, for a member) is indistinguishable from an invented id.
 async function assertPlanInScope(db: PrismaClient, user: SessionUser, planId: string): Promise<void> {
   const plan = await db.prospectPlan.findFirst({
-    where: { AND: [leadScopeWhere(user), { id: planId }] }, select: { id: true },
+    where: { AND: [planEntryScopeWhere(user), { id: planId }] }, select: { id: true },
   });
   if (!plan) throw new NotFoundError("plan not in scope");
 }

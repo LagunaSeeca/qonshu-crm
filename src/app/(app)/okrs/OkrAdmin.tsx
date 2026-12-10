@@ -30,10 +30,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  ActualSuffix, CadenceChip, MonthCell, SkippedAccountsBanner, SourceBadge, StatusPill, WeightsWarning, fmtPct, fmtScore, fmtValue,
+  ActualSuffix, CadenceChip, MonthCell, ScoreText, SkippedAccountsBanner, SourceBadge, StatusPill, WeightsWarning, fmtPct, fmtValue,
   type Aggregation, type Status, type Unit,
 } from "@/components/okr/okr-ui";
 import { quarterLabel } from "@/lib/fiscal-quarter";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey, Translator } from "@/lib/i18n/core";
+import { rich } from "@/lib/i18n/rich";
 import { cn } from "@/lib/utils";
 
 
@@ -88,8 +91,8 @@ type MetricOption = { key: string; label: string; unit: Unit; aggregation: Aggre
 const MANUAL_METRIC = "MANUAL";
 const isManualMetric = (metric: string) => metric.trim().toUpperCase() === MANUAL_METRIC;
 
-const UNIT_LABEL: Record<Unit, string> = { COUNT: "Count", PERCENT: "Percent", MONEY: "Money (₼)" };
-const AGG_LABEL: Record<Aggregation, string> = {
+const UNIT_LABEL: Record<Unit, MessageKey> = { COUNT: "Count", PERCENT: "Percent", MONEY: "Money (₼)" };
+const AGG_LABEL: Record<Aggregation, MessageKey> = {
   SUM: "Quarterly total",
   MONTHLY_RATE: "Per-month rate",
   LEVEL: "Level to reach",
@@ -98,7 +101,9 @@ const AGG_LABEL: Record<Aggregation, string> = {
 
 // ---- error messages ---------------------------------------------------------------------------
 
-async function failure(res: Response, what: string): Promise<string> {
+/** `what` is the action that failed, as the same key its button uses. */
+async function failure(res: Response, what: MessageKey, t: Translator): Promise<string> {
+  const action = t(what);
   let detail = "";
   try {
     const j = (await res.json()) as { error?: unknown; message?: unknown };
@@ -107,19 +112,25 @@ async function failure(res: Response, what: string): Promise<string> {
   } catch {
     /* body is not JSON */
   }
+  // The detail is a machine code or a zod dump, so only the English text (which always had it) does.
+  if (t.locale !== "en") detail = "";
   switch (res.status) {
     case 400:
-      return `${what}: the values were not accepted${detail ? ` (${detail})` : ""}. Check the fields and try again.`;
+      return detail
+        ? t("{action}: the values were not accepted ({detail}). Check the fields and try again.", { action, detail })
+        : t("{action}: the values were not accepted. Check the fields and try again.", { action });
     case 401:
-      return "Your session has expired. Sign in again.";
+      return t("Your session has expired. Sign in again.");
     case 403:
-      return `You do not have permission to ${what.toLowerCase()}.`;
+      return t("You do not have permission to {action}.", { action: t.locale === "en" ? action.toLowerCase() : action });
     case 404:
-      return `${what}: that item no longer exists. The board has been refreshed.`;
+      return t("{action}: that item no longer exists. The board has been refreshed.", { action });
     case 409:
-      return `${what}: this quarter is closed or the item changed underneath you${detail ? ` (${detail})` : ""}. The board has been refreshed.`;
+      return detail
+        ? t("{action}: this quarter is closed or the item changed underneath you ({detail}). The board has been refreshed.", { action, detail })
+        : t("{action}: this quarter is closed or the item changed underneath you. The board has been refreshed.", { action });
     default:
-      return `${what} failed (error ${res.status}). Try again.`;
+      return t("{action} failed (error {status}). Try again.", { action, status: res.status });
   }
 }
 
@@ -137,6 +148,7 @@ type Dlg =
   | null;
 
 export function OkrAdmin({ initialFy, initialQ }: { initialFy: number; initialQ: number }) {
+  const t = useT();
   const router = useRouter();
   const [fq, setFq] = useState({ fy: initialFy, q: initialQ });
   const [board, setBoard] = useState<Board | null>(null);
@@ -152,19 +164,19 @@ export function OkrAdmin({ initialFy, initialQ }: { initialFy: number; initialQ:
     async (signal?: AbortSignal): Promise<{ board: Board } | { error: string } | null> => {
       try {
         const res = await fetch(`/api/okrs?fy=${fq.fy}&q=${fq.q}`, { signal });
-        if (!res.ok) return { error: await failure(res, "Load OKRs") };
+        if (!res.ok) return { error: await failure(res, "Load OKRs", t) };
         const j: unknown = await res.json();
         // Validate at the boundary: a board is an object carrying an objectives array.
         if (!j || typeof j !== "object" || !Array.isArray((j as { objectives?: unknown }).objectives)) {
-          return { error: "Load OKRs: the server sent an unexpected response. Try again." };
+          return { error: t("Load OKRs: the server sent an unexpected response. Try again.") };
         }
         return { board: j as Board };
       } catch (e) {
         if ((e as Error).name === "AbortError") return null;
-        return { error: "Could not reach the server. Check your connection and try again." };
+        return { error: t("Could not reach the server. Check your connection and try again.") };
       }
     },
-    [fq],
+    [fq, t],
   );
 
   const apply = useCallback((out: Awaited<ReturnType<typeof fetchBoard>>) => {
@@ -215,7 +227,7 @@ export function OkrAdmin({ initialFy, initialQ }: { initialFy: number; initialQ:
     });
   }
 
-  async function send(method: string, url: string, body: unknown, what: string, ok: string): Promise<boolean> {
+  async function send(method: string, url: string, body: unknown, what: MessageKey, ok: MessageKey): Promise<boolean> {
     setBusy(true);
     try {
       const res = await fetch(url, {
@@ -224,19 +236,19 @@ export function OkrAdmin({ initialFy, initialQ }: { initialFy: number; initialQ:
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       if (res.ok) {
-        toast.success(ok);
+        toast.success(t(ok));
         await load();
         router.refresh();
         return true;
       }
-      toast.error(await failure(res, what));
+      toast.error(await failure(res, what, t));
       if (res.status === 404 || res.status === 409) {
         await load();
         router.refresh();
       }
       return false;
     } catch {
-      toast.error(`${what} failed. Could not reach the server.`);
+      toast.error(t("{action} failed. Could not reach the server.", { action: t(what) }));
       return false;
     } finally {
       setBusy(false);
@@ -247,7 +259,8 @@ export function OkrAdmin({ initialFy, initialQ }: { initialFy: number; initialQ:
   const closed = quarter?.closed === true;
   const editable = canManage && !closed;
   const pct = quarter ? Math.min(100, Math.max(0, (quarter.daysElapsed / Math.max(1, quarter.daysTotal)) * 100)) : 0;
-  const label = quarter?.label ?? quarterLabel({ fy: fq.fy, q: fq.q as 1 | 2 | 3 | 4 });
+  // Built here rather than read off the board, whose own label is always English.
+  const label = quarterLabel(quarter ?? { fy: fq.fy, q: fq.q as 1 | 2 | 3 | 4 }, t.locale);
 
   return (
     <div className="space-y-5">
@@ -256,30 +269,30 @@ export function OkrAdmin({ initialFy, initialQ }: { initialFy: number; initialQ:
         <CardContent className="space-y-3 pt-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
-              <Button type="button" size="icon" variant="outline" onClick={() => move(-1)} aria-label="Previous quarter">
+              <Button type="button" size="icon" variant="outline" onClick={() => move(-1)} aria-label={t("Previous quarter")}>
                 <ChevronLeft className="size-4" aria-hidden="true" />
               </Button>
               <span className="min-w-[15rem] text-center text-sm font-semibold" aria-live="polite">{label}</span>
-              <Button type="button" size="icon" variant="outline" onClick={() => move(1)} aria-label="Next quarter">
+              <Button type="button" size="icon" variant="outline" onClick={() => move(1)} aria-label={t("Next quarter")}>
                 <ChevronRight className="size-4" aria-hidden="true" />
               </Button>
               {closed && (
                 <Badge variant="outline" className="gap-1">
                   <Lock className="size-3" aria-hidden="true" />
-                  Closed
+                  {t("Closed")}
                 </Badge>
               )}
             </div>
             <div className="flex items-center gap-3">
               {board && (
                 <div className="text-sm text-muted-foreground">
-                  Quarter score <span className="font-semibold tabular-nums text-foreground">{fmtScore(board.score)}</span>
+                  <ScoreText text={t("Quarter score {score}")} score={board.score} />
                 </div>
               )}
               {editable && (
                 <Button type="button" size="sm" variant="destructive" onClick={() => setDlg({ kind: "close" })}>
                   <Lock className="mr-2 size-4" aria-hidden="true" />
-                  Close quarter
+                  {t("Close quarter")}
                 </Button>
               )}
             </div>
@@ -287,12 +300,12 @@ export function OkrAdmin({ initialFy, initialQ }: { initialFy: number; initialQ:
           {quarter && (
             <div className="space-y-1.5">
               <div className="text-xs text-muted-foreground">
-                Day {Math.min(quarter.daysElapsed, quarter.daysTotal)} of {quarter.daysTotal}
+                {t("Day {day} of {total}", { day: Math.min(quarter.daysElapsed, quarter.daysTotal), total: quarter.daysTotal })}
               </div>
               <div
                 className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
                 role="progressbar"
-                aria-label="Quarter progress"
+                aria-label={t("Quarter progress")}
                 aria-valuemin={0}
                 aria-valuemax={quarter.daysTotal}
                 aria-valuenow={Math.min(quarter.daysElapsed, quarter.daysTotal)}
@@ -304,7 +317,7 @@ export function OkrAdmin({ initialFy, initialQ }: { initialFy: number; initialQ:
         </CardContent>
       </Card>
 
-      {board && board.autoStatus.skippedAccounts > 0 && <SkippedAccountsBanner count={board.autoStatus.skippedAccounts} />}
+      {board && board.autoStatus.skippedAccounts > 0 && <SkippedAccountsBanner count={board.autoStatus.skippedAccounts} t={t} />}
 
       {loading && !board ? (
         <div className="space-y-3">
@@ -315,7 +328,7 @@ export function OkrAdmin({ initialFy, initialQ }: { initialFy: number; initialQ:
         <div role="alert" className="space-y-3 rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm">
           <p>{loadError}</p>
           <Button type="button" size="sm" variant="outline" onClick={() => { setLoading(true); void load(); }}>
-            Try again
+            {t("Try again")}
           </Button>
         </div>
       ) : board && board.objectives.length === 0 ? (
@@ -323,16 +336,18 @@ export function OkrAdmin({ initialFy, initialQ }: { initialFy: number; initialQ:
           <CardContent className="flex flex-col items-center gap-3 py-10 text-center">
             <Target className="size-8 text-muted-foreground" aria-hidden="true" />
             <p className="max-w-md text-sm text-muted-foreground">
-              An <span className="font-medium text-foreground">Objective</span> is a goal for the quarter; its{" "}
-              <span className="font-medium text-foreground">Key Results</span> are the measurable targets that say whether you reached it.
+              {rich(t("An {objective} is a goal for the quarter; its {keyResults} are the measurable targets that say whether you reached it."), {
+                objective: <span className="font-medium text-foreground">{t("Objective")}</span>,
+                keyResults: <span className="font-medium text-foreground">{t("Key Results")}</span>,
+              })}
             </p>
             {editable ? (
               <Button type="button" size="sm" onClick={() => setDlg({ kind: "objective" })}>
                 <Plus className="mr-2 size-4" aria-hidden="true" />
-                Add objective
+                {t("Add objective")}
               </Button>
             ) : (
-              <p className="text-xs text-muted-foreground">No objectives have been set for this quarter.</p>
+              <p className="text-xs text-muted-foreground">{t("No objectives have been set for this quarter.")}</p>
             )}
           </CardContent>
         </Card>
@@ -366,7 +381,7 @@ export function OkrAdmin({ initialFy, initialQ }: { initialFy: number; initialQ:
             {editable && (
               <Button type="button" size="sm" variant="outline" onClick={() => setDlg({ kind: "objective" })}>
                 <Plus className="mr-2 size-4" aria-hidden="true" />
-                Add objective
+                {t("Add objective")}
               </Button>
             )}
           </div>
@@ -403,13 +418,18 @@ export function OkrAdmin({ initialFy, initialQ }: { initialFy: number; initialQ:
       )}
       <ConfirmDialog
         open={editable && dlg?.kind === "deleteObjective"}
-        title="Delete this objective?"
+        title={t("Delete this objective?")}
         body={
           dlg?.kind === "deleteObjective"
-            ? `"${dlg.obj.name}" and its ${dlg.obj.keyResults.length} key result${dlg.obj.keyResults.length === 1 ? "" : "s"} will be deleted with it. This cannot be undone.`
+            ? t.n(
+                dlg.obj.keyResults.length,
+                '"{name}" and its {count} key result will be deleted with it. This cannot be undone.',
+                '"{name}" and its {count} key results will be deleted with it. This cannot be undone.',
+                { name: dlg.obj.name },
+              )
             : ""
         }
-        confirmLabel="Delete objective"
+        confirmLabel={t("Delete objective")}
         busy={busy}
         onClose={() => setDlg(null)}
         onConfirm={async () => {
@@ -419,9 +439,9 @@ export function OkrAdmin({ initialFy, initialQ }: { initialFy: number; initialQ:
       />
       <ConfirmDialog
         open={editable && dlg?.kind === "deleteKr"}
-        title="Delete this key result?"
-        body={dlg?.kind === "deleteKr" ? `"${dlg.kr.name}" and any actual entered for it will be deleted. This cannot be undone.` : ""}
-        confirmLabel="Delete key result"
+        title={t("Delete this key result?")}
+        body={dlg?.kind === "deleteKr" ? t('"{name}" and any actual entered for it will be deleted. This cannot be undone.', { name: dlg.kr.name }) : ""}
+        confirmLabel={t("Delete key result")}
         busy={busy}
         onClose={() => setDlg(null)}
         onConfirm={async () => {
@@ -431,9 +451,9 @@ export function OkrAdmin({ initialFy, initialQ }: { initialFy: number; initialQ:
       />
       <ConfirmDialog
         open={editable && dlg?.kind === "close"}
-        title={`Close ${label}?`}
-        body="Closing freezes every figure for this quarter permanently, so the numbers stop moving. Automatic metrics will no longer update and actuals can no longer be edited. This cannot be undone."
-        confirmLabel="Close quarter"
+        title={t("Close {quarter}?", { quarter: label })}
+        body={t("Closing freezes every figure for this quarter permanently, so the numbers stop moving. Automatic metrics will no longer update and actuals can no longer be edited. This cannot be undone.")}
+        confirmLabel={t("Close quarter")}
         busy={busy}
         onClose={() => setDlg(null)}
         onConfirm={async () => {
@@ -462,6 +482,7 @@ function ObjectiveCard({
   onDeleteKr: (kr: KeyResult) => void;
   onSaveActual: (kr: KeyResult, value: number | null) => Promise<boolean>;
 }) {
+  const t = useT();
   return (
     <Card>
       <CardHeader className="space-y-2 border-b border-border pb-4">
@@ -470,31 +491,31 @@ function ObjectiveCard({
             <Target className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="truncate">{obj.name}</span>
             <span className="shrink-0 text-sm font-normal text-muted-foreground">
-              score <span className="font-semibold tabular-nums text-foreground">{fmtScore(obj.score)}</span>
+              <ScoreText text={t("score {score}")} score={obj.score} />
             </span>
           </CardTitle>
           {editable && (
             <div className="flex items-center gap-1">
-              <Button type="button" size="icon" variant="ghost" disabled={busy || index === 0} onClick={() => onMove(-1)} aria-label={`Move ${obj.name} up`}>
+              <Button type="button" size="icon" variant="ghost" disabled={busy || index === 0} onClick={() => onMove(-1)} aria-label={t("Move {name} up", { name: obj.name })}>
                 <ArrowUp className="size-4" aria-hidden="true" />
               </Button>
-              <Button type="button" size="icon" variant="ghost" disabled={busy || index === count - 1} onClick={() => onMove(1)} aria-label={`Move ${obj.name} down`}>
+              <Button type="button" size="icon" variant="ghost" disabled={busy || index === count - 1} onClick={() => onMove(1)} aria-label={t("Move {name} down", { name: obj.name })}>
                 <ArrowDown className="size-4" aria-hidden="true" />
               </Button>
-              <Button type="button" size="icon" variant="ghost" onClick={onEdit} aria-label={`Rename ${obj.name}`}>
+              <Button type="button" size="icon" variant="ghost" onClick={onEdit} aria-label={t("Rename {name}", { name: obj.name })}>
                 <Pencil className="size-4" aria-hidden="true" />
               </Button>
-              <Button type="button" size="icon" variant="ghost" onClick={onDelete} aria-label={`Delete ${obj.name}`}>
+              <Button type="button" size="icon" variant="ghost" onClick={onDelete} aria-label={t("Delete {name}", { name: obj.name })}>
                 <Trash2 className="size-4" aria-hidden="true" />
               </Button>
             </div>
           )}
         </div>
-        {obj.weightsWarning && <WeightsWarning sum={obj.weightsSum} />}
+        {obj.weightsWarning && <WeightsWarning sum={obj.weightsSum} t={t} />}
       </CardHeader>
       <CardContent className="space-y-3 pt-4">
         {obj.keyResults.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No key results yet.</p>
+          <p className="text-sm text-muted-foreground">{t("No key results yet.")}</p>
         ) : (
           <>
             {/* Desktop table */}
@@ -502,15 +523,15 @@ function ObjectiveCard({
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                    <th className="py-2 pr-3 font-medium">Key result</th>
-                    <th className="px-3 py-2 text-right font-medium">Weight</th>
-                    <th className="px-3 py-2 font-medium">Target</th>
-                    <th className="px-3 py-2 font-medium">This month</th>
-                    <th className="px-3 py-2 text-right font-medium">Expected by today</th>
-                    <th className="px-3 py-2 font-medium">Actual</th>
-                    <th className="px-3 py-2 text-right font-medium">Attainment</th>
-                    <th className="px-3 py-2 font-medium">Status</th>
-                    {editable && <th className="py-2 pl-3"><span className="sr-only">Actions</span></th>}
+                    <th className="py-2 pr-3 font-medium">{t("Key result")}</th>
+                    <th className="px-3 py-2 text-right font-medium">{t("Weight")}</th>
+                    <th className="px-3 py-2 font-medium">{t("Target")}</th>
+                    <th className="px-3 py-2 font-medium">{t("This month")}</th>
+                    <th className="px-3 py-2 text-right font-medium">{t("Expected by today")}</th>
+                    <th className="px-3 py-2 font-medium">{t("Actual")}</th>
+                    <th className="px-3 py-2 text-right font-medium">{t("Attainment")}</th>
+                    <th className="px-3 py-2 font-medium">{t("Status")}</th>
+                    {editable && <th className="py-2 pl-3"><span className="sr-only">{t("Actions")}</span></th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -518,15 +539,15 @@ function ObjectiveCard({
                     <tr key={kr.id} className="align-top">
                       <td className="py-3 pr-3">
                         <div className="font-medium text-foreground">{kr.name}</div>
-                        <div className="mt-1"><SourceBadge kr={kr} /></div>
+                        <div className="mt-1"><SourceBadge kr={kr} t={t} /></div>
                       </td>
                       <td className="px-3 py-3 text-right tabular-nums">{kr.weight}%</td>
                       <td className="px-3 py-3"><TargetCell kr={kr} /></td>
-                      <td className="px-3 py-3"><MonthCell kr={kr} /></td>
-                      <td className="px-3 py-3 text-right tabular-nums">{kr.expectedToDate == null ? "—" : fmtValue(kr.expectedToDate, kr.unit)}</td>
+                      <td className="px-3 py-3"><MonthCell kr={kr} t={t} /></td>
+                      <td className="px-3 py-3 text-right tabular-nums">{kr.expectedToDate == null ? "—" : fmtValue(kr.expectedToDate, kr.unit, t.locale)}</td>
                       <td className="px-3 py-3"><ActualCell kr={kr} editable={editable} onSave={onSaveActual} /></td>
                       <td className="px-3 py-3 text-right tabular-nums">{fmtPct(kr.attainment)}</td>
-                      <td className="px-3 py-3"><StatusPill status={kr.status} /></td>
+                      <td className="px-3 py-3"><StatusPill status={kr.status} t={t} /></td>
                       {editable && (
                         <td className="py-3 pl-3">
                           <KrActions kr={kr} onEdit={onEditKr} onDelete={onDeleteKr} />
@@ -545,19 +566,19 @@ function ObjectiveCard({
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="font-medium text-foreground">{kr.name}</div>
-                      <div className="mt-1"><SourceBadge kr={kr} /></div>
+                      <div className="mt-1"><SourceBadge kr={kr} t={t} /></div>
                     </div>
-                    <StatusPill status={kr.status} />
+                    <StatusPill status={kr.status} t={t} />
                   </div>
                   <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
-                    <Field label="Weight">{kr.weight}%</Field>
-                    <Field label="Attainment"><span className="tabular-nums">{fmtPct(kr.attainment)}</span></Field>
-                    <Field label="Target"><TargetCell kr={kr} /></Field>
-                    <Field label="This month"><MonthCell kr={kr} /></Field>
-                    <Field label="Expected by today">
-                      <span className="tabular-nums">{kr.expectedToDate == null ? "—" : fmtValue(kr.expectedToDate, kr.unit)}</span>
+                    <Field label={t("Weight")}>{kr.weight}%</Field>
+                    <Field label={t("Attainment")}><span className="tabular-nums">{fmtPct(kr.attainment)}</span></Field>
+                    <Field label={t("Target")}><TargetCell kr={kr} /></Field>
+                    <Field label={t("This month")}><MonthCell kr={kr} t={t} /></Field>
+                    <Field label={t("Expected by today")}>
+                      <span className="tabular-nums">{kr.expectedToDate == null ? "—" : fmtValue(kr.expectedToDate, kr.unit, t.locale)}</span>
                     </Field>
-                    <Field label="Actual"><ActualCell kr={kr} editable={editable} onSave={onSaveActual} /></Field>
+                    <Field label={t("Actual")}><ActualCell kr={kr} editable={editable} onSave={onSaveActual} /></Field>
                   </dl>
                   {editable && <KrActions kr={kr} onEdit={onEditKr} onDelete={onDeleteKr} />}
                 </li>
@@ -568,7 +589,7 @@ function ObjectiveCard({
         {editable && (
           <Button type="button" size="sm" variant="outline" onClick={onAddKr}>
             <Plus className="mr-2 size-4" aria-hidden="true" />
-            Add key result
+            {t("Add key result")}
           </Button>
         )}
       </CardContent>
@@ -586,17 +607,19 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 function TargetCell({ kr }: { kr: KeyResult }) {
-  return <CadenceChip value={kr.target} unit={kr.unit} aggregation={kr.aggregation} />;
+  const t = useT();
+  return <CadenceChip value={kr.target} unit={kr.unit} aggregation={kr.aggregation} t={t} />;
 }
 
 
 function KrActions({ kr, onEdit, onDelete }: { kr: KeyResult; onEdit: (kr: KeyResult) => void; onDelete: (kr: KeyResult) => void }) {
+  const t = useT();
   return (
     <div className="flex items-center justify-end gap-1">
-      <Button type="button" size="icon" variant="ghost" onClick={() => onEdit(kr)} aria-label={`Edit ${kr.name}`}>
+      <Button type="button" size="icon" variant="ghost" onClick={() => onEdit(kr)} aria-label={t("Edit {name}", { name: kr.name })}>
         <Pencil className="size-4" aria-hidden="true" />
       </Button>
-      <Button type="button" size="icon" variant="ghost" onClick={() => onDelete(kr)} aria-label={`Delete ${kr.name}`}>
+      <Button type="button" size="icon" variant="ghost" onClick={() => onDelete(kr)} aria-label={t("Delete {name}", { name: kr.name })}>
         <Trash2 className="size-4" aria-hidden="true" />
       </Button>
     </div>
@@ -608,6 +631,7 @@ function KrActions({ kr, onEdit, onDelete }: { kr: KeyResult; onEdit: (kr: KeyRe
 function ActualCell({
   kr, editable, onSave,
 }: { kr: KeyResult; editable: boolean; onSave: (kr: KeyResult, value: number | null) => Promise<boolean> }) {
+  const t = useT();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
@@ -617,8 +641,8 @@ function ActualCell({
       <span className="text-muted-foreground">—</span>
     ) : (
       <span className="tabular-nums">
-        {fmtValue(kr.actual, kr.unit)}
-        <ActualSuffix aggregation={kr.aggregation} />
+        {fmtValue(kr.actual, kr.unit, t.locale)}
+        <ActualSuffix aggregation={kr.aggregation} t={t} />
       </span>
     );
 
@@ -626,7 +650,7 @@ function ActualCell({
     return (
       <div>
         {shown}
-        <div className="text-[11px] text-muted-foreground">Updates itself</div>
+        <div className="text-[11px] text-muted-foreground">{t("Updates itself")}</div>
       </div>
     );
   }
@@ -641,7 +665,7 @@ function ActualCell({
             size="icon"
             variant="ghost"
             className="size-7"
-            aria-label={`Enter actual for ${kr.name}`}
+            aria-label={t("Enter actual for {name}", { name: kr.name })}
             onClick={() => { setText(kr.actual == null ? "" : String(kr.actual)); setEditing(true); }}
           >
             <Pencil className="size-3.5" aria-hidden="true" />
@@ -667,12 +691,16 @@ function ActualCell({
         value={text}
         onChange={(e) => setText(e.target.value)}
         className="h-8 w-24"
-        aria-label={`Actual for ${kr.name}${kr.unit === "MONEY" ? " in ₼" : kr.unit === "PERCENT" ? " in %" : ""}`}
+        aria-label={
+          kr.unit === "MONEY" ? t("Actual for {name} in ₼", { name: kr.name })
+          : kr.unit === "PERCENT" ? t("Actual for {name} in %", { name: kr.name })
+          : t("Actual for {name}", { name: kr.name })
+        }
         onKeyDown={(e) => { if (e.key === "Escape") setEditing(false); }}
       />
       <Button type="submit" size="sm" disabled={saving || !Number.isFinite(parsed)}>
         {saving && <Loader2 className="mr-1 size-3.5 animate-spin" aria-hidden="true" />}
-        Save
+        {t("Save")}
       </Button>
       {kr.actual != null && (
         <Button
@@ -680,14 +708,14 @@ function ActualCell({
           size="sm"
           variant="ghost"
           disabled={saving}
-          aria-label={`Clear actual for ${kr.name}`}
+          aria-label={t("Clear actual for {name}", { name: kr.name })}
           onClick={() => void save(null)}
         >
-          Clear
+          {t("Clear")}
         </Button>
       )}
       <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => setEditing(false)}>
-        Cancel
+        {t("Cancel")}
       </Button>
     </form>
   );
@@ -706,6 +734,7 @@ function ConfirmDialog({
   onClose: () => void;
   onConfirm: () => void | Promise<void>;
 }) {
+  const t = useT();
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
       <DialogContent>
@@ -714,7 +743,7 @@ function ConfirmDialog({
           <DialogDescription>{body}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>{t("Cancel")}</Button>
           <Button type="button" variant="destructive" disabled={busy} onClick={() => void onConfirm()}>
             {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             {confirmLabel}
@@ -728,6 +757,7 @@ function ConfirmDialog({
 function ObjectiveDialog({
   obj, busy, onClose, onSubmit,
 }: { obj?: Objective; busy: boolean; onClose: () => void; onSubmit: (name: string) => Promise<void> }) {
+  const t = useT();
   const [name, setName] = useState(obj?.name ?? "");
   const trimmed = name.trim();
   return (
@@ -735,18 +765,18 @@ function ObjectiveDialog({
       <DialogContent>
         <form onSubmit={(e) => { e.preventDefault(); if (trimmed) void onSubmit(trimmed); }} className="grid gap-4">
           <DialogHeader>
-            <DialogTitle>{obj ? "Rename objective" : "Add objective"}</DialogTitle>
-            <DialogDescription>A goal for the quarter. You add its key results next.</DialogDescription>
+            <DialogTitle>{obj ? t("Rename objective") : t("Add objective")}</DialogTitle>
+            <DialogDescription>{t("A goal for the quarter. You add its key results next.")}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-1.5">
-            <Label htmlFor="okr-obj-name">Name</Label>
+            <Label htmlFor="okr-obj-name">{t("Name")}</Label>
             <Input id="okr-obj-name" autoFocus value={name} maxLength={200} onChange={(e) => setName(e.target.value)} />
           </div>
           <DialogFooter>
-            <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
+            <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>{t("Cancel")}</Button>
             <Button type="submit" disabled={busy || !trimmed}>
               {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {obj ? "Save" : "Add objective"}
+              {obj ? t("Save") : t("Add objective")}
             </Button>
           </DialogFooter>
         </form>
@@ -767,6 +797,7 @@ type KrBody = {
 function KeyResultDialog({
   kr, metrics, busy, onClose, onSubmit,
 }: { kr?: KeyResult; metrics: MetricOption[]; busy: boolean; onClose: () => void; onSubmit: (b: KrBody) => Promise<void> }) {
+  const t = useT();
   const [name, setName] = useState(kr?.name ?? "");
   const [metric, setMetric] = useState<string>(!kr || isManualMetric(kr.metric) ? MANUAL_METRIC : kr.metric);
   const [unit, setUnit] = useState<Unit>(kr?.unit ?? "COUNT");
@@ -780,22 +811,24 @@ function KeyResultDialog({
   const effUnit = isManual ? unit : picked?.unit ?? unit;
   const effAgg = isManual ? agg : picked?.aggregation ?? agg;
 
-  const metricItems: Record<string, string> = { [MANUAL_METRIC]: "Manual entry (typed by hand)" };
-  for (const m of metrics) metricItems[m.key] = m.label;
+  const metricItems: Record<string, string> = { [MANUAL_METRIC]: t("Manual entry (typed by hand)") };
+  for (const m of metrics) metricItems[m.key] = t.dyn(m.label);
+  const unitItems = { COUNT: t(UNIT_LABEL.COUNT), PERCENT: t(UNIT_LABEL.PERCENT), MONEY: t(UNIT_LABEL.MONEY) };
+  const aggItems = { SUM: t(AGG_LABEL.SUM), MONTHLY_RATE: t(AGG_LABEL.MONTHLY_RATE), LEVEL: t(AGG_LABEL.LEVEL) };
 
-  const t = Number(target);
-  const w = Number(weight);
+  const targetNum = Number(target);
+  const weightNum = Number(weight);
   // Mirrors the server schema (target: finite, >= 0; weight: integer 0..100) with a message per field.
   const targetError =
     target.trim() === "" ? null
-    : !Number.isFinite(t) ? "Enter a number."
-    : t < 0 ? "Target cannot be negative."
+    : !Number.isFinite(targetNum) ? t("Enter a number.")
+    : targetNum < 0 ? t("Target cannot be negative.")
     : null;
   const weightError =
     weight.trim() === "" ? null
-    : !Number.isFinite(w) ? "Enter a number."
-    : !Number.isInteger(w) ? "Weight must be a whole number."
-    : w < 0 || w > 100 ? "Weight must be between 0 and 100."
+    : !Number.isFinite(weightNum) ? t("Enter a number.")
+    : !Number.isInteger(weightNum) ? t("Weight must be a whole number.")
+    : weightNum < 0 || weightNum > 100 ? t("Weight must be between 0 and 100.")
     : null;
   const valid = name.trim() !== "" && target.trim() !== "" && weight.trim() !== "" && !targetError && !weightError;
 
@@ -811,56 +844,56 @@ function KeyResultDialog({
               name: name.trim(),
               metric,
               ...(isManual ? { unit, aggregation: agg } : {}),
-              target: t,
-              weight: w,
+              target: targetNum,
+              weight: weightNum,
             });
           }}
         >
           <DialogHeader>
-            <DialogTitle>{kr ? "Edit key result" : "Add key result"}</DialogTitle>
-            <DialogDescription>Weights across an objective should add up to 100.</DialogDescription>
+            <DialogTitle>{kr ? t("Edit key result") : t("Add key result")}</DialogTitle>
+            <DialogDescription>{t("Weights across an objective should add up to 100.")}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-1.5">
-            <Label htmlFor="okr-kr-name">Name</Label>
+            <Label htmlFor="okr-kr-name">{t("Name")}</Label>
             <Input id="okr-kr-name" autoFocus value={name} maxLength={200} onChange={(e) => setName(e.target.value)} />
           </div>
           <div className="grid gap-1.5">
-            <Label>Measured by</Label>
+            <Label>{t("Measured by")}</Label>
             <Select items={metricItems} value={metric} onValueChange={(v) => { if (v) setMetric(v); }}>
-              <SelectTrigger aria-label="Metric" className="w-full">
+              <SelectTrigger aria-label={t("Metric")} className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value={MANUAL_METRIC}>{metricItems[MANUAL_METRIC]}</SelectItem>
                 {metrics.map((m) => (
-                  <SelectItem key={m.key} value={m.key}>{m.label}</SelectItem>
+                  <SelectItem key={m.key} value={m.key}>{t.dyn(m.label)}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
             <p className="text-xs text-muted-foreground">
-              {isManual ? "You will type the actual yourself." : "Calculated automatically; no typing needed."}
+              {isManual ? t("You will type the actual yourself.") : t("Calculated automatically; no typing needed.")}
             </p>
           </div>
           {isManual && (
             <div className="grid grid-cols-2 gap-3">
               <div className="grid gap-1.5">
-                <Label>Unit</Label>
-                <Select items={UNIT_LABEL} value={unit} onValueChange={(v) => { if (v) setUnit(v as Unit); }}>
-                  <SelectTrigger aria-label="Unit" className="w-full"><SelectValue /></SelectTrigger>
+                <Label>{t("Unit")}</Label>
+                <Select items={unitItems} value={unit} onValueChange={(v) => { if (v) setUnit(v as Unit); }}>
+                  <SelectTrigger aria-label={t("Unit")} className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {(Object.keys(UNIT_LABEL) as Unit[]).map((u) => (
-                      <SelectItem key={u} value={u}>{UNIT_LABEL[u]}</SelectItem>
+                      <SelectItem key={u} value={u}>{unitItems[u]}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </div>
               <div className="grid gap-1.5">
-                <Label>Target means</Label>
-                <Select items={AGG_LABEL} value={agg} onValueChange={(v) => { if (v) setAgg(v as Aggregation); }}>
-                  <SelectTrigger aria-label="Cadence" className="w-full"><SelectValue /></SelectTrigger>
+                <Label>{t("Target means")}</Label>
+                <Select items={aggItems} value={agg} onValueChange={(v) => { if (v) setAgg(v as Aggregation); }}>
+                  <SelectTrigger aria-label={t("Cadence")} className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {(Object.keys(AGG_LABEL) as Aggregation[]).map((a) => (
-                      <SelectItem key={a} value={a}>{AGG_LABEL[a]}</SelectItem>
+                      <SelectItem key={a} value={a}>{aggItems[a]}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -869,7 +902,7 @@ function KeyResultDialog({
           )}
           <div className="grid grid-cols-2 gap-3">
             <div className="grid gap-1.5">
-              <Label htmlFor="okr-kr-target">Target</Label>
+              <Label htmlFor="okr-kr-target">{t("Target")}</Label>
               <Input
                 id="okr-kr-target"
                 inputMode="decimal"
@@ -881,7 +914,7 @@ function KeyResultDialog({
               {targetError && <p id="okr-kr-target-err" role="alert" className="text-xs text-destructive">{targetError}</p>}
             </div>
             <div className="grid gap-1.5">
-              <Label htmlFor="okr-kr-weight">Weight (%)</Label>
+              <Label htmlFor="okr-kr-weight">{t("Weight (%)")}</Label>
               <Input
                 id="okr-kr-weight"
                 inputMode="numeric"
@@ -893,16 +926,16 @@ function KeyResultDialog({
               {weightError && <p id="okr-kr-weight-err" role="alert" className="text-xs text-destructive">{weightError}</p>}
             </div>
           </div>
-          {Number.isFinite(t) && target.trim() !== "" && !targetError && (
+          {Number.isFinite(targetNum) && target.trim() !== "" && !targetError && (
             <p className="flex items-center gap-2 text-xs text-muted-foreground">
-              Reads as <CadenceChip value={t} unit={effUnit} aggregation={effAgg} />
+              {rich(t("Reads as {target}"), { target: <CadenceChip value={targetNum} unit={effUnit} aggregation={effAgg} t={t} /> })}
             </p>
           )}
           <DialogFooter>
-            <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
+            <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>{t("Cancel")}</Button>
             <Button type="submit" disabled={busy || !valid}>
               {busy && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              {kr ? "Save" : "Add key result"}
+              {kr ? t("Save") : t("Add key result")}
             </Button>
           </DialogFooter>
         </form>

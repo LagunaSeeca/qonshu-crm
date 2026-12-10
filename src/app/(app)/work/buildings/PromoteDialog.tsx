@@ -30,6 +30,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { bakuToday } from "@/lib/baku-time";
+import { useT } from "@/lib/i18n/client";
 import {
   DEFAULT_NEXT_ACTIVITY_KIND,
   buildNextActivity,
@@ -79,6 +80,7 @@ export function PromoteDialog({
   onCancel(): void;
   onConfirm(payload: PromotePayload): void;
 }) {
+  const t = useT();
   const now = React.useMemo(() => new Date(nowIso), [nowIso]);
   const today = React.useMemo(() => bakuToday(now), [now]);
 
@@ -88,7 +90,7 @@ export function PromoteDialog({
   const [email, setEmail] = React.useState(row.email ?? "");
   const [activity, setActivity] = React.useState<NextActivityFields>(() => ({
     kind: DEFAULT_NEXT_ACTIVITY_KIND,
-    title: kindSpec(DEFAULT_NEXT_ACTIVITY_KIND).defaultTitle,
+    title: t.dyn(kindSpec(DEFAULT_NEXT_ACTIVITY_KIND).defaultTitle),
     date: defaultNextActivityDate(now),
     time: "10:00",
     endTime: "",
@@ -108,9 +110,9 @@ export function PromoteDialog({
     if (submitting) return;
 
     const errors: PromoteFieldErrors = {};
-    if (!title.trim()) errors.title = "Give the lead a title.";
-    if (!contactName.trim()) errors.contactName = "A lead needs a contact name.";
-    if (!phone.trim()) errors.phone = "A lead needs a phone number.";
+    if (!title.trim()) errors.title = t("Give the lead a title.");
+    if (!contactName.trim()) errors.contactName = t("A lead needs a contact name.");
+    if (!phone.trim()) errors.phone = t("A lead needs a phone number.");
 
     // The clock is read at SUBMIT, not at mount: the dialog can sit open while the chosen time
     // passes.
@@ -119,7 +121,7 @@ export function PromoteDialog({
     const missingConfirm = needsConfirm && !confirmed;
     setFieldErrors(errors);
     setActivityErrors(built.ok ? {} : built.errors);
-    setConfirmError(missingConfirm ? "Tick the box to confirm you have checked with them." : null);
+    setConfirmError(missingConfirm ? t("Tick the box to confirm you have checked with them.") : null);
 
     if (Object.keys(errors).length > 0 || !built.ok || missingConfirm) return;
 
@@ -146,9 +148,9 @@ export function PromoteDialog({
             messages above never appear. */}
         <form onSubmit={handleSubmit} noValidate className="grid gap-4">
           <DialogHeader>
-            <DialogTitle>Make qualified</DialogTitle>
+            <DialogTitle>{t("Make qualified")}</DialogTitle>
             <DialogDescription>
-              {row.buildingName} leaves the register and enters the pipeline.
+              {t("{name} leaves the register and enters the pipeline.", { name: row.buildingName })}
             </DialogDescription>
           </DialogHeader>
 
@@ -156,7 +158,7 @@ export function PromoteDialog({
           {needsConfirm && <WarningCallout warnings={row.warnings} />}
 
           <div className="space-y-1.5">
-            <Label htmlFor="promote-title">Lead title</Label>
+            <Label htmlFor="promote-title">{t("Lead title")}</Label>
             <Input
               id="promote-title"
               value={title}
@@ -175,7 +177,7 @@ export function PromoteDialog({
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label htmlFor="promote-contact">Contact name</Label>
+              <Label htmlFor="promote-contact">{t("Contact name")}</Label>
               <Input
                 id="promote-contact"
                 value={contactName}
@@ -191,7 +193,7 @@ export function PromoteDialog({
               )}
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="promote-phone">Phone</Label>
+              <Label htmlFor="promote-phone">{t("Phone")}</Label>
               <Input
                 id="promote-phone"
                 type="tel"
@@ -210,7 +212,7 @@ export function PromoteDialog({
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="promote-email">Email (optional)</Label>
+            <Label htmlFor="promote-email">{t("Email (optional)")}</Label>
             <Input
               id="promote-email"
               type="email"
@@ -241,7 +243,7 @@ export function PromoteDialog({
                   aria-describedby={confirmError ? "promote-confirm-error" : undefined}
                   onChange={(e) => setConfirmed(e.target.checked)}
                 />
-                <span>I have checked with the other owner and this is still mine to take.</span>
+                <span>{t("I have checked with the other owner and this is still mine to take.")}</span>
               </label>
               {confirmError && (
                 <p id="promote-confirm-error" className="text-xs text-destructive">
@@ -261,9 +263,9 @@ export function PromoteDialog({
 
           <DialogFooter>
             <Button type="button" variant="outline" disabled={submitting} onClick={onCancel}>
-              Cancel
+              {t("Cancel")}
             </Button>
-            <Button type="submit">{submitting ? "Saving…" : "Make qualified"}</Button>
+            <Button type="submit">{submitting ? t("Saving…") : t("Make qualified")}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

@@ -11,11 +11,13 @@
 
 import Link from "next/link";
 import { Users } from "lucide-react";
+import { useT } from "@/lib/i18n/client";
 import { cn } from "@/lib/utils";
 import { sortWarnings, warningKey, warningText, type ProspectWarning } from "./types";
 
 /** One amber chip. Compact enough to sit in a table cell next to the building name. */
 export function WarningChip({ warning, className }: { warning: ProspectWarning; className?: string }) {
+  const t = useT();
   return (
     <span
       className={cn(
@@ -24,7 +26,7 @@ export function WarningChip({ warning, className }: { warning: ProspectWarning; 
       )}
     >
       <Users size={11} className="shrink-0" aria-hidden="true" />
-      <span className="truncate">{warningText(warning)}</span>
+      <span className="truncate">{warningText(warning, t)}</span>
     </span>
   );
 }
@@ -58,6 +60,7 @@ export function WarningCallout({
   warnings: readonly ProspectWarning[];
   className?: string;
 }) {
+  const t = useT();
   if (warnings.length === 0) return null;
   return (
     <div
@@ -70,17 +73,17 @@ export function WarningCallout({
       <div className="flex items-start gap-2">
         <Users size={14} className="mt-px shrink-0" aria-hidden="true" />
         <div className="min-w-0 space-y-1">
-          <p className="font-medium">Someone is already on this building</p>
+          <p className="font-medium">{t("Someone is already on this building")}</p>
           <ul className="space-y-1">
             {sortWarnings(warnings).map((w, i) => (
               <li key={warningKey(w, i)} className="flex flex-wrap items-center gap-2">
-                <span>{warningText(w)}</span>
+                <span>{warningText(w, t)}</span>
                 {w.kind === "LEAD" && (
                   <Link
                     href={`/crm/${w.leadId}`}
                     className="font-medium underline underline-offset-2 hover:no-underline"
                   >
-                    Open lead
+                    {t("Open lead")}
                   </Link>
                 )}
               </li>
@@ -88,7 +91,7 @@ export function WarningCallout({
           </ul>
           {/* Said out loud, because the chip alone reads like a refusal. */}
           <p className="text-amber-700/80 dark:text-amber-300/80">
-            You can still work it — check with them first so the building is not called twice.
+            {t("You can still work it — check with them first so the building is not called twice.")}
           </p>
         </div>
       </div>

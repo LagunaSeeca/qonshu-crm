@@ -1,6 +1,7 @@
 import type { Account, PrismaClient, AccountTask, TaskKind } from "@prisma/client";
 import { assertCan, ForbiddenError, NotFoundError, type SessionUser } from "@/lib/auth/guards";
-import { getAccount, getWritableAccount } from "./accounts";
+import { getAccountForView, getWritableAccount } from "./accounts";
+import { loggedByHand } from "./tasks";
 
 // Who may be handed a task on this account: the people who can actually OPEN it. Mirrors
 // tasks.ts assertAssignable. The old check was "any user in the company", which under the teams
@@ -44,6 +45,11 @@ async function assertAssignable(db: PrismaClient, account: Account, assigneeId: 
   // (the tenancy check above answered that), so there is nothing left to probe for here.
   if (candidate.role === "ONBOARDING") {
     throw new ForbiddenError("onboarding staff are not account-task assignees — use the onboarding checklist");
+  }
+  // SUPPORT can open the building, but has no My Work page to find the task on, so a task handed to
+  // them would be the same dead end. They add tasks for the people who work the building.
+  if (candidate.role === "SUPPORT") {
+    throw new ForbiddenError("support staff are not account-task assignees");
   }
   const assigned = await db.accountAssignment.findUnique({
     where: { accountId_userId: { accountId: account.id, userId: assigneeId } },
@@ -90,7 +96,7 @@ export async function toggleAccountTask(db: PrismaClient, user: SessionUser, tas
   // the org for exactly the roles we are trying to keep out. Hoisted, the refusal is identical for
   // every id, because `edit_accounts` never looks at one.
   assertCan(user, "edit_accounts");
-  const found = await db.accountTask.findUnique({ where: { id: taskId }, select: { accountId: true, companyId: true, title: true, kind: true } });
+  const found = await db.accountTask.findUnique({ where: { id: taskId }, select: { accountId: true, companyId: true, title: true, kind: true, startAt: true, dueDate: true } });
   // One NotFoundError for both arms: "no such task" and "not your account" must be the same
   // answer, or the difference between them is an id-probing oracle over the whole org.
   if (!found || !(await getWritableAccount(db, user, found.accountId))) throw new NotFoundError("task not in scope");
@@ -98,7 +104,8 @@ export async function toggleAccountTask(db: PrismaClient, user: SessionUser, tas
   // The account-side mirror of tasks.ts toggleTask: ticking a planned MEETING done ALSO logs an
   // AccountActivity, in the SAME transaction, because the dashboard's `meetingsDone` counts activity
   // rows and not tasks. The row is linked by `sourceTaskId`, so it is logged at most once and
-  // un-ticking removes exactly that row. See the longer rationale on toggleTask.
+  // un-ticking removes exactly that row. A meeting already logged by hand is not logged again. See
+  // the longer rationale on toggleTask.
   if (!done) {
     return db.$transaction(async (tx) => {
       const task = await tx.accountTask.update({ where: { id: taskId }, data: { done: false } });
@@ -113,14 +120,20 @@ export async function toggleAccountTask(db: PrismaClient, user: SessionUser, tas
       // THE COMPLETION MOMENT, not `startAt` -- the dashboard's period filter reads occurredAt, and a
       // meeting ticked off today is work done today.
       const occurredAt = new Date();
-      await tx.accountActivity.upsert({
-        where: { sourceTaskId: taskId },
-        create: {
-          companyId: found.companyId, accountId: found.accountId, authorId: user.id,
-          kind: "MEETING", body: found.title, occurredAt, sourceTaskId: taskId,
-        },
-        update: { occurredAt },
+      const logged = await tx.accountActivity.findMany({
+        where: { accountId: found.accountId, kind: "MEETING", sourceTaskId: null },
+        select: { body: true, occurredAt: true },
       });
+      if (!loggedByHand(found, logged, occurredAt)) {
+        await tx.accountActivity.upsert({
+          where: { sourceTaskId: taskId },
+          create: {
+            companyId: found.companyId, accountId: found.accountId, authorId: user.id,
+            kind: "MEETING", body: found.title, occurredAt, sourceTaskId: taskId,
+          },
+          update: { occurredAt },
+        });
+      }
     }
     return tx.accountTask.findUniqueOrThrow({ where: { id: taskId } });
   });
@@ -156,7 +169,7 @@ export async function updateAccountTask(
 }
 
 export async function listAccountTasks(db: PrismaClient, user: SessionUser, accountId: string): Promise<AccountTask[]> {
-  const account = await getAccount(db, user, accountId);
+  const account = await getAccountForView(db, user, accountId);
   if (!account) return [];
   return db.accountTask.findMany({ where: { companyId: account.companyId, accountId }, orderBy: [{ done: "asc" }, { dueDate: { sort: "asc", nulls: "last" } }] });
 }

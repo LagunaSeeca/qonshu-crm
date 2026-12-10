@@ -1,7 +1,7 @@
 import type { PrismaClient, AccountAttachment } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
 import { assertCan, NotFoundError } from "@/lib/auth/guards";
-import { getAccount, getWritableAccount } from "./accounts";
+import { getAccountForView, getWritableAccount } from "./accounts";
 import { saveFile, readFile, removeFile } from "@/lib/files/storage";
 
 // ATTACHMENTS COUNT AS FINANCIAL DATA, by the product owner's decision: what actually lives in an
@@ -21,6 +21,10 @@ export class FileTooLargeError extends Error {}
 
 export async function addAccountAttachment(db: PrismaClient, user: SessionUser, accountId: string, args: { filename: string; mime: string; bytes: Buffer }): Promise<AccountAttachment> {
   if (args.bytes.length > MAX) throw new FileTooLargeError("file exceeds 10MB");
+  // THE FILES ARE CONTRACTS, so writing them takes what reading them takes. edit_accounts alone used
+  // to imply it; SUPPORT edits buildings and may not see their money, and would otherwise be able to
+  // add a file here it cannot open afterwards (and delete ones it cannot read, below).
+  assertCan(user, "view_financials");
   const account = await getWritableAccount(db, user, accountId);
   if (!account) throw new NotFoundError("account not in scope");
   const { diskPath, size } = await saveFile(user.companyId!, `account-${accountId}`, args.filename, args.bytes);
@@ -30,7 +34,7 @@ export async function addAccountAttachment(db: PrismaClient, user: SessionUser, 
 export async function listAccountAttachments(db: PrismaClient, user: SessionUser, accountId: string): Promise<AccountAttachment[]> {
   // Before the scope lookup: id-independent, so the refusal discloses nothing about the id.
   assertCan(user, "view_financials");
-  const account = await getAccount(db, user, accountId);
+  const account = await getAccountForView(db, user, accountId);
   if (!account) return [];
   return db.accountAttachment.findMany({ where: { companyId: user.companyId!, accountId }, orderBy: { createdAt: "desc" } });
 }
@@ -41,7 +45,7 @@ export async function getAccountAttachmentForDownload(db: PrismaClient, user: Se
   assertCan(user, "view_financials");
   const att = await db.accountAttachment.findFirst({ where: { id: attId, companyId: user.companyId! } });
   if (!att) return null;
-  const account = await getAccount(db, user, att.accountId);
+  const account = await getAccountForView(db, user, att.accountId);
   if (!account) return null;
   return { att, bytes: await readFile(att.diskPath) };
 }
@@ -50,6 +54,7 @@ export async function deleteAccountAttachment(db: PrismaClient, user: SessionUse
   // Hoisted above the child lookup (same reasoning as account-tasks.ts): getWritableAccount
   // asserts it again as the chokepoint, but only once a row has been found.
   assertCan(user, "edit_accounts");
+  assertCan(user, "view_financials");
   const att = await db.accountAttachment.findFirst({ where: { id: attId, companyId: user.companyId! } });
   if (!att) throw new NotFoundError("attachment not in tenant");
   const account = await getWritableAccount(db, user, att.accountId);

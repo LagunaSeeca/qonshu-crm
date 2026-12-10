@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
-import { leadScopeWhere, accountScopeWhere } from "./scope";
+import { leadScopeWhere, accountScopeWhere, planEntryScopeWhere } from "./scope";
 
 // `name` is nullable and `email` is the fallback identity everywhere else in the app
 // (leads.ts listLeadCards uses the same expression).
@@ -140,12 +140,15 @@ export function openWorkWhere(
 ): OpenWorkWhere {
   const leadBase = leadScopeWhere(user);
   const acctBase = accountScopeWhere(user);
+  const planBase = planEntryScopeWhere(user);
   const companyId = leadBase.companyId;
   const me = user.id;
   const open = { companyId, done: false };
   const tail = extra ? [extra] : [];
   // "me" narrows with the SAME two arms on all three tables: delegated to me, or nobody's yet and
-  // the parent is mine. For "team" the arms are simply absent -- the scope is the whole filter.
+  // the parent is mine. MINE MEANS THE PERSON IN CHARGE, not everybody assigned to the lead: an
+  // unassigned follow-up has exactly one person answerable for it, and a lead with three people on
+  // it must not put the same to-do on three lists. For "team" the arms are simply absent -- the scope is the whole filter.
   const minePlan = who === "me" ? [{ OR: [{ assigneeId: me }, { assigneeId: null, ownerId: me }] }] : [];
   return {
     companyId,
@@ -167,9 +170,10 @@ export function openWorkWhere(
         ...tail,
       ],
     },
-    // The scope NESTED, never spread: `{ ...leadBase, OR: [...] }` would hand a MEMBER their whole
+    // Its OWN scope, not the lead's: being assigned to a colleague's lead must not show their planner.
+    // NESTED, never spread: `{ ...planBase, OR: [...] }` would hand a MEMBER their whole
     // team's personal planners (scope.ts).
-    planEntry: { AND: [leadBase, { done: false }, ...minePlan, ...tail] },
+    planEntry: { AND: [planBase, { done: false }, ...minePlan, ...tail] },
   };
 }
 
@@ -261,9 +265,9 @@ export async function getOpenWork(
  * updateAccount), but AUTHORSHIP of an Activity is permanent history and nothing can clear it —
  * so the strip left `authorId: me` matching any parent in the team forever.
  *
- * It costs no legitimate row. A MEMBER is only ever an assignable assignee on a record they
- * themselves own (tasks.ts / account-tasks.ts assertAssignable: the owner/manager, or a
- * COMPANY_ADMIN of the record's team — nobody else), and can only author an activity on a record
+ * It costs no legitimate row. A MEMBER is only ever an assignable assignee on a record they can
+ * open (tasks.ts / account-tasks.ts assertAssignable: the owner/manager, somebody assigned to the
+ * record, or a COMPANY_ADMIN of its team — nobody else), and can only author an activity on a record
  * in their scope (activities.ts / account-activities.ts both resolve the parent through
  * getLead/getAccount first). So for a MEMBER, "assigned to me" and "authored by me" already imply
  * "mine" at the moment of the write; the only rows the full filter removes are ones where that
@@ -334,8 +338,8 @@ export async function getMyWork(db: PrismaClient, user: SessionUser): Promise<My
 //
 // OWNERSHIP AND SCOPE ARE getMyWork'S, NOT LOOSENED: the same two OR arms (assigned to me, or
 // unassigned on something I own) and the same scope objects. In particular the PlanEntry read nests
-// `leadScopeWhere` under `AND` with the OR beside it there -- `{ ...scope, OR: [...] }` fails open
-// and would hand a MEMBER their whole team's planner (scope.ts:127-146). leadScopeWhere also
+// `planEntryScopeWhere` under `AND` with the OR beside it there -- `{ ...scope, OR: [...] }` fails open
+// and would hand a MEMBER their whole team's planner (scope.ts). planEntryScopeWhere also
 // refuses PARTNER_VIEWER, ONBOARDING and a companyless session before any query runs.
 // ================================================================================================
 
@@ -447,6 +451,7 @@ export async function getUpcomingMeetings(
   const limit = opts.limit ?? 5;
   const leadBase = leadScopeWhere(user);
   const acctBase = accountScopeWhere(user);
+  const planBase = planEntryScopeWhere(user);
   const companyId = leadBase.companyId;
   const now = new Date();
   // `dueDate: { gte: now }` already excludes nulls, so an undated plan is never "upcoming".
@@ -473,9 +478,9 @@ export async function getUpcomingMeetings(
       orderBy: { dueDate: "asc" },
       take: limit,
     }),
-    // Flat scope + AND, exactly as in getMyWork: never `{ ...leadBase, OR: [...] }`.
+    // Flat scope + AND, exactly as in getMyWork: never `{ ...planBase, OR: [...] }`.
     db.planEntry.findMany({
-      where: { AND: [leadBase, planned] },
+      where: { AND: [planBase, planned] },
       select: {
         id: true, title: true, startAt: true, dueDate: true, assigneeId: true,
         owner: { select: { name: true, email: true } },
@@ -535,6 +540,7 @@ export async function countOverdueMeetings(
 ): Promise<number> {
   const leadBase = leadScopeWhere(user);
   const acctBase = accountScopeWhere(user);
+  const planBase = planEntryScopeWhere(user);
   const companyId = leadBase.companyId;
   // The same definition of overdue as tasks.ts isOverdue: open, dated, and the END of the box is
   // strictly in the past. `dueDate: { lt: now }` already excludes nulls, so an undated meeting is
@@ -544,7 +550,7 @@ export async function countOverdueMeetings(
   const [leadCount, acctCount, planCount] = await Promise.all([
     db.task.count({ where: { companyId, lead: leadBase, ...late } }),
     db.accountTask.count({ where: { companyId, account: acctBase, ...late } }),
-    db.planEntry.count({ where: { AND: [leadBase, late] } }),
+    db.planEntry.count({ where: { AND: [planBase, late] } }),
   ]);
   return leadCount + acctCount + planCount;
 }

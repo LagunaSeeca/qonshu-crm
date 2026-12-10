@@ -2,10 +2,9 @@
 //
 // CONVENTION NOTE (read this before reusing): the business is in Baku and money cut-offs must follow
 // Baku local months, so a card payment at 02:00 Baku time on the 1st counts in the NEW month. This
-// module is Baku-time. `src/lib/reports/period.ts` and `src/lib/analytics/range.ts` are still UTC;
-// that inconsistency is known and accepted as a follow-up. Settlements / service-fees use THIS file;
-// reports / analytics keep using the UTC ones until migrated. Same parse/validation style and the
-// same error (`RangeError`) as those two files.
+// module is Baku-time, and so is `src/lib/reports/period.ts`. Settlements / service-fees use THIS file
+// (inclusive upper bound); dashboard / analytics / reports use that one (half-open). Same
+// parse/validation style and the same error (`RangeError`) in both.
 
 // Baku is UTC+4 year-round: Azerbaijan abolished DST in 2016, so a fixed offset is safe and no
 // timezone library is needed. If the business moves to a zone with DST (or a different offset),

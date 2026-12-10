@@ -20,6 +20,6 @@ export async function GET(req: NextRequest) {
       if (e instanceof RangeError) return NextResponse.json({ error: "invalid_range" }, { status: 400 });
       throw e;
     }
-    return NextResponse.json(await getDashboardStats(prisma, user, { from: range.from, to: range.to }));
+    return NextResponse.json(await getDashboardStats(prisma, user, { from: range.from, to: range.to }, { readScope: true }));
   } catch (e) { return errorResponse(e); }
 }

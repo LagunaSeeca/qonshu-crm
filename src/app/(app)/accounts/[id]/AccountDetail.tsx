@@ -40,6 +40,10 @@ import { PartnerAccess, type PartnerLogin } from "./PartnerAccess";
 import { Onboarding, type OnboardingStepData } from "./Onboarding";
 import { Assignments, type AssignedStaff, type AssignmentCandidate } from "./Assignments";
 import { OwnerSelectItems } from "@/components/OwnerSelectItems";
+import { fmtBaku } from "@/lib/baku-time";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/core";
+import { serverText } from "@/lib/i18n/server-text";
 
 type Activity = { id: string; kind: string; body: string; outcome: string | null; occurredAt: string; authorId: string | null };
 type Task = { id: string; title: string; dueDate: string | null; done: boolean };
@@ -91,10 +95,19 @@ type Props = {
   /** The building's representative logins (the "Partner access" card). */
   partnerLogins?: PartnerLogin[];
   /**
-   * `edit_accounts`: without it the header and contact fields are read-only, and the sales record
-   * (Activity / Tasks / Asks) is neither rendered NOR fetched by the page.
+   * May change THIS building. Without it the header and contact fields are read-only and every form
+   * on the tabs is gone. A team admin looking at another team's building has it false.
    */
   canEdit?: boolean;
+  /**
+   * May read the sales record (Activity / Tasks / Asks); without it the page does not fetch them.
+   * Separate from `canEdit` because a team admin reads every building. Defaults to `canEdit`.
+   */
+  canViewRecord?: boolean;
+  /** May work the checklist. Without it the Onboarding tab is read-only. */
+  canEditOnboarding?: boolean;
+  /** May log platform downloads on the Analytics tab. Defaults to `isAdmin`. */
+  canRecordInstalls?: boolean;
   /**
    * `view_financials`: without it `account.monthlyServiceFee` arrives null, attachments are not
    * fetched, and the Files / Service fees tabs do not exist.
@@ -125,8 +138,8 @@ type Props = {
 
 const ACTIVITY_KINDS = ["NOTE", "CALL", "MEETING", "EMAIL"] as const;
 const STATUSES = ["ACTIVE", "AT_RISK", "CHURNED"] as const;
-const STATUS_LABELS: Record<string, string> = { ACTIVE: "Active", AT_RISK: "At risk", CHURNED: "Churned" };
-const ACTIVITY_KIND_LABELS: Record<string, string> = { NOTE: "Note", CALL: "Call", MEETING: "Meeting", EMAIL: "Email" };
+const STATUS_KEYS: Record<string, MessageKey> = { ACTIVE: "Active", AT_RISK: "At risk", CHURNED: "Churned" };
+const ACTIVITY_KIND_KEYS: Record<string, MessageKey> = { NOTE: "Note", CALL: "Call", MEETING: "Meeting", EMAIL: "Email" };
 
 function activityIcon(kind: string) {
   switch (kind) {
@@ -138,21 +151,23 @@ function activityIcon(kind: string) {
 }
 
 function StatusBadge({ status }: { status: string }) {
+  const t = useT();
   switch (status) {
     case "AT_RISK":
-      return <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 font-medium">AT_RISK</Badge>;
+      return <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 font-medium">{t.dyn("AT_RISK")}</Badge>;
     case "CHURNED":
-      return <Badge variant="outline" className="text-red-700 border-red-300 bg-red-50 dark:text-red-400 dark:border-red-700 dark:bg-red-950 font-medium">CHURNED</Badge>;
+      return <Badge variant="outline" className="text-red-700 border-red-300 bg-red-50 dark:text-red-400 dark:border-red-700 dark:bg-red-950 font-medium">{t.dyn("CHURNED")}</Badge>;
     default:
-      return <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50 dark:text-green-400 dark:border-green-700 dark:bg-green-950 font-medium">ACTIVE</Badge>;
+      return <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50 dark:text-green-400 dark:border-green-700 dark:bg-green-950 font-medium">{t.dyn("ACTIVE")}</Badge>;
   }
 }
 
 function AskStatusBadge({ status }: { status: string }) {
+  const t = useT();
   if (status === "RESOLVED") {
-    return <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50 dark:text-green-400 dark:border-green-700 dark:bg-green-950 font-medium text-xs">RESOLVED</Badge>;
+    return <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50 dark:text-green-400 dark:border-green-700 dark:bg-green-950 font-medium text-xs">{t.dyn("RESOLVED")}</Badge>;
   }
-  return <Badge variant="outline" className="text-sky-700 border-sky-300 bg-sky-50 dark:text-sky-400 dark:border-sky-700 dark:bg-sky-950 font-medium text-xs">OPEN</Badge>;
+  return <Badge variant="outline" className="text-sky-700 border-sky-300 bg-sky-50 dark:text-sky-400 dark:border-sky-700 dark:bg-sky-950 font-medium text-xs">{t.dyn("OPEN")}</Badge>;
 }
 
 function isOverdue(dueDate: string | null, done: boolean) {
@@ -171,6 +186,9 @@ export function AccountDetail({
   attachments,
   isAdmin = false,
   canEdit = true,
+  canViewRecord = canEdit,
+  canEditOnboarding = true,
+  canRecordInstalls = isAdmin,
   canViewFinancials = true,
   canManageOnboarding = false,
   canManageAssignments = false,
@@ -186,7 +204,10 @@ export function AccountDetail({
   assignedStaff,
   assignmentCandidates,
 }: Props) {
+  const t = useT();
   const router = useRouter();
+  const STATUS_LABELS: Record<string, string> = Object.fromEntries(Object.entries(STATUS_KEYS).map(([k, v]) => [k, t(v)]));
+  const ACTIVITY_KIND_LABELS: Record<string, string> = Object.fromEntries(Object.entries(ACTIVITY_KIND_KEYS).map(([k, v]) => [k, t(v)]));
 
   // Account fields
   const [name, setName] = useState(account.name);
@@ -226,10 +247,10 @@ export function AccountDetail({
       // 409 building_claimed: another salesperson already registered that building. Show the
       // server's message as-is; the form keeps the typed name so it can be edited and resubmitted.
       const body = await res.json().catch(() => ({}));
-      toast.error(res.status === 409 && body?.message ? body.message : "Failed to save. Please try again.");
+      toast.error(res.status === 409 && body?.message ? serverText(t, body.message, t("Failed to save. Please try again.")) : t("Failed to save. Please try again."));
       return;
     }
-    toast.success("Building saved.");
+    toast.success(t("Building saved."));
     router.refresh();
   }
 
@@ -249,10 +270,10 @@ export function AccountDetail({
     });
     setAddingActivity(false);
     if (!res.ok) {
-      toast.error("Failed to add activity. Please try again.");
+      toast.error(t("Failed to add activity. Please try again."));
       return;
     }
-    toast.success("Activity added.");
+    toast.success(t("Activity added."));
     setActBody("");
     setActOutcome("");
     router.refresh();
@@ -270,7 +291,7 @@ export function AccountDetail({
       body: JSON.stringify({ done }),
     });
     if (!res.ok) {
-      toast.error("Failed to update task. Please try again.");
+      toast.error(t("Failed to update task. Please try again."));
       return;
     }
     router.refresh();
@@ -287,10 +308,10 @@ export function AccountDetail({
     });
     setAddingTask(false);
     if (!res.ok) {
-      toast.error("Failed to add task. Please try again.");
+      toast.error(t("Failed to add task. Please try again."));
       return;
     }
-    toast.success("Task added.");
+    toast.success(t("Task added."));
     setTaskTitle("");
     setTaskDue("");
     router.refresh();
@@ -308,10 +329,10 @@ export function AccountDetail({
       body: JSON.stringify({ action }),
     });
     if (!res.ok) {
-      toast.error("Failed to update ask. Please try again.");
+      toast.error(t("Failed to update ask. Please try again."));
       return;
     }
-    toast.success(action === "resolve" ? "Ask resolved." : "Ask reopened.");
+    toast.success(action === "resolve" ? t("Ask resolved.") : t("Ask reopened."));
     router.refresh();
   }
 
@@ -325,10 +346,10 @@ export function AccountDetail({
     });
     setAddingAsk(false);
     if (!res.ok) {
-      toast.error("Failed to add ask. Please try again.");
+      toast.error(t("Failed to add ask. Please try again."));
       return;
     }
-    toast.success("Ask added.");
+    toast.success(t("Ask added."));
     setAskTitle("");
     setAskDetail("");
     router.refresh();
@@ -347,10 +368,10 @@ export function AccountDetail({
     setUploading(false);
     e.target.value = "";
     if (!res.ok) {
-      toast.error("Failed to upload attachment. Please try again.");
+      toast.error(t("Failed to upload attachment. Please try again."));
       return;
     }
-    toast.success("File uploaded.");
+    toast.success(t("File uploaded."));
     router.refresh();
   }
 
@@ -358,7 +379,7 @@ export function AccountDetail({
   // Names for the read-only view come from `members`; the admin picker lists `owners`.
   const managerItems = Object.fromEntries([...members, ...owners].map((m) => [m.id, m.name]));
 
-  const allTabs: { key: TabKey; label: string; disabled?: boolean }[] = [
+  const allTabs: { key: TabKey; label: MessageKey; disabled?: boolean }[] = [
     { key: "activity", label: "Activity" },
     { key: "tasks", label: "Tasks" },
     { key: "asks", label: "Asks" },
@@ -379,7 +400,7 @@ export function AccountDetail({
       case "activity":
       case "tasks":
       case "asks":
-        return canEdit;
+        return canViewRecord;
       case "onboarding":
         return canManageOnboarding;
       // Contracts and invoices.
@@ -396,7 +417,7 @@ export function AccountDetail({
         return true;
     }
   }
-  const tabs = allTabs.filter((t) => tabVisible(t.key));
+  const tabs = allTabs.filter((tb) => tabVisible(tb.key));
 
   // Manual tabs — keeps all panels in DOM so tests can find text in inactive tabs.
   //
@@ -404,7 +425,7 @@ export function AccountDetail({
   // neither Activity nor most of the rest, so they land on Onboarding — the one tab their job is
   // about — rather than on an empty or missing first panel.
   const [activeTab, setActiveTab] = useState<TabKey>(
-    () => (canEdit ? "activity" : canManageOnboarding ? "onboarding" : tabs[0]?.key ?? "objects"),
+    () => (canViewRecord ? "activity" : canManageOnboarding ? "onboarding" : tabs[0]?.key ?? "objects"),
   );
 
   return (
@@ -423,23 +444,23 @@ export function AccountDetail({
         <div className="space-y-6">
         <Card>
           <CardHeader className="border-b border-border pb-4">
-            <CardTitle className="text-base font-semibold">Building details</CardTitle>
+            <CardTitle className="text-base font-semibold">{t("Building details")}</CardTitle>
           </CardHeader>
           <CardContent className="pt-4">
             <form onSubmit={handleSave} className="space-y-4">
               <div className="space-y-1.5">
-                <Label htmlFor="accName">Building name <span className="text-destructive">*</span></Label>
+                <Label htmlFor="accName">{t("Building name")} <span className="text-destructive">*</span></Label>
                 <Input id="accName" value={name} onChange={(e) => setName(e.target.value)} required readOnly={!canEdit} />
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="website">Website</Label>
+                <Label htmlFor="website">{t("Website")}</Label>
                 <Input id="website" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://…" readOnly={!canEdit} />
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="industry">Industry</Label>
-                <Input id="industry" value={industry} onChange={(e) => setIndustry(e.target.value)} placeholder="e.g. SaaS" readOnly={!canEdit} />
+                <Label htmlFor="industry">{t("Industry")}</Label>
+                <Input id="industry" value={industry} onChange={(e) => setIndustry(e.target.value)} placeholder={t("e.g. SaaS")} readOnly={!canEdit} />
               </div>
 
               {/* Read-only by design. The external partner namespace is shared across every
@@ -448,7 +469,7 @@ export function AccountDetail({
                   Assigning/clearing is SUPER_ADMIN-only (Partner links), and
                   PATCH /api/accounts/[id] no longer accepts the field at all. */}
               <div className="space-y-1.5">
-                <Label>Analytics partner link</Label>
+                <Label>{t("Analytics partner link")}</Label>
                 <div className="rounded-lg border border-input bg-muted/40 px-2.5 py-2 text-sm">
                   {/* A PENDING link is reported as pending, never as a link. The key exists in the
                       row the moment the building is named, but it authorizes nothing until the
@@ -456,22 +477,21 @@ export function AccountDetail({
                       believe the Analytics tab is merely broken. */}
                   {account.partnerLinkPending ? (
                     <span className="text-muted-foreground">
-                      Awaiting owner confirmation — no partner data yet
+                      {t("Awaiting owner confirmation — no partner data yet")}
                     </span>
                   ) : account.externalPartnerKey ? (
                     <span className="font-medium">{account.externalPartnerKey}</span>
                   ) : (
-                    <span className="text-muted-foreground">Not linked yet</span>
+                    <span className="text-muted-foreground">{t("Not linked yet")}</span>
                   )}
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Confirmed by the owner — this link decides which partner&apos;s app users,
-                  payments &amp; debt sync into this building.
+                  {t("Confirmed by the owner — this link decides which partner's app users, payments & debt sync into this building.")}
                 </p>
               </div>
 
               <div className="space-y-1.5">
-                <Label>Status</Label>
+                <Label>{t("Status")}</Label>
                 {canEdit ? (
                   <Select items={STATUS_LABELS} value={status} onValueChange={(val) => { if (val) setStatus(val); }}>
                     <SelectTrigger className="w-full">
@@ -493,11 +513,11 @@ export function AccountDetail({
               </div>
 
               <div className="space-y-1.5">
-                <Label>Building manager</Label>
+                <Label>{t("Building manager")}</Label>
                 {isAdmin ? (
                   <Select items={managerItems} value={accountManagerId} onValueChange={(val) => { if (val) setAccountManagerId(val); }}>
                     <SelectTrigger className="w-full">
-                      <SelectValue placeholder="Select manager…" />
+                      <SelectValue placeholder={t("Select manager…")} />
                     </SelectTrigger>
                     <SelectContent>
                       <OwnerSelectItems owners={owners} grouped={groupOwners} />
@@ -512,20 +532,20 @@ export function AccountDetail({
 
               <Separator />
 
-              <p className="text-sm font-medium text-foreground">Primary Contact</p>
+              <p className="text-sm font-medium text-foreground">{t("Primary Contact")}</p>
 
               <div className="space-y-1.5">
-                <Label htmlFor="contactName">Name</Label>
+                <Label htmlFor="contactName">{t("Name")}</Label>
                 <Input id="contactName" value={primaryContactName} onChange={(e) => setPrimaryContactName(e.target.value)} readOnly={!canEdit} />
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
-                  <Label htmlFor="contactEmail">Email</Label>
+                  <Label htmlFor="contactEmail">{t("Email")}</Label>
                   <Input id="contactEmail" type="email" value={primaryContactEmail} onChange={(e) => setPrimaryContactEmail(e.target.value)} readOnly={!canEdit} />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="contactPhone">Phone</Label>
+                  <Label htmlFor="contactPhone">{t("Phone")}</Label>
                   <Input id="contactPhone" value={primaryContactPhone} onChange={(e) => setPrimaryContactPhone(e.target.value)} readOnly={!canEdit} />
                 </div>
               </div>
@@ -536,7 +556,7 @@ export function AccountDetail({
 
                   <div className="flex justify-end">
                     <Button type="submit" disabled={saving} size="sm">
-                      {saving ? "Saving…" : "Save changes"}
+                      {saving ? t("Saving…") : t("Save changes")}
                     </Button>
                   </div>
                 </>
@@ -550,7 +570,7 @@ export function AccountDetail({
           An ONBOARDING user reads an assigned building's fields but cannot write them, so without
           canEdit the inputs invited an edit the route then refused.
         */}
-        <AccountFields accountId={account.id} isAdmin={isAdmin && canEdit} canEdit={canEdit} />
+        <AccountFields accountId={account.id} isAdmin={isAdmin && canEdit} canEdit={canEdit} canEditMoney={canViewFinancials} />
 
         {/* Who may see this building. `assignmentCandidates` is SPREAD rather than passed, so an
             absent value stays absent: `candidates={undefined}` and no `candidates` key are the
@@ -594,23 +614,23 @@ export function AccountDetail({
                 {tab.key === "settlement" && <Landmark className="size-3" />}
                 {tab.key === "serviceFees" && <ReceiptText className="size-3" />}
                 {tab.key === "objects" && <Boxes className="size-3" />}
-                {tab.label}
+                {t(tab.label)}
               </button>
             ))}
           </div>
 
           {/* Activity panel */}
-          {canEdit && (
+          {canViewRecord && (
             <div hidden={activeTab !== "activity"}>
               <Card>
                 <CardHeader className="border-b border-border pb-4">
-                  <CardTitle className="text-base font-semibold">Activity Timeline</CardTitle>
+                  <CardTitle className="text-base font-semibold">{t("Activity Timeline")}</CardTitle>
                 </CardHeader>
                 <CardContent className="pt-4 space-y-4">
                   {activities.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
                       <MessageSquare className="size-8 mb-2 opacity-40" />
-                      <p className="text-sm">No activity yet</p>
+                      <p className="text-sm">{t("No activity yet")}</p>
                     </div>
                   ) : (
                     <ul className="space-y-3">
@@ -621,105 +641,110 @@ export function AccountDetail({
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 text-xs text-muted-foreground mb-0.5">
-                              <span className="font-medium text-foreground">{a.kind}</span>
-                              <span>{new Date(a.occurredAt).toLocaleDateString()}</span>
-                              <span>{(a.authorId ? memberMap[a.authorId] : null) ?? a.authorId ?? "unknown"}</span>
+                              <span className="font-medium text-foreground">{t.dyn(a.kind)}</span>
+                              <span>{fmtBaku(a.occurredAt, "date", t.locale)}</span>
+                              <span>{(a.authorId ? memberMap[a.authorId] : null) ?? a.authorId ?? t("unknown")}</span>
                             </div>
                             <p className="text-foreground">{a.body}</p>
-                            {a.outcome && <p className="text-muted-foreground italic text-xs mt-0.5">Outcome: {a.outcome}</p>}
+                            {a.outcome && <p className="text-muted-foreground italic text-xs mt-0.5">{t("Outcome: {text}", { text: a.outcome })}</p>}
                           </div>
                         </li>
                       ))}
                     </ul>
                   )}
 
-                  <Separator />
+                  {canEdit && (
+                    <>
+                    <Separator />
 
-                  <form onSubmit={handleAddActivity} className="space-y-3">
-                    <p className="text-sm font-medium text-foreground">Add Activity</p>
-                    <div className="space-y-1.5">
-                      <Label>Kind</Label>
-                      <Select items={ACTIVITY_KIND_LABELS} value={actKind} onValueChange={(val) => { if (val) setActKind(val); }}>
-                        <SelectTrigger className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {ACTIVITY_KINDS.map((k) => (
-                            <SelectItem key={k} value={k}>{ACTIVITY_KIND_LABELS[k]}</SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="actBody">Notes <span className="text-destructive">*</span></Label>
-                      <Textarea
-                        id="actBody"
-                        rows={2}
-                        placeholder="Notes…"
-                        value={actBody}
-                        onChange={(e) => setActBody(e.target.value)}
-                        required
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="actOutcome">Outcome (optional)</Label>
-                      <Input
-                        id="actOutcome"
-                        placeholder="Outcome…"
-                        value={actOutcome}
-                        onChange={(e) => setActOutcome(e.target.value)}
-                      />
-                    </div>
-                    <Button type="submit" size="sm" disabled={addingActivity}>
-                      {addingActivity ? "Adding…" : "Add activity"}
-                    </Button>
-                  </form>
+                    <form onSubmit={handleAddActivity} className="space-y-3">
+                      <p className="text-sm font-medium text-foreground">{t("Add Activity")}</p>
+                      <div className="space-y-1.5">
+                        <Label>{t("Kind")}</Label>
+                        <Select items={ACTIVITY_KIND_LABELS} value={actKind} onValueChange={(val) => { if (val) setActKind(val); }}>
+                          <SelectTrigger className="w-full">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {ACTIVITY_KINDS.map((k) => (
+                              <SelectItem key={k} value={k}>{ACTIVITY_KIND_LABELS[k]}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="actBody">{t("Notes")} <span className="text-destructive">*</span></Label>
+                        <Textarea
+                          id="actBody"
+                          rows={2}
+                          placeholder={t("Notes…")}
+                          value={actBody}
+                          onChange={(e) => setActBody(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="actOutcome">{t("Outcome (optional)")}</Label>
+                        <Input
+                          id="actOutcome"
+                          placeholder={t("Outcome…")}
+                          value={actOutcome}
+                          onChange={(e) => setActOutcome(e.target.value)}
+                        />
+                      </div>
+                      <Button type="submit" size="sm" disabled={addingActivity}>
+                        {addingActivity ? t("Adding…") : t("Add activity")}
+                      </Button>
+                    </form>
+                    </>
+                  )}
                 </CardContent>
               </Card>
             </div>
           )}
 
           {/* Tasks panel */}
-          {canEdit && (
+          {canViewRecord && (
             <div hidden={activeTab !== "tasks"}>
               <Card>
                 <CardHeader className="border-b border-border pb-4">
-                  <CardTitle className="text-base font-semibold">Tasks</CardTitle>
+                  <CardTitle className="text-base font-semibold">{t("Tasks")}</CardTitle>
                 </CardHeader>
                 <CardContent className="pt-4 space-y-4">
                   {tasks.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
                       <CheckCircle2 className="size-8 mb-2 opacity-40" />
-                      <p className="text-sm">No tasks yet</p>
+                      <p className="text-sm">{t("No tasks yet")}</p>
                     </div>
                   ) : (
                     <ul className="space-y-2">
-                      {tasks.map((t) => {
-                        const overdue = isOverdue(t.dueDate, t.done);
+                      {tasks.map((task) => {
+                        const overdue = isOverdue(task.dueDate, task.done);
                         return (
-                          <li key={t.id} className="flex items-center gap-3 text-sm">
+                          <li key={task.id} className="flex items-center gap-3 text-sm">
                             <button
                               type="button"
                               className="flex-none cursor-pointer text-muted-foreground hover:text-foreground transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
-                              onClick={() => handleToggleTask(t.id, !t.done)}
-                              aria-label={t.done ? "Mark as not done" : "Mark as done"}
+                              disabled={!canEdit}
+                              onClick={() => handleToggleTask(task.id, !task.done)}
+                              aria-label={task.done ? t("Mark as not done") : t("Mark as done")}
                             >
-                              {t.done
+                              {task.done
                                 ? <CheckCircle2 className="size-4 text-green-600 dark:text-green-400" />
                                 : <Circle className="size-4" />
                               }
                             </button>
-                            <span className={t.done ? "line-through text-muted-foreground flex-1 min-w-0" : "flex-1 min-w-0 text-foreground"}>
-                              {t.title}
+                            <span className={task.done ? "line-through text-muted-foreground flex-1 min-w-0" : "flex-1 min-w-0 text-foreground"}>
+                              {task.title}
                             </span>
-                            {t.dueDate && (
+                            {task.dueDate && (
                               <span className="text-xs text-muted-foreground ml-auto shrink-0">
-                                {new Date(t.dueDate).toLocaleDateString()}
+                                {fmtBaku(task.dueDate, "date", t.locale)}
                               </span>
                             )}
                             {overdue && (
                               <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 font-medium text-xs shrink-0">
-                                Overdue
+                                {t("Overdue")}
                               </Badge>
                             )}
                           </li>
@@ -728,53 +753,57 @@ export function AccountDetail({
                     </ul>
                   )}
 
-                  <Separator />
+                  {canEdit && (
+                    <>
+                    <Separator />
 
-                  <form onSubmit={handleAddTask} className="space-y-3">
-                    <p className="text-sm font-medium text-foreground">Add Task</p>
-                    <div className="flex gap-2">
-                      <div className="flex-1 space-y-1.5">
-                        <Label htmlFor="taskTitle">Title <span className="text-destructive">*</span></Label>
-                        <Input
-                          id="taskTitle"
-                          placeholder="New task…"
-                          value={taskTitle}
-                          onChange={(e) => setTaskTitle(e.target.value)}
-                          required
-                        />
+                    <form onSubmit={handleAddTask} className="space-y-3">
+                      <p className="text-sm font-medium text-foreground">{t("Add Task")}</p>
+                      <div className="flex gap-2">
+                        <div className="flex-1 space-y-1.5">
+                          <Label htmlFor="taskTitle">{t("Title")} <span className="text-destructive">*</span></Label>
+                          <Input
+                            id="taskTitle"
+                            placeholder={t("New task…")}
+                            value={taskTitle}
+                            onChange={(e) => setTaskTitle(e.target.value)}
+                            required
+                          />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="taskDue">{t("Due date")}</Label>
+                          <Input
+                            id="taskDue"
+                            type="date"
+                            value={taskDue}
+                            onChange={(e) => setTaskDue(e.target.value)}
+                            className="w-36"
+                          />
+                        </div>
                       </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="taskDue">Due date</Label>
-                        <Input
-                          id="taskDue"
-                          type="date"
-                          value={taskDue}
-                          onChange={(e) => setTaskDue(e.target.value)}
-                          className="w-36"
-                        />
-                      </div>
-                    </div>
-                    <Button type="submit" size="sm" disabled={addingTask}>
-                      {addingTask ? "Adding…" : "Add task"}
-                    </Button>
-                  </form>
+                      <Button type="submit" size="sm" disabled={addingTask}>
+                        {addingTask ? t("Adding…") : t("Add task")}
+                      </Button>
+                    </form>
+                    </>
+                  )}
                 </CardContent>
               </Card>
             </div>
           )}
 
           {/* Asks panel */}
-          {canEdit && (
+          {canViewRecord && (
             <div hidden={activeTab !== "asks"}>
               <Card>
                 <CardHeader className="border-b border-border pb-4">
-                  <CardTitle className="text-base font-semibold">Asks</CardTitle>
+                  <CardTitle className="text-base font-semibold">{t("Asks")}</CardTitle>
                 </CardHeader>
                 <CardContent className="pt-4 space-y-4">
                   {asks.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
                       <MessageSquare className="size-8 mb-2 opacity-40" />
-                      <p className="text-sm">No asks yet</p>
+                      <p className="text-sm">{t("No asks yet")}</p>
                     </div>
                   ) : (
                     <ul className="space-y-3">
@@ -788,7 +817,7 @@ export function AccountDetail({
                             <AskStatusBadge status={ask.status} />
                           </div>
                           <div className="flex items-center gap-2">
-                            {ask.status === "OPEN" ? (
+                            {!canEdit ? null : ask.status === "OPEN" ? (
                               <Button
                                 type="button"
                                 size="sm"
@@ -796,7 +825,7 @@ export function AccountDetail({
                                 onClick={() => handleAskAction(ask.id, "resolve")}
                                 className="h-6 px-2 text-xs"
                               >
-                                Resolve
+                                {t("Resolve")}
                               </Button>
                             ) : (
                               <Button
@@ -806,11 +835,11 @@ export function AccountDetail({
                                 onClick={() => handleAskAction(ask.id, "reopen")}
                                 className="h-6 px-2 text-xs"
                               >
-                                Reopen
+                                {t("Reopen")}
                               </Button>
                             )}
                             <span className="text-xs text-muted-foreground">
-                              {new Date(ask.createdAt).toLocaleDateString()}
+                              {fmtBaku(ask.createdAt, "date", t.locale)}
                             </span>
                           </div>
                         </li>
@@ -818,34 +847,38 @@ export function AccountDetail({
                     </ul>
                   )}
 
-                  <Separator />
+                  {canEdit && (
+                    <>
+                    <Separator />
 
-                  <form onSubmit={handleAddAsk} className="space-y-3">
-                    <p className="text-sm font-medium text-foreground">Add Ask</p>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="askTitle">Title <span className="text-destructive">*</span></Label>
-                      <Input
-                        id="askTitle"
-                        placeholder="What are you asking for…"
-                        value={askTitle}
-                        onChange={(e) => setAskTitle(e.target.value)}
-                        required
-                      />
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="askDetail">Detail (optional)</Label>
-                      <Textarea
-                        id="askDetail"
-                        rows={2}
-                        placeholder="More context…"
-                        value={askDetail}
-                        onChange={(e) => setAskDetail(e.target.value)}
-                      />
-                    </div>
-                    <Button type="submit" size="sm" disabled={addingAsk}>
-                      {addingAsk ? "Adding…" : "Add ask"}
-                    </Button>
-                  </form>
+                    <form onSubmit={handleAddAsk} className="space-y-3">
+                      <p className="text-sm font-medium text-foreground">{t("Add Ask")}</p>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="askTitle">{t("Title")} <span className="text-destructive">*</span></Label>
+                        <Input
+                          id="askTitle"
+                          placeholder={t("What are you asking for…")}
+                          value={askTitle}
+                          onChange={(e) => setAskTitle(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="askDetail">{t("Detail (optional)")}</Label>
+                        <Textarea
+                          id="askDetail"
+                          rows={2}
+                          placeholder={t("More context…")}
+                          value={askDetail}
+                          onChange={(e) => setAskDetail(e.target.value)}
+                        />
+                      </div>
+                      <Button type="submit" size="sm" disabled={addingAsk}>
+                        {addingAsk ? t("Adding…") : t("Add ask")}
+                      </Button>
+                    </form>
+                    </>
+                  )}
                 </CardContent>
               </Card>
             </div>
@@ -856,13 +889,13 @@ export function AccountDetail({
             <div hidden={activeTab !== "files"}>
               <Card>
                 <CardHeader className="border-b border-border pb-4">
-                  <CardTitle className="text-base font-semibold">Files</CardTitle>
+                  <CardTitle className="text-base font-semibold">{t("Files")}</CardTitle>
                 </CardHeader>
                 <CardContent className="pt-4 space-y-4">
                   {attachments.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
                       <Paperclip className="size-8 mb-2 opacity-40" />
-                      <p className="text-sm">No files yet</p>
+                      <p className="text-sm">{t("No files yet")}</p>
                     </div>
                   ) : (
                     <ul className="space-y-2">
@@ -884,12 +917,12 @@ export function AccountDetail({
                     </ul>
                   )}
 
-                  <Separator />
+                  {canEdit && <Separator />}
 
-                  <div className="space-y-2">
+                  {canEdit && <div className="space-y-2">
                     <Label htmlFor="fileUpload" className="flex items-center gap-1.5 cursor-pointer">
                       <Upload className="size-4" />
-                      Upload attachment
+                      {t("Upload attachment")}
                     </Label>
                     <Input
                       id="fileUpload"
@@ -898,8 +931,8 @@ export function AccountDetail({
                       disabled={uploading}
                       className="cursor-pointer"
                     />
-                    {uploading && <p className="text-xs text-muted-foreground">Uploading…</p>}
-                  </div>
+                    {uploading && <p className="text-xs text-muted-foreground">{t("Uploading…")}</p>}
+                  </div>}
                 </CardContent>
               </Card>
             </div>
@@ -923,6 +956,7 @@ export function AccountDetail({
                 initialSteps={onboarding.steps}
                 assignees={onboarding.assignees}
                 initialTakesOnlinePayments={onboarding.takesOnlinePayments}
+                canEdit={canEditOnboarding}
               />
             </div>
           )}
@@ -942,7 +976,7 @@ export function AccountDetail({
           {/* Analytics panel */}
           {canSeeUsageAnalytics && (
             <div hidden={activeTab !== "analytics"}>
-              <Analytics accountId={account.id} isAdmin={isAdmin} canSeeMoney={canSeeMoneyAnalytics} />
+              <Analytics accountId={account.id} isAdmin={canRecordInstalls} canSeeMoney={canSeeMoneyAnalytics} />
             </div>
           )}
         </div>

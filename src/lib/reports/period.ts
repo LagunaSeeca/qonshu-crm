@@ -71,6 +71,34 @@ export function resolvePeriod(
   throw new RangeError("invalid period");
 }
 
+// The per-building analytics API used to take `?preset=`: rolling windows counted back from now, in
+// UTC. DAILY is today; the others keep their length, as that many Baku days ending today.
+const LEGACY_PRESET_DAYS: Record<string, number> = { DAILY: 1, "7D": 7, "30D": 30, "90D": 90, "1Y": 365 };
+
+/**
+ * The period named by a query string: `?period=` (any PeriodType), or CUSTOM when only `from`/`to`
+ * are given, or a legacy `?preset=`. Dates win over a preset, as they always did. Nothing at all
+ * means DEFAULT_PERIOD. Throws RangeError on anything unrecognised or invalid.
+ */
+export function periodFromParams(
+  params: { get(name: string): string | null },
+  now: Date = new Date(),
+): { from: Date; to: Date; label: string } {
+  const from = params.get("from") ?? undefined;
+  const to = params.get("to") ?? undefined;
+  const period = params.get("period");
+  if (period) return resolvePeriod({ type: period as PeriodType, from, to }, now);
+  if (from || to) return resolvePeriod({ type: "CUSTOM", from, to }, now);
+  const preset = params.get("preset");
+  if (!preset) return resolvePeriod({ type: DEFAULT_PERIOD }, now);
+  if (!Object.hasOwn(LEGACY_PRESET_DAYS, preset)) throw new RangeError("invalid period");
+  return resolvePeriod({
+    type: "CUSTOM",
+    from: bakuToday(new Date(now.getTime() - (LEGACY_PRESET_DAYS[preset] - 1) * DAY_MS)),
+    to: bakuToday(now),
+  }, now);
+}
+
 /** Inclusive last Baku calendar day of a half-open range, as "YYYY-MM-DD" (for date-only upstream APIs). */
 export const inclusiveEndDate = (to: Date): string => bakuToday(new Date(to.getTime() - 1));
 

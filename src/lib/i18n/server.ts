@@ -1,5 +1,4 @@
 import { cookies } from "next/headers";
-import { unstable_rethrow } from "next/navigation";
 import { createTranslator, DEFAULT_LOCALE, LOCALE_COOKIE, parseLocale, type Locale, type Translator } from "./core";
 
 // For server components and route handlers. The language lives in a cookie, not in the URL: every
@@ -8,9 +7,10 @@ export async function getLocale(): Promise<Locale> {
   try {
     return parseLocale((await cookies()).get(LOCALE_COOKIE)?.value);
   } catch (e) {
-    // Next signals "this page is dynamic" by throwing; that one must get through. What is left is
-    // "called outside a request", i.e. a unit test invoking a route handler directly.
-    unstable_rethrow(e);
+    // Only "called outside a request scope" is ours to absorb: a unit test invoking a page or route
+    // handler directly. Anything else must get through, above all the throw by which Next marks a
+    // page as dynamic. (Matched on the message, so tests that mock next/navigation keep working.)
+    if (!(e instanceof Error && e.message.includes("outside a request scope"))) throw e;
     return DEFAULT_LOCALE;
   }
 }

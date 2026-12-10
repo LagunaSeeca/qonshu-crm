@@ -12,7 +12,9 @@ import { PromoteDialog, type PromoteFieldErrors, type PromotePayload } from "./P
 import { api, failureMessage } from "./api";
 import { toClientRow, type ServiceRowLike } from "./adapt";
 import { applyFilters, areaKeyOf, groupRows, DEFAULT_FILTERS, type Filters, type GroupBy } from "./filters";
-import { areaOptions, type ProspectAttempt, type ProspectRow } from "./types";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/core";
+import { PLAN_NOUN, areaOptions, type ProspectAttempt, type ProspectRow } from "./types";
 
 export type PlanOption = { id: string; name: string };
 
@@ -45,6 +47,8 @@ function replaceUrlParams(mutate: (p: URLSearchParams) => void) {
 }
 
 type Opt = { value: string; label: string };
+/** An option whose label is a dictionary key, translated where it is rendered. */
+type KeyOpt = { value: string; label: MessageKey };
 
 function FilterSelect({
   id,
@@ -80,30 +84,26 @@ function FilterSelect({
   );
 }
 
-const DUE_OPTIONS: Opt[] = [
+const DUE_OPTIONS: KeyOpt[] = [
   { value: "all", label: "All" },
   { value: "overdue", label: "Overdue" },
   { value: "today", label: "Today" },
   { value: "next7", label: "Next 7 days" },
   { value: "none", label: "No date" },
 ];
-const TYPE_OPTIONS: Opt[] = [
+const TYPE_OPTIONS: KeyOpt[] = [
   { value: "all", label: "All" },
   { value: "BUSINESS", label: "Business" },
   { value: "RESIDENTIAL", label: "Residential" },
 ];
-const STATUS_OPTIONS: Opt[] = [
+const STATUS_OPTIONS: KeyOpt[] = [
   { value: "open", label: "Not promoted" },
   { value: "planned", label: "Planned" },
   { value: "attempted", label: "Attempted" },
   { value: "promoted", label: "Promoted" },
   { value: "all", label: "All" },
 ];
-const GROUP_OPTIONS: { value: GroupBy; label: string }[] = [
-  { value: "area", label: "Area" },
-  { value: "plan", label: "Plan" },
-  { value: "due", label: "Due" },
-];
+const GROUP_OPTIONS: readonly GroupBy[] = ["area", "plan", "due"];
 
 export function BuildingsTab({
   rows: initialRows,
@@ -116,6 +116,9 @@ export function BuildingsTab({
   nowIso: string;
   initialFilters?: Filters;
 }) {
+  const t = useT();
+  const translated = (opts: KeyOpt[]): Opt[] => opts.map((o) => ({ value: o.value, label: t(o.label) }));
+  const groupLabel: Record<GroupBy, string> = { area: t("Area"), plan: PLAN_NOUN, due: t("Due") };
   const [rows, setRows] = React.useState(initialRows);
   const [filters, setFilters] = React.useState<Filters>(initialFilters);
   const [collapsed, setCollapsed] = React.useState<Set<string>>(new Set());
@@ -140,21 +143,21 @@ export function BuildingsTab({
   const options = React.useMemo(() => areaOptions(rows), [rows]);
   const areaKey = areaKeyOf(rows, filters.area);
   const areaItems: Opt[] = React.useMemo(() => {
-    const items: Opt[] = [{ value: "all", label: "All areas" }];
+    const items: Opt[] = [{ value: "all", label: t("All areas") }];
     for (const o of options) items.push({ value: o.key, label: o.label });
     // An area from the URL that has no rows yet still needs an entry, or the trigger goes blank.
     if (areaKey && !options.some((o) => o.key === areaKey)) items.push({ value: areaKey, label: filters.area });
     return items;
-  }, [options, areaKey, filters.area]);
+  }, [options, areaKey, filters.area, t]);
   const planItems: Opt[] = [
-    { value: "all", label: "All plans" },
-    { value: "none", label: "No plan" },
+    { value: "all", label: t("All plans") },
+    { value: "none", label: t("No plan") },
     ...plans.map((p) => ({ value: p.id, label: p.name })),
   ];
 
   const areaLabel = areaKey ? (rows.find((r) => r.areaKey === areaKey)?.area ?? filters.area) : "";
   const shown = applyFilters(rows, filters, nowIso);
-  const groups = groupRows(shown, filters.group, nowIso);
+  const groups = groupRows(shown, filters.group, nowIso, t);
   const filtered =
     !!filters.area || !!filters.plan || filters.due !== "all" || filters.type !== "all" || filters.status !== "open" || !!filters.q.trim();
 
@@ -171,7 +174,7 @@ export function BuildingsTab({
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
     if (adding) return;
-    if (!name.trim()) return setAddError("Enter a building name.");
+    if (!name.trim()) return setAddError(t("Enter a building name."));
     setAddError(null);
     setAdding(true);
     // The area is optional now: with an area filter active the building lands in it, otherwise it
@@ -185,8 +188,8 @@ export function BuildingsTab({
       setAdding(false);
       setAddError(
         res.body?.error === "conflict"
-          ? "That building is already on your list."
-          : failureMessage(res, "Couldn't add that building. Please try again."),
+          ? t("That building is already on your list.")
+          : failureMessage(t, res, "Couldn't add that building. Please try again."),
       );
       return;
     }
@@ -264,7 +267,7 @@ export function BuildingsTab({
     const saved = await api("PATCH", `/api/prospects/${promoteRow.id}`, payload.details);
     if (!saved.ok) {
       setPromoting(false);
-      setPromoteError(failureMessage(saved, "Couldn't save the contact details. Please try again."));
+      setPromoteError(failureMessage(t, saved, "Couldn't save the contact details. Please try again."));
       return;
     }
     updateRow(promoteRow.id, (r) => ({ ...r, ...payload.details }));
@@ -274,12 +277,11 @@ export function BuildingsTab({
     });
     setPromoting(false);
     if (!res.ok || typeof res.body?.leadId !== "string") {
-      setPromoteError(failureMessage(res, "Couldn't make this building qualified. Please try again."));
+      setPromoteError(failureMessage(t, res, "Couldn't make this building qualified. Please try again."));
       if (res.body?.error === "contact_required" && Array.isArray(res.body.fields)) {
-        const labels: Record<string, string> = { contactName: "Contact name", phone: "Phone" };
         const fields: PromoteFieldErrors = {};
         for (const f of res.body.fields as string[]) {
-          if (f === "contactName" || f === "phone") fields[f] = `${labels[f]} is required.`;
+          if (f === "contactName" || f === "phone") fields[f] = f === "phone" ? t("Phone is required.") : t("Contact name is required.");
         }
         setPromoteFields(fields);
       }
@@ -300,38 +302,36 @@ export function BuildingsTab({
   let body: React.ReactNode;
   if (rows.length === 0) {
     body = (
-      <EmptyState icon={<MapPin size={32} />} title="No buildings yet">
-        Add a building with the row above, or use Plan buildings to list several at once. Buildings
-        you plan to approach are kept here, and every call or visit you log stays against them.
+      <EmptyState icon={<MapPin size={32} />} title={t("No buildings yet")}>
+        {t("Add a building with the row above, or use Plan buildings to list several at once. Buildings you plan to approach are kept here, and every call or visit you log stays against them.")}
       </EmptyState>
     );
   } else if (areaKey && !rows.some((r) => r.areaKey === areaKey)) {
     body = (
-      <EmptyState icon={<Building2 size={32} />} title={`Nothing in ${areaLabel} yet`}>
-        Add the first building with the row above. It will appear here, ready for you to log outreach.
+      <EmptyState icon={<Building2 size={32} />} title={t("Nothing in {area} yet", { area: areaLabel })}>
+        {t("Add the first building with the row above. It will appear here, ready for you to log outreach.")}
       </EmptyState>
     );
   } else if (shown.length === 0 && filters.status === "open" && allPromoted) {
     body = (
-      <EmptyState icon={<CheckCheck size={32} />} title={areaLabel ? `Everything in ${areaLabel} is promoted` : "Everything is promoted"}>
-        Promoted buildings are leads in the CRM now, so they are hidden here. Set Status to Promoted or
-        All to see them, or add a new building above.
+      <EmptyState icon={<CheckCheck size={32} />} title={areaLabel ? t("Everything in {area} is promoted", { area: areaLabel }) : t("Everything is promoted")}>
+        {t("Promoted buildings are leads in the CRM now, so they are hidden here. Set Status to Promoted or All to see them, or add a new building above.")}
       </EmptyState>
     );
   } else if (shown.length === 0 && filters.q.trim()) {
     body = (
-      <EmptyState icon={<SearchX size={32} />} title="No buildings match your search">
-        <p>Nothing matches &ldquo;{filters.q.trim()}&rdquo;.</p>
+      <EmptyState icon={<SearchX size={32} />} title={t("No buildings match your search")}>
+        <p>{t("Nothing matches “{query}”.", { query: filters.q.trim() })}</p>
         <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => setFilter("q", "")}>
-          Clear search
+          {t("Clear search")}
         </Button>
       </EmptyState>
     );
   } else if (shown.length === 0) {
     body = (
-      <EmptyState icon={<FilterX size={32} />} title="No buildings match these filters">
+      <EmptyState icon={<FilterX size={32} />} title={t("No buildings match these filters")}>
         <Button type="button" variant="outline" size="sm" className="mt-3" onClick={clearFilters}>
-          Clear filters
+          {t("Clear filters")}
         </Button>
       </EmptyState>
     );
@@ -380,41 +380,41 @@ export function BuildingsTab({
       {/* Filter bar. All client-side: toggling one never refetches. */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-end gap-3">
-          <FilterSelect id="f-area" label="Area" value={areaKey || "all"} options={areaItems} onChange={(v) => setFilter("area", v === "all" ? "" : v)} />
-          <FilterSelect id="f-plan" label="Plan" value={filters.plan || "all"} options={planItems} onChange={(v) => setFilter("plan", v === "all" ? "" : v)} />
-          <FilterSelect id="f-due" label="Due" value={filters.due} options={DUE_OPTIONS} onChange={(v) => setFilter("due", v as Filters["due"])} />
-          <FilterSelect id="f-type" label="Type" value={filters.type} options={TYPE_OPTIONS} onChange={(v) => setFilter("type", v as Filters["type"])} />
-          <FilterSelect id="f-status" label="Status" value={filters.status} options={STATUS_OPTIONS} onChange={(v) => setFilter("status", v as Filters["status"])} />
+          <FilterSelect id="f-area" label={t("Area")} value={areaKey || "all"} options={areaItems} onChange={(v) => setFilter("area", v === "all" ? "" : v)} />
+          <FilterSelect id="f-plan" label={PLAN_NOUN} value={filters.plan || "all"} options={planItems} onChange={(v) => setFilter("plan", v === "all" ? "" : v)} />
+          <FilterSelect id="f-due" label={t("Due")} value={filters.due} options={translated(DUE_OPTIONS)} onChange={(v) => setFilter("due", v as Filters["due"])} />
+          <FilterSelect id="f-type" label={t("Type")} value={filters.type} options={translated(TYPE_OPTIONS)} onChange={(v) => setFilter("type", v as Filters["type"])} />
+          <FilterSelect id="f-status" label={t("Status")} value={filters.status} options={translated(STATUS_OPTIONS)} onChange={(v) => setFilter("status", v as Filters["status"])} />
           <div className="w-full sm:w-64">
             <Label htmlFor="prospect-search" className="mb-1.5 block text-xs text-muted-foreground">
-              Search
+              {t("Search")}
             </Label>
             <Input
               id="prospect-search"
               type="search"
-              placeholder="Building, contact, phone…"
+              placeholder={t("Building, contact, phone…")}
               value={filters.q}
               onChange={(e) => setFilter("q", e.target.value)}
             />
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Group by">
-          <span className="text-xs text-muted-foreground">Group by</span>
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t("Group by")}>
+          <span className="text-xs text-muted-foreground">{t("Group by")}</span>
           {GROUP_OPTIONS.map((g) => (
             <Button
-              key={g.value}
+              key={g}
               type="button"
               size="sm"
-              variant={filters.group === g.value ? "default" : "outline"}
-              aria-pressed={filters.group === g.value}
-              onClick={() => setFilter("group", g.value)}
+              variant={filters.group === g ? "default" : "outline"}
+              aria-pressed={filters.group === g}
+              onClick={() => setFilter("group", g)}
             >
-              {g.label}
+              {groupLabel[g]}
             </Button>
           ))}
           {filtered && (
             <Button type="button" size="sm" variant="ghost" onClick={clearFilters}>
-              Clear filters
+              {t("Clear filters")}
             </Button>
           )}
         </div>
@@ -424,12 +424,12 @@ export function BuildingsTab({
       <form onSubmit={handleAdd} noValidate className="space-y-1.5">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
           <Label htmlFor="quick-add-name" className="sr-only">
-            Building name
+            {t("Building name")}
           </Label>
           <Input
             id="quick-add-name"
             ref={nameRef}
-            placeholder="Building name — press Enter to add"
+            placeholder={t("Building name — press Enter to add")}
             autoComplete="off"
             className="sm:max-w-sm"
             value={name}
@@ -439,10 +439,10 @@ export function BuildingsTab({
           />
           <span className="inline-flex items-center gap-1 self-start rounded-full border border-border bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground sm:self-auto">
             <MapPin size={12} aria-hidden="true" />
-            {areaLabel ? `in ${areaLabel}` : "no area chosen"}
+            {areaLabel ? t("in {area}", { area: areaLabel }) : t("no area chosen")}
           </span>
           <Button type="submit" size="sm">
-            {adding ? "Adding…" : "Add"}
+            {adding ? t("Adding…") : t("Add")}
           </Button>
         </div>
         {addError && (

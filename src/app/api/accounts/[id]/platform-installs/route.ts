@@ -22,7 +22,7 @@ const Body = z.object({
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const user = await getSessionUser(); if (!user) throw new UnauthorizedError();
-    assertRole(user, ["COMPANY_ADMIN"]);
+    assertRole(user, ["COMPANY_ADMIN", "SUPPORT"]);
     const d = Body.parse(await req.json());
     const [y, m, day] = d.capturedOn.split("-").map(Number);
     const capturedOn = new Date(Date.UTC(y, m - 1, day));

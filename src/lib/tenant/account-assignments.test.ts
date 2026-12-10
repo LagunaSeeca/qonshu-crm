@@ -361,7 +361,8 @@ describe("account assignments: reading the list", () => {
   it("a caller who cannot see the account gets an empty list, never the names", async () => {
     const w = await world();
     await assignUserToAccount(testPrisma, w.S.adminA, w.accA.id, w.m2.id);
-    expect(await listAccountAssignees(testPrisma, w.S.adminB, w.accA.id)).toEqual([]);
+    // Another team's admin reads every building, so they read its people too.
+    expect(await listAccountAssignees(testPrisma, w.S.adminB, w.accA.id)).toHaveLength(1);
     expect(await listAccountAssignees(testPrisma, w.S.m3, w.accA.id)).toEqual([]);
     expect(await listAccountAssignees(testPrisma, w.S.adminA, "no_such_account")).toEqual([]);
   });

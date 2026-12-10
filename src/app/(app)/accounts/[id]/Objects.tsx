@@ -26,6 +26,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatMoney } from "@/lib/money";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/core";
 import type {
   ObjectsFull,
   ObjectsResult,
@@ -76,7 +78,7 @@ type Props = { accountId: string };
 // ---- Typed guidance cards for every non-"ok" state ----
 const STATUS_CONTENT: Record<
   Exclude<ObjectsState["status"], "ok">,
-  { title: string; body: string; retry?: boolean }
+  { title: MessageKey; body: MessageKey; retry?: boolean }
 > = {
   not_configured: {
     title: "Objects not connected",
@@ -113,18 +115,19 @@ function StatusCard({
   status: Exclude<ObjectsState["status"], "ok">;
   onRetry: () => void;
 }) {
+  const t = useT();
   const content = STATUS_CONTENT[status];
   const Icon = status === "not_configured" ? Link2Off : AlertCircle;
   return (
     <Card>
       <CardContent className="flex flex-col items-center justify-center gap-2 py-12 text-center">
         <Icon className="size-8 opacity-40 text-muted-foreground" />
-        <p className="text-sm font-medium text-foreground">{content.title}</p>
-        <p className="text-sm text-muted-foreground max-w-md">{content.body}</p>
+        <p className="text-sm font-medium text-foreground">{t(content.title)}</p>
+        <p className="text-sm text-muted-foreground max-w-md">{t(content.body)}</p>
         {content.retry && (
           <Button type="button" size="sm" variant="outline" className="mt-2" onClick={onRetry}>
             <RefreshCw className="size-3.5" />
-            Try again
+            {t("Try again")}
           </Button>
         )}
       </CardContent>
@@ -133,18 +136,19 @@ function StatusCard({
 }
 
 function ComplexTypeBadge({ type }: { type: OkState["complexType"] }) {
+  const t = useT();
   const cls =
     type === "RESIDENTIAL"
       ? "text-sky-700 border-sky-300 bg-sky-50 dark:text-sky-400 dark:border-sky-700 dark:bg-sky-950"
       : "text-violet-700 border-violet-300 bg-violet-50 dark:text-violet-400 dark:border-violet-700 dark:bg-violet-950";
   return (
     <Badge variant="outline" className={`font-medium ${cls}`}>
-      {type === "RESIDENTIAL" ? "Residential" : "Commercial"}
+      {type === "RESIDENTIAL" ? t("Residential") : t("Commercial")}
     </Badge>
   );
 }
 
-const TOTAL_ITEMS: { key: keyof ObjectsTotals; label: string }[] = [
+const TOTAL_ITEMS: { key: keyof ObjectsTotals; label: MessageKey }[] = [
   { key: "buildings", label: "Buildings" },
   { key: "blocks", label: "Blocks" },
   { key: "apartments", label: "Apartments" },
@@ -155,14 +159,15 @@ const TOTAL_ITEMS: { key: keyof ObjectsTotals; label: string }[] = [
 
 // Counts only — no money. Shown to every viewer, including members.
 function TotalsBar({ totals }: { totals: ObjectsTotals }) {
+  const t = useT();
   return (
     <dl
-      aria-label="Portfolio totals"
+      aria-label={t("Portfolio totals")}
       className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6"
     >
       {TOTAL_ITEMS.map(({ key, label }) => (
         <div key={key} className="rounded-lg border border-border px-3 py-2">
-          <dt className="text-xs text-muted-foreground">{label}</dt>
+          <dt className="text-xs text-muted-foreground">{t(label)}</dt>
           <dd className="text-lg font-semibold tabular-nums text-foreground">{totals[key]}</dd>
         </div>
       ))}
@@ -176,20 +181,21 @@ function UnitTable({
   showType = false,
 }: {
   units: (Unit & { type?: string })[];
-  numberLabel: string;
+  numberLabel: MessageKey;
   showType?: boolean;
 }) {
+  const t = useT();
   return (
     <div className="rounded-lg border border-border overflow-x-auto">
       <Table>
         <TableHeader>
           <TableRow className="bg-muted/40 hover:bg-muted/40">
-            <TableHead className="font-semibold text-foreground">{numberLabel}</TableHead>
-            <TableHead className="font-semibold text-foreground">Owner</TableHead>
-            {showType && <TableHead className="font-semibold text-foreground">Type</TableHead>}
-            <TableHead className="text-right font-semibold text-foreground">Debt</TableHead>
-            <TableHead className="text-right font-semibold text-foreground">Balance</TableHead>
-            <TableHead className="text-right font-semibold text-foreground">Net</TableHead>
+            <TableHead className="font-semibold text-foreground">{t(numberLabel)}</TableHead>
+            <TableHead className="font-semibold text-foreground">{t("Owner")}</TableHead>
+            {showType && <TableHead className="font-semibold text-foreground">{t("Type")}</TableHead>}
+            <TableHead className="text-right font-semibold text-foreground">{t("Debt")}</TableHead>
+            <TableHead className="text-right font-semibold text-foreground">{t("Balance")}</TableHead>
+            <TableHead className="text-right font-semibold text-foreground">{t("Net")}</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -199,7 +205,7 @@ function UnitTable({
               <TableCell>
                 {u.ownerId === null ? (
                   <Badge variant="outline" className="border-dashed text-muted-foreground font-normal">
-                    Vacant
+                    {t("Vacant")}
                   </Badge>
                 ) : (
                   <div className="flex flex-col leading-tight">
@@ -213,14 +219,14 @@ function UnitTable({
               {showType && (
                 <TableCell>
                   <Badge variant="outline" className="font-medium text-foreground capitalize">
-                    {u.type ?? "—"}
+                    {u.type ? t.dyn(u.type) : "—"}
                   </Badge>
                 </TableCell>
               )}
-              <TableCell className="text-right tabular-nums text-foreground">{formatMoney(u.debt)}</TableCell>
-              <TableCell className="text-right tabular-nums text-foreground">{formatMoney(u.balance)}</TableCell>
+              <TableCell className="text-right tabular-nums text-foreground">{formatMoney(u.debt, { locale: t.locale })}</TableCell>
+              <TableCell className="text-right tabular-nums text-foreground">{formatMoney(u.balance, { locale: t.locale })}</TableCell>
               <TableCell className={cn("text-right tabular-nums font-medium", netClass(u.net))}>
-                {formatMoney(u.net)}
+                {formatMoney(u.net, { locale: t.locale })}
               </TableCell>
             </TableRow>
           ))}
@@ -237,18 +243,19 @@ function FlatSection({
   numberLabel,
   showType = false,
 }: {
-  title: string;
+  title: MessageKey;
   Icon: typeof Car;
   units: (Unit & { type?: string })[];
-  numberLabel: string;
+  numberLabel: MessageKey;
   showType?: boolean;
 }) {
+  const t = useT();
   if (units.length === 0) return null;
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         <Icon className="size-3.5" />
-        {title}
+        {t(title)}
         <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground">
           {units.length}
         </span>
@@ -259,6 +266,7 @@ function FlatSection({
 }
 
 export function Objects({ accountId }: Props) {
+  const t = useT();
   // null = loading; otherwise a discriminated state.
   const [state, setState] = useState<ObjectsState | null>(null);
   const [collapsedBuildings, setCollapsedBuildings] = useState<Set<number>>(new Set());
@@ -314,7 +322,7 @@ export function Objects({ accountId }: Props) {
   // Loading
   if (state === null) {
     return (
-      <div className="space-y-4" aria-busy="true" aria-label="Loading objects">
+      <div className="space-y-4" aria-busy="true" aria-label={t("Loading objects")}>
         <div className="flex items-center justify-between">
           <Skeleton className="h-6 w-48 rounded-md" />
           <Skeleton className="h-5 w-24 rounded-full" />
@@ -344,7 +352,7 @@ export function Objects({ accountId }: Props) {
           <div className="min-w-0">
             <h2 className="text-base font-semibold text-foreground truncate">{partner}</h2>
             <p className="text-xs text-muted-foreground">
-              {totals.buildings} {totals.buildings === 1 ? "building" : "buildings"}
+              {t.n(totals.buildings, "{count} building", "{count} buildings")}
             </p>
           </div>
         </div>
@@ -357,9 +365,9 @@ export function Objects({ accountId }: Props) {
         <Card>
           <CardContent className="flex flex-col items-center justify-center gap-2 py-12 text-center">
             <Building2 className="size-8 opacity-40 text-muted-foreground" />
-            <p className="text-sm font-medium text-foreground">No buildings</p>
+            <p className="text-sm font-medium text-foreground">{t("No buildings")}</p>
             <p className="text-sm text-muted-foreground max-w-md">
-              This partner hasn&apos;t reported any buildings yet.
+              {t("This partner hasn't reported any buildings yet.")}
             </p>
           </CardContent>
         </Card>
@@ -387,14 +395,14 @@ export function Objects({ accountId }: Props) {
                 <Building2 className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                 <span className="flex-1 min-w-0 truncate font-semibold text-foreground">{b.name}</span>
                 <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                  {count} {count === 1 ? "unit" : "units"}
+                  {t.n(count, "{count} unit", "{count} units")}
                 </span>
               </button>
 
               {open && (
                 <CardContent className="space-y-4 pt-0">
                   {isEmpty ? (
-                    <p className="py-2 text-sm text-muted-foreground">No objects in this building.</p>
+                    <p className="py-2 text-sm text-muted-foreground">{t("No objects in this building.")}</p>
                   ) : (
                     <>
                       {/* Blocks → apartments (nested, collapsible) */}
@@ -421,14 +429,13 @@ export function Objects({ accountId }: Props) {
                                 {blk.name}
                               </span>
                               <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                                {blk.apartments.length}{" "}
-                                {blk.apartments.length === 1 ? "apartment" : "apartments"}
+                                {t.n(blk.apartments.length, "{count} apartment", "{count} apartments")}
                               </span>
                             </button>
                             {blkOpen && (
                               <div className="border-t border-border p-3">
                                 {blk.apartments.length === 0 ? (
-                                  <p className="text-sm text-muted-foreground">No apartments in this block.</p>
+                                  <p className="text-sm text-muted-foreground">{t("No apartments in this block.")}</p>
                                 ) : (
                                   <UnitTable units={blk.apartments} numberLabel="Apartment" />
                                 )}

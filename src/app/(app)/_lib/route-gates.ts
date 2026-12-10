@@ -1,6 +1,6 @@
 import type { Role } from "@prisma/client";
 
-// ROUTE GATING FOR THE TWO ROLES THAT ONLY GET A SLICE OF THE TENANT APP.
+// ROUTE GATING FOR THE ROLES THAT ONLY GET A SLICE OF THE TENANT APP.
 //
 // WHY A SEPARATE MODULE. (app)/layout.tsx is a Next.js layout: its job is to await the session and
 // the `x-pathname` header, so the DECISION it makes cannot be exercised without rendering a server
@@ -38,6 +38,10 @@ export const PARTNER_ALLOWED_PREFIXES = ["/analytics", "/settlements", "/service
 // has to turn those into a redirect BEFORE the page runs rather than letting the service refuse.
 export const ONBOARDING_ALLOWED_PREFIXES = ["/onboarding", "/accounts", "/profile"] as const;
 
+// Support staff: every live building, its usage analytics and its checklist. No CRM, dashboard, My
+// Work, reports or OKRs (their scopes throw for this role), and nothing about payments.
+export const SUPPORT_ALLOWED_PREFIXES = ["/accounts", "/onboarding", "/analytics", "/profile"] as const;
+
 /** Exact match, or a match up to a `/` boundary. "" matches nothing. */
 export function isPathAllowed(pathname: string, prefixes: readonly string[]): boolean {
   if (!pathname) return false;
@@ -51,6 +55,7 @@ export type RouteGate = { prefixes: readonly string[]; landing: string };
 const GATES: Partial<Record<Role, RouteGate>> = {
   PARTNER_VIEWER: { prefixes: PARTNER_ALLOWED_PREFIXES, landing: "/analytics" },
   ONBOARDING: { prefixes: ONBOARDING_ALLOWED_PREFIXES, landing: "/onboarding" },
+  SUPPORT: { prefixes: SUPPORT_ALLOWED_PREFIXES, landing: "/accounts" },
 };
 
 export function routeGateFor(role: Role): RouteGate | null {

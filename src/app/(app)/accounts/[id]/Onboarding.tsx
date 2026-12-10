@@ -8,6 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { isStepApplicable } from "@/lib/tenant/onboarding-template";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/core";
 
 // Shape of OnboardingStepView, with dates tolerated as Date (server props) or ISO strings (JSON).
 export type OnboardingStepData = {
@@ -32,11 +34,13 @@ export type OnboardingProps = {
   assignees: { id: string; name: string }[];
   /** true = takes online payments, false = cash-only, null = not established yet. */
   initialTakesOnlinePayments: boolean | null;
+  /** False shows the checklist without any way to change it. */
+  canEdit?: boolean;
 };
 
 const NONE = "none";
 type Flag = "yes" | "no" | "unknown";
-const FLAG_OPTIONS: { value: Flag; label: string }[] = [
+const FLAG_OPTIONS: { value: Flag; label: MessageKey }[] = [
   { value: "yes", label: "Yes" },
   { value: "no", label: "No" },
   { value: "unknown", label: "Unknown" },
@@ -58,7 +62,8 @@ async function send(url: string, method: string, body?: unknown): Promise<Respon
   });
 }
 
-export function Onboarding({ accountId, initialSteps, assignees, initialTakesOnlinePayments }: OnboardingProps) {
+export function Onboarding({ accountId, initialSteps, assignees, initialTakesOnlinePayments, canEdit = true }: OnboardingProps) {
+  const t = useT();
   const [steps, setSteps] = useState<OnboardingStepData[]>(initialSteps);
   const [flag, setFlag] = useState<boolean | null>(initialTakesOnlinePayments);
   const [busy, setBusy] = useState(false);
@@ -70,8 +75,10 @@ export function Onboarding({ accountId, initialSteps, assignees, initialTakesOnl
   const counted = steps.filter(applicable);
   const doneCount = counted.filter((s) => s.done).length;
 
-  const assigneeItems: Record<string, string> = { [NONE]: "Unassigned" };
+  const assigneeItems: Record<string, string> = { [NONE]: t("Unassigned") };
   for (const a of assignees) assigneeItems[a.id] = a.name;
+  // A read-only viewer gets no candidate list, and a former assignee may have left it.
+  for (const s of steps) if (s.assigneeId && s.assigneeName) assigneeItems[s.assigneeId] ??= s.assigneeName;
 
   async function changeFlag(next: boolean | null) {
     if (next === flag || busy) return;
@@ -79,12 +86,12 @@ export function Onboarding({ accountId, initialSteps, assignees, initialTakesOnl
     try {
       const res = await send(base, "PATCH", { takesOnlinePayments: next });
       if (!res.ok) {
-        toast.error("Could not update the payment setting.");
+        toast.error(t("Could not update the payment setting."));
         return;
       }
       setFlag(next);
     } catch {
-      toast.error("Could not update the payment setting.");
+      toast.error(t("Could not update the payment setting."));
     } finally {
       setBusy(false);
     }
@@ -95,13 +102,13 @@ export function Onboarding({ accountId, initialSteps, assignees, initialTakesOnl
     try {
       const res = await send(`${base}/${id}`, "PATCH", patch);
       if (!res.ok) {
-        toast.error("Could not update the step.");
+        toast.error(t("Could not update the step."));
         return;
       }
       const updated = (await res.json()) as OnboardingStepData;
       setSteps((cur) => cur.map((s) => (s.id === id ? updated : s)));
     } catch {
-      toast.error("Could not update the step.");
+      toast.error(t("Could not update the step."));
     } finally {
       setBusy(false);
     }
@@ -115,14 +122,14 @@ export function Onboarding({ accountId, initialSteps, assignees, initialTakesOnl
     try {
       const res = await send(base, "POST", { title });
       if (!res.ok) {
-        toast.error("Could not add the step.");
+        toast.error(t("Could not add the step."));
         return;
       }
       const created = (await res.json()) as OnboardingStepData;
       setSteps((cur) => [...cur, created]);
       setNewTitle("");
     } catch {
-      toast.error("Could not add the step.");
+      toast.error(t("Could not add the step."));
     } finally {
       setBusy(false);
     }
@@ -133,12 +140,12 @@ export function Onboarding({ accountId, initialSteps, assignees, initialTakesOnl
     try {
       const res = await send(`${base}/${id}`, "DELETE");
       if (!res.ok) {
-        toast.error("Could not delete the step.");
+        toast.error(t("Could not delete the step."));
         return;
       }
       setSteps((cur) => cur.filter((s) => s.id !== id));
     } catch {
-      toast.error("Could not delete the step.");
+      toast.error(t("Could not delete the step."));
     } finally {
       setBusy(false);
     }
@@ -149,13 +156,13 @@ export function Onboarding({ accountId, initialSteps, assignees, initialTakesOnl
       <CardHeader className="gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <CardTitle className="flex items-center gap-2">
-            Onboarding
+            {t("Onboarding")}
             <Badge variant="secondary" data-testid="onboarding-progress">
               {doneCount}/{counted.length}
             </Badge>
           </CardTitle>
           <div className="flex items-center gap-2 text-sm">
-            <span id="online-payments-label" className="text-muted-foreground">Takes online payments</span>
+            <span id="online-payments-label" className="text-muted-foreground">{t("Takes online payments")}</span>
             <div role="radiogroup" aria-labelledby="online-payments-label" className="flex gap-1">
               {FLAG_OPTIONS.map((o) => (
                 <Button
@@ -165,10 +172,10 @@ export function Onboarding({ accountId, initialSteps, assignees, initialTakesOnl
                   aria-checked={flagToValue(flag) === o.value}
                   size="sm"
                   variant={flagToValue(flag) === o.value ? "default" : "outline"}
-                  disabled={busy}
+                  disabled={busy || !canEdit}
                   onClick={() => void changeFlag(valueToFlag(o.value))}
                 >
-                  {o.label}
+                  {t(o.label)}
                 </Button>
               ))}
             </div>
@@ -184,15 +191,15 @@ export function Onboarding({ accountId, initialSteps, assignees, initialTakesOnl
                 <input
                   type="checkbox"
                   className="mt-1 size-4"
-                  aria-label={`Mark done: ${s.title}`}
+                  aria-label={t("Mark done: {title}", { title: t.dyn(s.title) })}
                   checked={ok && s.done}
-                  disabled={!ok || busy}
+                  disabled={!ok || busy || !canEdit}
                   onChange={(e) => void patchStep(s.id, { done: e.target.checked })}
                 />
                 <div className={`min-w-0 flex-1 space-y-2 ${ok ? "" : "opacity-60"}`}>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className={`text-sm font-medium ${ok && s.done ? "text-muted-foreground line-through" : ""}`}>{s.title}</span>
-                    {!ok && <Badge variant="outline">Not applicable — cash-only</Badge>}
+                    <span className={`text-sm font-medium ${ok && s.done ? "text-muted-foreground line-through" : ""}`}>{t.dyn(s.title)}</span>
+                    {!ok && <Badge variant="outline">{t("Not applicable — cash-only")}</Badge>}
                   </div>
                   {ok && (
                     <>
@@ -200,15 +207,16 @@ export function Onboarding({ accountId, initialSteps, assignees, initialTakesOnl
                         <Select
                           items={assigneeItems}
                           value={s.assigneeId ?? NONE}
+                          disabled={!canEdit}
                           onValueChange={(v) => {
                             if (v) void patchStep(s.id, { assigneeId: v === NONE ? null : v });
                           }}
                         >
-                          <SelectTrigger size="sm" className="w-40" aria-label={`Assignee: ${s.title}`}>
+                          <SelectTrigger size="sm" className="w-40" aria-label={t("Assignee: {title}", { title: t.dyn(s.title) })}>
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            <SelectItem value={NONE}>Unassigned</SelectItem>
+                            <SelectItem value={NONE}>{t("Unassigned")}</SelectItem>
                             {assignees.map((a) => (
                               <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
                             ))}
@@ -217,32 +225,34 @@ export function Onboarding({ accountId, initialSteps, assignees, initialTakesOnl
                         <Input
                           type="date"
                           className="h-7 w-40"
-                          aria-label={`Due date: ${s.title}`}
+                          aria-label={t("Due date: {title}", { title: t.dyn(s.title) })}
                           defaultValue={dateStr(s.dueDate)}
+                          disabled={!canEdit}
                           onChange={(e) => void patchStep(s.id, { dueDate: e.target.value || null })}
                         />
                       </div>
                       <Input
                         className="h-7"
-                        placeholder="Note"
-                        aria-label={`Note: ${s.title}`}
+                        placeholder={t("Note")}
+                        aria-label={t("Note: {title}", { title: t.dyn(s.title) })}
                         defaultValue={s.note ?? ""}
+                        readOnly={!canEdit}
                         onBlur={(e) => {
                           if (e.target.value !== (s.note ?? "")) void patchStep(s.id, { note: e.target.value || null });
                         }}
                       />
                       {s.done && s.completedByName && (
-                        <p className="text-xs text-muted-foreground">Completed by {s.completedByName}</p>
+                        <p className="text-xs text-muted-foreground">{t("Completed by {name}", { name: s.completedByName })}</p>
                       )}
                     </>
                   )}
                 </div>
-                {s.templateKey === null && (
+                {canEdit && s.templateKey === null && (
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={`Delete step: ${s.title}`}
+                    aria-label={t("Delete step: {title}", { title: t.dyn(s.title) })}
                     disabled={busy}
                     onClick={() => void removeStep(s.id)}
                   >
@@ -253,17 +263,17 @@ export function Onboarding({ accountId, initialSteps, assignees, initialTakesOnl
             );
           })}
         </ul>
-        <form onSubmit={addStep} className="flex gap-2">
+        {canEdit && <form onSubmit={addStep} className="flex gap-2">
           <Input
             value={newTitle}
             onChange={(e) => setNewTitle(e.target.value)}
-            placeholder="Add a custom step…"
-            aria-label="New step title"
+            placeholder={t("Add a custom step…")}
+            aria-label={t("New step title")}
           />
           <Button type="submit" size="sm" disabled={busy || !newTitle.trim()}>
-            <Plus className="size-4" /> Add step
+            <Plus className="size-4" /> {t("Add step")}
           </Button>
-        </form>
+        </form>}
       </CardContent>
     </Card>
   );

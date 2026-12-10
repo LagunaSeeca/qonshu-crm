@@ -4,7 +4,7 @@ import { testPrisma, resetDb } from "@/test/db";
 import { makeTeam, makeUser, su, buildingKey } from "@/test/fixtures";
 import type { SessionUser } from "@/lib/auth/guards";
 import { InvalidApiKeyError } from "@/lib/partner-api/errors";
-import type { PartnerListResponse } from "@/lib/partner-api/schema";
+import type { PartnerListResponse, PartnerObjectsResponse } from "@/lib/partner-api/schema";
 
 vi.mock("@/db/client", () => ({ prisma: testPrisma }));
 
@@ -13,13 +13,31 @@ vi.mock("@/lib/auth/session", () => ({
   getSessionUser: async () => mockUser,
 }));
 
-vi.mock("@/lib/partner-api/client", () => ({ fetchPartners: vi.fn() }));
+// `after` only works inside a real Next request. Collected here, and run by the tests that care.
+const afterCallbacks: (() => Promise<void>)[] = [];
+vi.mock("next/server", async (original) => ({
+  ...(await original<typeof import("next/server")>()),
+  after: (fn: () => Promise<void>) => void afterCallbacks.push(fn),
+}));
 
-import { fetchPartners } from "@/lib/partner-api/client";
+vi.mock("@/lib/partner-api/client", () => ({ fetchPartners: vi.fn(), fetchPartnerObjects: vi.fn() }));
+
+import { fetchPartners, fetchPartnerObjects } from "@/lib/partner-api/client";
 import { PATCH } from "./route";
 
 // A real SUPER_ADMIN row (created in beforeEach, after resetDb) so the audit row can resolve the actor email.
 let SUPER: SessionUser;
+
+// A complex with `apartments` apartments in one block.
+const complex = (apartments: number): PartnerObjectsResponse => ({
+  partner: "Komplex B", complex_type: "RESIDENTIAL",
+  buildings: [{
+    id: 1, name: "A", parkings: [], properties: [], offices: [],
+    blocks: [{ id: 1, name: "1", apartments: Array.from({ length: apartments }, (_, id) => ({
+      id, apartment_number: String(id), owner_id: null, owner_name: null, owner_mobile: null, debt: 0, balance: 0, net: 0,
+    })) }],
+  }],
+});
 
 function patchReq(id: string, body: unknown) {
   return new NextRequest(`http://localhost/api/platform/accounts/${id}/partner`, {
@@ -157,6 +175,31 @@ describe("PATCH /api/platform/accounts/[id]/partner — SUPER_ADMIN-only partner
   // BEFORE the global-link check (isPartnerKeyTaken), and an account holding the link is itself a
   // holder of the building (its externalPartnerKey normalizes to the same key), so the earlier,
   // richer 409 always wins and names the holding record. Still 409, still nothing persisted.
+  it("counts the apartments after assigning, and forgets the count when the complex changes or is unlinked", async () => {
+    const { acc } = await seedCompanyWithAccount(`cnt-${Date.now()}`);
+    const count = async () => (await testPrisma.account.findUniqueOrThrow({ where: { id: acc.id } })).unitCount;
+    const runAfter = () => Promise.all(afterCallbacks.splice(0).map((fn) => fn()));
+    afterCallbacks.length = 0;
+    vi.mocked(fetchPartnerObjects).mockResolvedValue(complex(4));
+    mockUser = SUPER;
+
+    expect((await call(acc.id, { externalPartnerKey: "Komplex B" })).status).toBe(200);
+    await runAfter();
+    expect(await count()).toBe(4);
+    // Saving the same complex again keeps the number...
+    await call(acc.id, { externalPartnerKey: "Komplex B" });
+    expect(await count()).toBe(4);
+    afterCallbacks.length = 0;
+    // ...another complex, or none, does not inherit it.
+    await call(acc.id, { externalPartnerKey: "Sabah.City" });
+    expect(await count()).toBeNull();
+    await runAfter();
+    expect(await count()).toBe(4);
+    await call(acc.id, { externalPartnerKey: null });
+    expect(afterCallbacks).toHaveLength(0);
+    expect(await count()).toBeNull();
+  });
+
   it("409s a partner already held by another account — even in a different company", async () => {
     const holder = await seedCompanyWithAccount(`holder-${ts}`, { partnerKey: "Komplex B" });
     const { acc } = await seedCompanyWithAccount(`taker-${ts}`);

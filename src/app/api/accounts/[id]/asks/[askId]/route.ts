@@ -10,7 +10,7 @@ const Body = z.object({ action: z.enum(["resolve", "reopen"]) });
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string; askId: string }> }) {
   try {
     const user = await getSessionUser(); if (!user) throw new UnauthorizedError();
-    assertRole(user, ["COMPANY_ADMIN", "MEMBER"]);
+    assertRole(user, ["COMPANY_ADMIN", "MEMBER", "SUPPORT"]);
     const { askId } = await params;
     const { action } = Body.parse(await req.json());
     const ask = action === "resolve" ? await resolveAsk(prisma, user, askId) : await reopenAsk(prisma, user, askId);

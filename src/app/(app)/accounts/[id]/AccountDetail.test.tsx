@@ -236,6 +236,7 @@ vi.mock("@/lib/auth/session", () => ({ getSessionUser: () => Promise.resolve(ses
 vi.mock("@/db/client", () => ({ prisma: { user: { findMany: () => Promise.resolve([]) } } }));
 vi.mock("@/lib/tenant/accounts", () => ({
   getAccount: svc.getAccount,
+  getAccountForView: svc.getAccount,
   listPartnerLogins: svc.listPartnerLogins,
 }));
 vi.mock("@/lib/tenant/account-activities", () => ({ listAccountActivities: svc.listAccountActivities }));

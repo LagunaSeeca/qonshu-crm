@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/db/client";
 import { getSessionUser } from "@/lib/auth/session";
@@ -13,6 +13,7 @@ import {
   PartnerAlreadyClaimedError,
   PartnerListUnavailableError,
 } from "@/lib/platform/account-partners";
+import { syncAccountUnitCount } from "@/lib/tenant/unit-counts";
 import { errorResponse, UnauthorizedError } from "@/lib/http";
 
 // THE DECISION on a pending partner link (security review finding F1).
@@ -48,6 +49,11 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const account = action === "confirm"
       ? await confirmPartnerLink(prisma, user, id)
       : await rejectPartnerLink(prisma, user, id);
+
+    // Count the new building's apartments now rather than at the next daily run. AFTER the response,
+    // and syncAccountUnitCount never throws, so a slow or failing partner API cannot touch the
+    // approval, which is already committed.
+    if (action === "confirm") after(() => syncAccountUnitCount(prisma, account.id));
 
     return NextResponse.json({
       id: account.id,

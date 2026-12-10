@@ -31,6 +31,15 @@ describe("isPathAllowed", () => {
 });
 
 describe("redirectForRole", () => {
+  it("SUPPORT reaches buildings, onboarding, analytics and its profile, and lands on /accounts", () => {
+    for (const path of ["/accounts", "/accounts/acc_1", "/onboarding", "/analytics", "/profile"]) {
+      expect(redirectForRole("SUPPORT", path)).toBeNull();
+    }
+    for (const path of ["/dashboard", "/work", "/crm", "/crm/lead_1", "/reports", "/okrs", "/settlements", "/service-fees", "/users", "/teams", "/partner-links", ""]) {
+      expect(redirectForRole("SUPPORT", path)).toBe("/accounts");
+    }
+  });
+
   it("lets the unrestricted roles through everywhere", () => {
     for (const role of ["SUPER_ADMIN", "COMPANY_ADMIN", "MEMBER"] as const) {
       expect(routeGateFor(role)).toBeNull();

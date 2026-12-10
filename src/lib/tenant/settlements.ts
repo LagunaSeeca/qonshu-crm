@@ -1,7 +1,7 @@
 import type { Account, CollectionMode, Prisma, PrismaClient, SettlementEntry, SettlementMethod } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
 import { NotFoundError, assertCan } from "@/lib/auth/guards";
-import { getAccount } from "./accounts";
+import { getAccount, getAccountForView } from "./accounts";
 import { accountScopeWhere } from "./scope";
 import { fetchPartnerStats } from "@/lib/partner-api/client";
 import { resolvePartnerCredentials, type PartnerCredentials } from "@/lib/partner-api/credentials";
@@ -300,7 +300,9 @@ export async function getAccountSettlement(
   period: SettlementPeriod = currentSettlementPeriod(),
 ): Promise<AccountSettlement> {
   assertCan(user, "view_settlements");
-  const acc = await getAccount(db, user, accountId);
+  // READ scope: ONE building's own statement, as shown on its page, follows whoever may open the
+  // building. The company roll-up (listCompanySettlements) stays on the team's scope.
+  const acc = await getAccountForView(db, user, accountId);
   if (!acc) throw new NotFoundError("account not in scope");
 
   // PERIOD MEMBERSHIP IS BY occurredAt, NOT createdAt. A transfer keyed in late — or back-dated

@@ -12,6 +12,8 @@ import { Lock, User as UserIcon, Users } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n/client";
+import { rich } from "@/lib/i18n/rich";
 import { LIST_MINE_DEFAULT, mineParam } from "./_lib/mine";
 
 export const ALL_TEAMS = "all";
@@ -61,15 +63,16 @@ export type TeamSwitcherProps = {
 export function CrmTeamSwitcher({
   teams, value, myTeamId, includeAll = false, mineOnly, mineDefault = LIST_MINE_DEFAULT, pathname, query = {},
 }: TeamSwitcherProps) {
+  const t = useT();
   const router = useRouter();
-  const label = (t: CrmTeam) => (t.id === myTeamId ? `${t.name} (my team)` : t.name);
+  const label = (tm: CrmTeam) => (tm.id === myTeamId ? t("{name} (my team)", { name: tm.name }) : tm.name);
 
-  const items: Record<string, string> = Object.fromEntries(teams.map((t) => [t.id, label(t)]));
-  if (includeAll) items[ALL_TEAMS] = "All teams";
+  const items: Record<string, string> = Object.fromEntries(teams.map((tm) => [tm.id, label(tm)]));
+  if (includeAll) items[ALL_TEAMS] = t("All teams");
 
   return (
     <div className="flex items-center gap-2">
-      <Label htmlFor="crm-team-switcher" className="text-sm text-muted-foreground">Team</Label>
+      <Label htmlFor="crm-team-switcher" className="text-sm text-muted-foreground">{t("Team")}</Label>
       <Select
         items={items}
         value={value}
@@ -78,13 +81,13 @@ export function CrmTeamSwitcher({
         }}
       >
         <SelectTrigger id="crm-team-switcher" className="h-8 min-w-44 text-sm">
-          <SelectValue placeholder="Select team" />
+          <SelectValue placeholder={t("Select team")} />
         </SelectTrigger>
         <SelectContent>
-          {teams.map((t) => (
-            <SelectItem key={t.id} value={t.id}>{label(t)}</SelectItem>
+          {teams.map((tm) => (
+            <SelectItem key={tm.id} value={tm.id}>{label(tm)}</SelectItem>
           ))}
-          {includeAll && <SelectItem value={ALL_TEAMS}>All teams</SelectItem>}
+          {includeAll && <SelectItem value={ALL_TEAMS}>{t("All teams")}</SelectItem>}
         </SelectContent>
       </Select>
     </div>
@@ -106,13 +109,14 @@ export type MineChipProps = {
  * on or off is worse than no filter.
  */
 export function MineChip({ mineOnly, mineDefault = LIST_MINE_DEFAULT, teamId, pathname, query = {} }: MineChipProps) {
+  const t = useT();
   const router = useRouter();
   const Icon = mineOnly ? UserIcon : Users;
   return (
     <button
       type="button"
       aria-pressed={mineOnly}
-      title={mineOnly ? "Showing only your leads — click to see everyone's" : "Showing everyone's leads — click to see only yours"}
+      title={mineOnly ? t("Showing only the leads you own or are assigned to. Click to see everyone's.") : t("Showing everyone's leads. Click to see only the ones you own or are assigned to.")}
       onClick={() => router.push(href(pathname, teamId, !mineOnly, query, mineDefault))}
       className={cn(
         "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors duration-150",
@@ -123,7 +127,7 @@ export function MineChip({ mineOnly, mineDefault = LIST_MINE_DEFAULT, teamId, pa
       )}
     >
       <Icon className="size-3 shrink-0" aria-hidden />
-      {mineOnly ? "Only mine" : "Everyone's leads"}
+      {mineOnly ? t("Only mine") : t("Everyone's leads")}
     </button>
   );
 }
@@ -134,6 +138,7 @@ export function MineChip({ mineOnly, mineDefault = LIST_MINE_DEFAULT, teamId, pa
  * back to and points at the view that CAN span teams.
  */
 export function AllTeamsFallbackNote({ teamName, listHref }: { teamName: string; listHref: string }) {
+  const t = useT();
   return (
     <p
       role="status"
@@ -141,10 +146,10 @@ export function AllTeamsFallbackNote({ teamName, listHref }: { teamName: string;
     >
       <Lock className="mt-0.5 size-3.5 shrink-0" aria-hidden />
       <span>
-        The board shows one team at a time, because pipeline stages belong to a team. Showing{" "}
-        <span className="font-medium">{teamName}</span>.{" "}
-        <a href={listHref} className="underline underline-offset-2">Open the list view</a> to see
-        every team together.
+        {rich(t("The board shows one team at a time, because pipeline stages belong to a team. Showing {team}. {link} to see every team together."), {
+          team: <span className="font-medium">{teamName}</span>,
+          link: <a href={listHref} className="underline underline-offset-2">{t("Open the list view")}</a>,
+        })}
       </span>
     </p>
   );

@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { resolvePeriod, inclusiveEndDate, inclusiveEnd, resolveWonWindow } from "./period";
+import { resolvePeriod, periodFromParams, inclusiveEndDate, inclusiveEnd, resolveWonWindow } from "./period";
+import { bakuToday } from "@/lib/baku-time";
 
 const iso = (p: { from: Date; to: Date }) => [p.from.toISOString(), p.to.toISOString()];
 // Wed 2026-07-15 12:00 Baku-ish (08:00Z)
@@ -73,6 +74,32 @@ describe("legacy aliases", () => {
   });
   it("unknown value is rejected", () => {
     expect(() => resolvePeriod({ type: "BOGUS" as never }, now)).toThrow(RangeError);
+  });
+});
+
+describe("periodFromParams", () => {
+  const at = (qs: string, when = now) => periodFromParams(new URLSearchParams(qs), when);
+  const days = (p: { from: Date; to: Date }) => [bakuToday(p.from), inclusiveEndDate(p.to)];
+
+  it("reads ?period=, defaults to this month, and takes a bare from/to as CUSTOM", () => {
+    expect(at("period=TODAY")).toEqual(resolvePeriod({ type: "TODAY" }, now));
+    expect(at("")).toEqual(resolvePeriod({ type: "MONTH" }, now));
+    expect(days(at("from=2026-07-01&to=2026-07-03"))).toEqual(["2026-07-01", "2026-07-03"]);
+    expect(days(at("preset=30D&from=2026-07-01&to=2026-07-03"))).toEqual(["2026-07-01", "2026-07-03"]);
+  });
+  it("keeps the old ?preset= values, now as Baku days ending today", () => {
+    // 21:00Z on the 14th is already the 15th in Baku, the case the old UTC resolver got wrong.
+    const late = new Date("2026-07-14T21:00:00Z");
+    expect(days(at("preset=DAILY", late))).toEqual(["2026-07-15", "2026-07-15"]);
+    expect(days(at("preset=7D", late))).toEqual(["2026-07-09", "2026-07-15"]);
+    expect(days(at("preset=30D", late))).toEqual(["2026-06-16", "2026-07-15"]);
+    expect(days(at("preset=90D", late))).toEqual(["2026-04-17", "2026-07-15"]);
+    expect(days(at("preset=1Y", late))).toEqual(["2025-07-16", "2026-07-15"]);
+  });
+  it("rejects anything else", () => {
+    for (const qs of ["preset=5D", "preset=toString", "period=nope", "from=2026-07-03&to=2026-07-01", "from=2026-07-01"]) {
+      expect(() => at(qs)).toThrow(RangeError);
+    }
   });
 });
 

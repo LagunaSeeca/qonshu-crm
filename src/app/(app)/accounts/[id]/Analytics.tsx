@@ -35,9 +35,13 @@ import {
 } from "@/components/ui/table";
 import { CATEGORY_LABELS, CATEGORY_ORDER, CATEGORY_COLORS } from "@/lib/analytics/categories";
 import { formatMoney } from "@/lib/money";
+import { fmtBaku } from "@/lib/baku-time";
+import { DEFAULT_PERIOD, resolvePeriod, type PeriodKey } from "@/lib/reports/period";
+import { PeriodControl, INVALID_RANGE_MESSAGE } from "@/components/PeriodControl";
+import { useT } from "@/lib/i18n/client";
+import { monthName, type Locale, type MessageKey } from "@/lib/i18n/core";
 
-type RangePreset = "DAILY" | "7D" | "30D" | "90D" | "1Y";
-type RangeSel = { preset: RangePreset; from: string; to: string };
+type RangeSel = { period: PeriodKey; from: string; to: string };
 
 // Mirrors AnalyticsStatus in src/lib/tenant/partner-analytics.ts. "ok" means live data;
 // everything else is a typed, actionable message distinct from "no data for this range".
@@ -97,21 +101,13 @@ type Props = {
   canSeeMoney?: boolean;
 };
 
-const PRESETS: { key: RangePreset; label: string }[] = [
-  { key: "DAILY", label: "Daily" },
-  { key: "7D", label: "7D" },
-  { key: "30D", label: "30D" },
-  { key: "90D", label: "90D" },
-  { key: "1Y", label: "1Y" },
-];
-
 const PAGE_SIZE = 25;
 
 const METHOD_LABELS: Record<string, string> = { CARD: "Card", MANUAL: "Manual", CASH: "Cash" };
 const METHOD_ORDER = ["CARD", "MANUAL", "CASH"];
 
 // Typed, non-"ok" states rendered as a single guidance card instead of empty charts.
-const STATUS_CONTENT: Record<Exclude<AnalyticsStatus, "ok">, { title: string; body: string }> = {
+const STATUS_CONTENT: Record<Exclude<AnalyticsStatus, "ok">, { title: MessageKey; body: MessageKey }> = {
   "not-configured": {
     title: "Analytics not connected",
     body: "Link this building to the analytics provider by setting its partner name and API key in Building details.",
@@ -137,12 +133,10 @@ function colorFor(kind: "method" | "category", key: string) {
 }
 
 function buildRangeQuery(range: RangeSel): URLSearchParams {
-  const sp = new URLSearchParams();
-  if (range.from && range.to) {
+  const sp = new URLSearchParams({ period: range.period });
+  if (range.period === "CUSTOM") {
     sp.set("from", range.from);
     sp.set("to", range.to);
-  } else {
-    sp.set("preset", range.preset);
   }
   return sp;
 }
@@ -191,7 +185,11 @@ function pickDirectLabels(lines: { key: string; last: { x: number; y: number } |
   return shown;
 }
 
-function formatSnapshotDate(iso: string): string {
+function formatSnapshotDate(iso: string, locale: Locale): string {
+  if (locale === "az") {
+    const d = new Date(iso);
+    return `${d.getUTCDate()} ${monthName(d.getUTCMonth(), locale, "short")}`;
+  }
   return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
 
@@ -202,10 +200,11 @@ function BreakdownRows({
   kind: "method" | "category";
   rows: { key: string; amount: number }[];
 }) {
+  const t = useT();
   if (rows.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
-        <p className="text-sm">No data for this range</p>
+        <p className="text-sm">{t("No data for this range")}</p>
       </div>
     );
   }
@@ -220,13 +219,13 @@ function BreakdownRows({
           <li key={r.key} className="flex items-center gap-3 text-sm">
             <span className="w-28 sm:w-32 shrink-0 flex items-center gap-1.5 text-foreground truncate">
               <span className={`size-2.5 rounded-full shrink-0 ${color.dot}`} aria-hidden="true" />
-              {labels[r.key] ?? r.key}
+              {t.dyn(labels[r.key] ?? r.key)}
             </span>
             <div className="flex-1 h-2 rounded-full bg-muted overflow-hidden">
               <div className={`h-full rounded-full ${color.bar}`} style={{ width: `${pct}%` }} />
             </div>
             <span className="w-20 shrink-0 text-right tabular-nums text-muted-foreground">
-              {formatMoney(r.amount)}
+              {formatMoney(r.amount, { locale: t.locale })}
             </span>
           </li>
         );
@@ -236,25 +235,30 @@ function BreakdownRows({
 }
 
 function StatusCard({ status }: { status: Exclude<AnalyticsStatus, "ok"> }) {
+  const t = useT();
   const content = STATUS_CONTENT[status];
   const Icon = status === "not-configured" ? Link2Off : AlertCircle;
   return (
     <Card>
       <CardContent className="flex flex-col items-center justify-center gap-2 py-12 text-center">
         <Icon className="size-8 opacity-40 text-muted-foreground" />
-        <p className="text-sm font-medium text-foreground">{content.title}</p>
-        <p className="text-sm text-muted-foreground max-w-md">{content.body}</p>
+        <p className="text-sm font-medium text-foreground">{t(content.title)}</p>
+        <p className="text-sm text-muted-foreground max-w-md">{t(content.body)}</p>
       </CardContent>
     </Card>
   );
 }
 
 export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney = true }: Props) {
+  const t = useT();
   const [data, setData] = useState<AnalyticsData | null>(initialData ?? null);
 
-  const [preset, setPreset] = useState<RangePreset>("30D");
-  const [customFrom, setCustomFrom] = useState("");
-  const [customTo, setCustomTo] = useState("");
+  // What the control shows, which may be a half-typed or invalid custom range...
+  const [selected, setSelected] = useState<RangeSel>({ period: DEFAULT_PERIOD, from: "", to: "" });
+  // ...and the last range actually requested, which is what the transactions pager must follow.
+  const [applied, setApplied] = useState<RangeSel>(selected);
+  const [rangeError, setRangeError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
 
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [paymentsTotal, setPaymentsTotal] = useState(0);
@@ -270,19 +274,19 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
   const [snapAndroid, setSnapAndroid] = useState("");
   const [snapSaving, setSnapSaving] = useState(false);
 
-  const currentRange: RangeSel = { preset, from: customFrom, to: customTo };
-  const isCustom = Boolean(customFrom && customTo);
-
   async function loadAnalytics(range: RangeSel) {
+    setLoading(true);
     try {
       const res = await fetch(`/api/accounts/${accountId}/analytics?${buildRangeQuery(range)}`);
       if (!res.ok) {
-        toast.error("Failed to load analytics.");
+        toast.error(t("Failed to load analytics."));
         return;
       }
       setData(await res.json());
     } catch {
-      toast.error("Failed to load analytics.");
+      toast.error(t("Failed to load analytics."));
+    } finally {
+      setLoading(false);
     }
   }
 
@@ -294,7 +298,7 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
       sp.set("page_size", String(PAGE_SIZE));
       const res = await fetch(`/api/accounts/${accountId}/analytics/payments?${sp}`);
       if (!res.ok) {
-        toast.error("Failed to load transactions.");
+        toast.error(t("Failed to load transactions."));
         return;
       }
       const json = await res.json();
@@ -303,7 +307,7 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
       setPageCount(json.pageCount);
       setPage(json.page);
     } catch {
-      toast.error("Failed to load transactions.");
+      toast.error(t("Failed to load transactions."));
     } finally {
       setPaymentsLoading(false);
     }
@@ -313,12 +317,12 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
     try {
       const res = await fetch(`/api/accounts/${accountId}/platform-installs`);
       if (!res.ok) {
-        toast.error("Failed to load platform downloads.");
+        toast.error(t("Failed to load platform downloads."));
         return;
       }
       setSnapshots(await res.json());
     } catch {
-      toast.error("Failed to load platform downloads.");
+      toast.error(t("Failed to load platform downloads."));
     }
   }
 
@@ -336,16 +340,16 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
         }),
       });
       if (!res.ok) {
-        toast.error("Failed to save platform downloads. Please try again.");
+        toast.error(t("Failed to save platform downloads. Please try again."));
         return;
       }
-      toast.success("Platform downloads saved.");
+      toast.success(t("Platform downloads saved."));
       setSnapDate("");
       setSnapIos("");
       setSnapAndroid("");
       await loadSnapshots();
     } catch {
-      toast.error("Failed to save platform downloads. Please try again.");
+      toast.error(t("Failed to save platform downloads. Please try again."));
     } finally {
       setSnapSaving(false);
     }
@@ -353,48 +357,55 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
 
   useEffect(() => {
     if (initialData) return; // seeded for a deterministic first render (SSR/testing) — no auto-fetch
-    // These loaders setState only after their awaited fetch resolves (standard fetch-on-mount),
-    // not synchronously, so the cascading-render warning doesn't apply here.
+    // Standard fetch-on-mount: the only synchronous setState is the loading flag.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void loadAnalytics(currentRange);
-    if (canSeeMoney) void loadPayments(currentRange, 1);
+    void loadAnalytics(applied);
+    if (canSeeMoney) void loadPayments(applied, 1);
     void loadSnapshots();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function handlePreset(p: RangePreset) {
-    setPreset(p);
-    setCustomFrom("");
-    setCustomTo("");
+  function apply(range: RangeSel) {
+    setRangeError(null);
+    setApplied(range);
     setPage(1);
-    const r: RangeSel = { preset: p, from: "", to: "" };
-    void loadAnalytics(r);
-    if (canSeeMoney) void loadPayments(r, 1);
+    void loadAnalytics(range);
+    if (canSeeMoney) void loadPayments(range, 1);
+  }
+
+  function handlePreset(period: Exclude<PeriodKey, "CUSTOM">) {
+    const range: RangeSel = { period, from: "", to: "" };
+    setSelected(range);
+    apply(range);
   }
 
   function handleCustomDate(which: "from" | "to", value: string) {
-    const nextFrom = which === "from" ? value : customFrom;
-    const nextTo = which === "to" ? value : customTo;
-    if (which === "from") setCustomFrom(value);
-    else setCustomTo(value);
-    if (nextFrom && nextTo) {
-      setPage(1);
-      const r: RangeSel = { preset, from: nextFrom, to: nextTo };
-      void loadAnalytics(r);
-      if (canSeeMoney) void loadPayments(r, 1);
+    const range: RangeSel = { ...selected, period: "CUSTOM", [which]: value };
+    setSelected(range);
+    if (!range.from || !range.to) {
+      setRangeError(null);
+      return;
     }
+    // The server's own rule, checked here so a bad pair sends nothing and the old results stay put.
+    try {
+      resolvePeriod({ type: "CUSTOM", from: range.from, to: range.to });
+    } catch {
+      setRangeError(INVALID_RANGE_MESSAGE);
+      return;
+    }
+    apply(range);
   }
 
   function handlePrev() {
     const next = Math.max(1, page - 1);
     setPage(next);
-    void loadPayments(currentRange, next);
+    void loadPayments(applied, next);
   }
 
   function handleNext() {
     const next = page + 1;
     setPage(next);
-    void loadPayments(currentRange, next);
+    void loadPayments(applied, next);
   }
 
   const status: AnalyticsStatus = data?.status ?? "ok";
@@ -404,14 +415,14 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
 
   const kpiTiles = data
     ? [
-        { label: "Active Users", value: data.kpis.activeUsers.toLocaleString(), icon: Users },
-        { label: "Total Users", value: data.kpis.totalUsers.toLocaleString(), icon: UsersRound },
+        { label: t("Active Users"), value: t.num(data.kpis.activeUsers), icon: Users },
+        { label: t("Total Users"), value: t.num(data.kpis.totalUsers), icon: UsersRound },
         ...(money
           ? [
-              { label: "Total Debt", value: formatMoney(money.kpis.totalDebt), icon: Wallet },
-              { label: "Payments", value: money.kpis.paymentsCount.toLocaleString(), icon: Receipt },
-              { label: "Payments Amount", value: formatMoney(money.kpis.paymentsAmount), icon: DollarSign },
-              { label: "Utility Amount", value: formatMoney(money.kpis.utilityAmount), icon: Zap },
+              { label: t("Total Debt"), value: formatMoney(money.kpis.totalDebt, { locale: t.locale }), icon: Wallet },
+              { label: t("Payments"), value: t.num(money.kpis.paymentsCount), icon: Receipt },
+              { label: t("Payments Amount"), value: formatMoney(money.kpis.paymentsAmount, { locale: t.locale }), icon: DollarSign },
+              { label: t("Utility Amount"), value: formatMoney(money.kpis.utilityAmount, { locale: t.locale }), icon: Zap },
             ]
           : []),
       ]
@@ -419,11 +430,11 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
 
   const installTiles = data
     ? [
-        { label: "Active on App", value: data.installs.total.toLocaleString(), icon: Smartphone },
-        { label: "iOS", value: data.installs.ios.toLocaleString(), icon: Apple },
-        { label: "Android", value: data.installs.android.toLocaleString(), icon: Bot },
-        { label: "Activated", value: data.installs.activated.toLocaleString(), icon: UserCheck },
-        { label: "Activation Rate", value: `${data.installs.activationRate}%`, icon: Percent },
+        { label: t("Active on App"), value: t.num(data.installs.total), icon: Smartphone },
+        { label: "iOS", value: t.num(data.installs.ios), icon: Apple },
+        { label: "Android", value: t.num(data.installs.android), icon: Bot },
+        { label: t("Activated"), value: t.num(data.installs.activated), icon: UserCheck },
+        { label: t("Activation Rate"), value: `${data.installs.activationRate}%`, icon: Percent },
       ]
     : [];
 
@@ -440,57 +451,30 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
     ios: downloadPoints.reduce((s, p) => s + p.ios, 0),
     android: downloadPoints.reduce((s, p) => s + p.android, 0),
   };
-  const downloadsSummary = `Platform downloads: ${downloadTotals.ios.toLocaleString()} iOS, ${downloadTotals.android.toLocaleString()} Android, across ${downloadPoints.length} day${downloadPoints.length === 1 ? "" : "s"}`;
+  const downloadsSummary = t.n(
+    downloadPoints.length,
+    "Platform downloads: {ios} iOS, {android} Android, across {count} day",
+    "Platform downloads: {ios} iOS, {android} Android, across {count} days",
+    { ios: t.num(downloadTotals.ios), android: t.num(downloadTotals.android) },
+  );
   const downloadsDirectLabels = downloadsGeo ? pickDirectLabels(downloadsGeo.lines, 14) : new Set<string>();
 
   return (
     <div className="space-y-6">
       {/* Range selector */}
-      <div className="flex flex-wrap items-center gap-3">
-        <div role="group" aria-label="Date range" className="flex items-center gap-1">
-          {PRESETS.map((p) => {
-            const active = !isCustom && preset === p.key;
-            return (
-              <Button
-                key={p.key}
-                type="button"
-                size="sm"
-                variant={active ? "default" : "outline"}
-                aria-pressed={active}
-                onClick={() => handlePreset(p.key)}
-              >
-                {p.label}
-              </Button>
-            );
-          })}
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <Label htmlFor="rangeFrom" className="text-xs text-muted-foreground">
-            From
-          </Label>
-          <Input
-            id="rangeFrom"
-            type="date"
-            value={customFrom}
-            onChange={(e) => handleCustomDate("from", e.target.value)}
-            className="h-7 w-36 text-xs"
-          />
-          <Label htmlFor="rangeTo" className="text-xs text-muted-foreground">
-            To
-          </Label>
-          <Input
-            id="rangeTo"
-            type="date"
-            value={customTo}
-            onChange={(e) => handleCustomDate("to", e.target.value)}
-            className="h-7 w-36 text-xs"
-          />
-        </div>
-      </div>
+      <PeriodControl
+        idPrefix="building-analytics"
+        period={selected.period}
+        from={selected.from}
+        to={selected.to}
+        loading={loading}
+        error={rangeError}
+        onPreset={handlePreset}
+        onDate={handleCustomDate}
+      />
 
       {!data ? (
-        <div className="space-y-6" aria-busy="true" aria-label="Loading analytics">
+        <div className="space-y-6" aria-busy="true" aria-label={t("Loading analytics")}>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
             {Array.from({ length: 6 }).map((_, i) => (
               <Skeleton key={i} className="h-20 rounded-xl" />
@@ -508,16 +492,16 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
         <>
           {/* KPI tiles */}
           <div className={money ? "grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6" : "grid grid-cols-2 gap-4 sm:max-w-md"}>
-            {kpiTiles.map((t) => {
-              const Icon = t.icon;
+            {kpiTiles.map((tile) => {
+              const Icon = tile.icon;
               return (
-                <Card key={t.label} size="sm">
+                <Card key={tile.label} size="sm">
                   <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                    <CardTitle className="text-xs font-medium text-muted-foreground">{t.label}</CardTitle>
+                    <CardTitle className="text-xs font-medium text-muted-foreground">{tile.label}</CardTitle>
                     <Icon className="size-4 text-muted-foreground" />
                   </CardHeader>
                   <CardContent>
-                    <div className="text-xl font-bold tabular-nums">{t.value}</div>
+                    <div className="text-xl font-bold tabular-nums">{tile.value}</div>
                   </CardContent>
                 </Card>
               );
@@ -529,20 +513,20 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
             <CardHeader className="border-b border-border pb-4">
               <CardTitle className="text-base font-semibold flex items-center gap-2">
                 <Smartphone className="size-4 text-muted-foreground" />
-                Installs &amp; Activation
+                {t("Installs & Activation")}
               </CardTitle>
             </CardHeader>
             <CardContent className="pt-4">
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-5">
-                {installTiles.map((t) => {
-                  const Icon = t.icon;
+                {installTiles.map((tile) => {
+                  const Icon = tile.icon;
                   return (
-                    <div key={t.label} className="flex flex-col gap-1.5 rounded-lg border border-border p-3">
+                    <div key={tile.label} className="flex flex-col gap-1.5 rounded-lg border border-border p-3">
                       <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium text-muted-foreground">{t.label}</span>
+                        <span className="text-xs font-medium text-muted-foreground">{tile.label}</span>
                         <Icon className="size-4 text-muted-foreground" />
                       </div>
-                      <div className="text-xl font-bold tabular-nums">{t.value}</div>
+                      <div className="text-xl font-bold tabular-nums">{tile.value}</div>
                     </div>
                   );
                 })}
@@ -556,7 +540,7 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <Card>
               <CardHeader className="border-b border-border pb-4">
-                <CardTitle className="text-base font-semibold">By Payment Method</CardTitle>
+                <CardTitle className="text-base font-semibold">{t("By Payment Method")}</CardTitle>
               </CardHeader>
               <CardContent className="pt-4">
                 <BreakdownRows
@@ -567,7 +551,7 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
             </Card>
             <Card>
               <CardHeader className="border-b border-border pb-4">
-                <CardTitle className="text-base font-semibold">By Category</CardTitle>
+                <CardTitle className="text-base font-semibold">{t("By Category")}</CardTitle>
               </CardHeader>
               <CardContent className="pt-4">
                 <BreakdownRows
@@ -581,41 +565,41 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
           {/* Transactions */}
           <Card>
             <CardHeader className="border-b border-border pb-4">
-              <CardTitle className="text-base font-semibold">Transactions</CardTitle>
+              <CardTitle className="text-base font-semibold">{t("Transactions")}</CardTitle>
             </CardHeader>
             <CardContent className="pt-4 space-y-4">
               {payments.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
                   <Receipt className="size-8 mb-2 opacity-40" />
-                  <p className="text-sm">{paymentsLoading ? "Loading…" : "No transactions for this range"}</p>
+                  <p className="text-sm">{paymentsLoading ? t("Loading…") : t("No transactions for this range")}</p>
                 </div>
               ) : (
                 <div className="rounded-lg border border-border overflow-x-auto">
                   <Table>
                     <TableHeader>
                       <TableRow className="bg-muted/40 hover:bg-muted/40">
-                        <TableHead className="font-semibold text-foreground">Date</TableHead>
-                        <TableHead className="text-right font-semibold text-foreground">Amount</TableHead>
-                        <TableHead className="font-semibold text-foreground">Method</TableHead>
-                        <TableHead className="font-semibold text-foreground">Category</TableHead>
-                        <TableHead className="font-semibold text-foreground">User</TableHead>
+                        <TableHead className="font-semibold text-foreground">{t("Date")}</TableHead>
+                        <TableHead className="text-right font-semibold text-foreground">{t("Amount")}</TableHead>
+                        <TableHead className="font-semibold text-foreground">{t("Method")}</TableHead>
+                        <TableHead className="font-semibold text-foreground">{t("Category")}</TableHead>
+                        <TableHead className="font-semibold text-foreground">{t("User")}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {payments.map((p) => (
                         <TableRow key={p.id}>
                           <TableCell className="text-muted-foreground">
-                            {new Date(p.occurredAt).toLocaleDateString()}
+                            {fmtBaku(p.occurredAt, "date", t.locale)}
                           </TableCell>
-                          <TableCell className="text-right tabular-nums font-medium">{formatMoney(p.amount)}</TableCell>
+                          <TableCell className="text-right tabular-nums font-medium">{formatMoney(p.amount, { locale: t.locale })}</TableCell>
                           <TableCell>
                             <Badge variant="outline" className={`font-medium ${colorFor("method", p.method).badge}`}>
-                              {METHOD_LABELS[p.method] ?? p.method}
+                              {t.dyn(METHOD_LABELS[p.method] ?? p.method)}
                             </Badge>
                           </TableCell>
                           <TableCell>
                             <Badge variant="outline" className={`font-medium ${colorFor("category", p.category).badge}`}>
-                              {CATEGORY_LABELS[p.category] ?? p.category}
+                              {t.dyn(CATEGORY_LABELS[p.category] ?? p.category)}
                             </Badge>
                           </TableCell>
                           <TableCell className="text-foreground">{p.userName}</TableCell>
@@ -629,8 +613,8 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
               <div className="flex items-center justify-between pt-1">
                 <p className="text-xs text-muted-foreground">
                   {paymentsTotal === 0
-                    ? "0 results"
-                    : `Showing ${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, paymentsTotal)} of ${paymentsTotal}`}
+                    ? t("0 results")
+                    : t("Showing {from}–{to} of {total}", { from: (page - 1) * PAGE_SIZE + 1, to: Math.min(page * PAGE_SIZE, paymentsTotal), total: paymentsTotal })}
                 </p>
                 <div className="flex items-center gap-1.5">
                   <Button
@@ -641,7 +625,7 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
                     disabled={page <= 1 || paymentsLoading}
                   >
                     <ChevronLeft />
-                    Prev
+                    {t("Prev")}
                   </Button>
                   <Button
                     type="button"
@@ -650,7 +634,7 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
                     onClick={handleNext}
                     disabled={page >= pageCount || paymentsLoading}
                   >
-                    Next
+                    {t("Next")}
                     <ChevronRight />
                   </Button>
                 </div>
@@ -669,16 +653,16 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
         <CardHeader className="border-b border-border pb-4">
           <CardTitle className="text-base font-semibold flex items-center gap-2">
             <Download className="size-4 text-muted-foreground" />
-            Platform Downloads
+            {t("Platform Downloads")}
           </CardTitle>
         </CardHeader>
         <CardContent className="pt-4">
           {snapshots === null ? (
-            <Skeleton className="h-40 rounded-lg" aria-busy="true" aria-label="Loading platform downloads" />
+            <Skeleton className="h-40 rounded-lg" aria-busy="true" aria-label={t("Loading platform downloads")} />
           ) : !downloadsHasData ? (
             <div className="flex flex-col items-center justify-center py-10 text-center text-muted-foreground">
               <Download className="size-8 mb-2 opacity-40" />
-              <p className="text-sm">No downloads recorded yet</p>
+              <p className="text-sm">{t("No downloads recorded yet")}</p>
             </div>
           ) : (
             <div className="space-y-3">
@@ -732,8 +716,8 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
                   ))}
               </svg>
               <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                <span>{formatSnapshotDate(downloadPoints[0].date)}</span>
-                <span>{formatSnapshotDate(downloadPoints[downloadPoints.length - 1].date)}</span>
+                <span>{formatSnapshotDate(downloadPoints[0].date, t.locale)}</span>
+                <span>{formatSnapshotDate(downloadPoints[downloadPoints.length - 1].date, t.locale)}</span>
               </div>
               {/* Legend — mandatory for 2 series; identity is never color-alone. */}
               <ul className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm pt-1">
@@ -741,7 +725,7 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
                   <li key={s.key} className="flex items-center gap-1.5 text-foreground">
                     <span className="size-2.5 rounded-full shrink-0" style={{ backgroundColor: s.color }} aria-hidden="true" />
                     {s.label}
-                    <span className="text-muted-foreground tabular-nums">{downloadTotals[s.key].toLocaleString()}</span>
+                    <span className="text-muted-foreground tabular-nums">{t.num(downloadTotals[s.key])}</span>
                   </li>
                 ))}
               </ul>
@@ -754,14 +738,14 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
       {isAdmin && (
         <Card>
           <CardHeader className="border-b border-border pb-4">
-            <CardTitle className="text-base font-semibold">Log Platform Downloads</CardTitle>
+            <CardTitle className="text-base font-semibold">{t("Log Platform Downloads")}</CardTitle>
           </CardHeader>
           <CardContent className="pt-4">
             <form onSubmit={handleAddSnapshot} className="space-y-4">
               <div className="grid grid-cols-3 gap-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="snapDate">
-                    Date <span className="text-destructive">*</span>
+                    {t("Date")} <span className="text-destructive">*</span>
                   </Label>
                   <Input
                     id="snapDate"
@@ -804,7 +788,7 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
               </div>
 
               <Button type="submit" size="sm" disabled={snapSaving}>
-                {snapSaving ? "Saving…" : "Save downloads"}
+                {snapSaving ? t("Saving…") : t("Save downloads")}
               </Button>
             </form>
           </CardContent>

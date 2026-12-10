@@ -3,7 +3,7 @@ import { testPrisma, resetDb } from "@/test/db";
 import { makeTeam, makeUser, su } from "@/test/fixtures";
 import { seedTeamStages, listStages } from "./stages";
 import { createLead } from "./leads";
-import { addTask, toggleTask, updateTask, listTasks, isOverdue } from "./tasks";
+import { addTask, loggedByHand, toggleTask, updateTask, listTasks, isOverdue } from "./tasks";
 import type { SessionUser } from "@/lib/auth/guards";
 import { NotFoundError } from "@/lib/auth/guards";
 
@@ -88,12 +88,62 @@ describe("tasks", () => {
     expect(acts[0].occurredAt.getTime()).toBeLessThan(futureStart.getTime());
   });
 
+  // A MEETING LOGGED BY HAND IS NOT COUNTED TWICE: ticking the matching task adds nothing, and since
+  // the hand-logged row stays unlinked, un-ticking does not delete it.
+  it("ticking a meeting already logged by hand adds no Activity, and un-ticking keeps the hand-logged one", async () => {
+    const { c, user, l } = await lead();
+    const t = await addTask(testPrisma, user, l.id, { title: "Kickoff", kind: "MEETING", dueDate: new Date() });
+    const manual = await testPrisma.activity.create({
+      data: { companyId: c.id, leadId: l.id, authorId: user.id, kind: "MEETING", body: " kickoff " },
+    });
+    const meetings = () => testPrisma.activity.findMany({ where: { leadId: l.id, kind: "MEETING" } });
+
+    expect((await toggleTask(testPrisma, user, t.id, true)).done).toBe(true);
+    expect(await meetings()).toEqual([manual]);
+    expect((await toggleTask(testPrisma, user, t.id, false)).done).toBe(false);
+    expect(await meetings()).toEqual([manual]);
+  });
+
+  it("matches a hand-logged meeting on the day it was planned for, even when ticked off later", async () => {
+    const { c, user, l } = await lead();
+    const monday = new Date(Date.now() - 3 * 86400000);
+    const t = await addTask(testPrisma, user, l.id, { title: "Kickoff", kind: "MEETING", startAt: monday, dueDate: monday });
+    await testPrisma.activity.create({
+      data: { companyId: c.id, leadId: l.id, authorId: user.id, kind: "MEETING", body: "Kickoff", occurredAt: monday },
+    });
+    await toggleTask(testPrisma, user, t.id, true);
+    expect(await testPrisma.activity.count({ where: { leadId: l.id, kind: "MEETING" } })).toBe(1);
+  });
+
+  it("still logs the meeting when the hand-logged row is another title, day, kind or lead", async () => {
+    const { c, user, l } = await lead();
+    const other = await lead();
+    const base = { companyId: c.id, leadId: l.id, authorId: user.id };
+    await testPrisma.activity.createMany({ data: [
+      { ...base, kind: "MEETING", body: "Another meeting" },
+      { ...base, kind: "MEETING", body: "Kickoff", occurredAt: new Date(Date.now() - 2 * 86400000) },
+      { ...base, kind: "NOTE", body: "Kickoff" },
+      { companyId: other.c.id, leadId: other.l.id, kind: "MEETING", body: "Kickoff" },
+    ] });
+    const t = await addTask(testPrisma, user, l.id, { title: "Kickoff", kind: "MEETING", dueDate: new Date() });
+    await toggleTask(testPrisma, user, t.id, true);
+    expect(await testPrisma.activity.count({ where: { sourceTaskId: t.id } })).toBe(1);
+  });
+
+  it("loggedByHand compares Baku days, not UTC ones", () => {
+    const now = new Date("2026-12-01T21:00:00Z"); // 01:00 on 2 Dec in Baku
+    const task = { title: "Kickoff", startAt: null, dueDate: null };
+    const on = (iso: string) => loggedByHand(task, [{ body: "Kickoff", occurredAt: new Date(iso) }], now);
+    expect(on("2026-12-02T10:00:00Z")).toBe(true);
+    expect(on("2026-12-01T19:00:00Z")).toBe(false);
+  });
+
   it("un-ticking removes exactly the Activity ticking wrote, and re-ticking logs it once again", async () => {
     const { c, user, l } = await lead();
     const t = await addTask(testPrisma, user, l.id, { title: "Kickoff", kind: "MEETING", dueDate: new Date() });
-    // Logged by hand, same title, same day: not the tick's row, so nothing below may touch it.
+    // Logged by hand under another title: a different meeting, so nothing below may touch it.
     const manual = await testPrisma.activity.create({
-      data: { companyId: c.id, leadId: l.id, authorId: user.id, kind: "MEETING", body: "Kickoff" },
+      data: { companyId: c.id, leadId: l.id, authorId: user.id, kind: "MEETING", body: "Site walk" },
     });
     const meetings = () => testPrisma.activity.findMany({ where: { companyId: c.id, leadId: l.id, kind: "MEETING" } });
 

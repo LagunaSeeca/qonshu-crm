@@ -4,6 +4,7 @@ import { getSessionUser } from "@/lib/auth/session";
 import { can } from "@/lib/auth/guards";
 import { prisma } from "@/db/client";
 import { listOnboardingQueue } from "@/lib/tenant/onboarding";
+import { getT } from "@/lib/i18n/server";
 import { PageHeader } from "@/components/PageHeader";
 import { FilterBar } from "@/components/FilterBar";
 import {
@@ -22,6 +23,7 @@ export default async function OnboardingQueuePage({ searchParams }: { searchPara
   // NOT /dashboard: an ONBOARDING user cannot load it (it throws), which would turn a denial into a 500.
   if (!can(user, "manage_onboarding")) redirect("/accounts");
 
+  const t = await getT();
   const sp = await searchParams;
   const q = first(sp.q)?.trim() || undefined;
   const status = parseQueueStatus(first(sp.status));
@@ -34,27 +36,28 @@ export default async function OnboardingQueuePage({ searchParams }: { searchPara
   const team = isSuper && rawTeam && teams?.includes(rawTeam) ? rawTeam : undefined;
   const rows = filterAndSortQueue(all, { q, status, team });
 
-  const teamHref = (t: string | null) => {
+  const teamHref = (name: string | null) => {
     const p = new URLSearchParams();
     if (q) p.set("q", q);
     if (status !== "all") p.set("status", status);
-    if (t) p.set("team", t);
+    if (name) p.set("team", name);
     const s = p.toString();
     return s ? `/onboarding?${s}` : "/onboarding";
   };
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Onboarding" subtitle="Every building mid-onboarding, most neglected first" />
+      <PageHeader title={t("Onboarding")} subtitle={t("Every building mid-onboarding, most neglected first")} />
       <Suspense fallback={null}>
         <FilterBar
           showPeriod={false}
           showSearch
-          statusOptions={QUEUE_STATUS_OPTIONS}
-          statusLabel="Queue filter"
+          statusOptions={QUEUE_STATUS_OPTIONS.map((o) => ({ value: o.value, label: t(o.label) }))}
+          statusLabel={t("Queue filter")}
         />
       </Suspense>
       <OnboardingQueueView
+        t={t}
         rows={rows}
         filtered={Boolean(q || team || status !== "all")}
         teams={teams}

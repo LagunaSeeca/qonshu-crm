@@ -19,7 +19,9 @@ vi.mock("@/lib/partner-api/client", () => ({ fetchPartnerStats: vi.fn(), fetchPa
 
 const KEY_SECRET = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const SHARED_API_KEY = "test-shared-partner-api-key";
-const range = { from: new Date("2026-06-01T00:00:00Z"), to: new Date("2026-06-30T23:59:59Z") };
+// Baku June, half-open, as resolvePeriod returns it. Its start is 31 May in UTC, so the date
+// assertions below pin the Baku conversion.
+const range = { from: new Date("2026-05-31T20:00:00Z"), to: new Date("2026-06-30T20:00:00Z") };
 
 // "Configured" now means only a partner NAME — the account goes live off the shared
 // PARTNER_API_KEY env var (set in beforeEach below); there is no per-account key entry anymore.

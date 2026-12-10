@@ -1,4 +1,5 @@
 import { bakuToday } from "@/lib/baku-time";
+import type { MessageKey, Translator } from "@/lib/i18n/core";
 
 // THE /api/prospects WIRE CONTRACT, mirrored on the client.
 //
@@ -39,12 +40,14 @@ export const OUTREACH_OUTCOMES = [
 
 export type OutreachOutcome = (typeof OUTREACH_OUTCOMES)[number]["value"];
 
-export function channelLabel(v: string): string {
-  return OUTREACH_CHANNELS.find((c) => c.value === v)?.label ?? v;
+export function channelLabel(v: string, t: Translator): string {
+  const known = OUTREACH_CHANNELS.find((c) => c.value === v);
+  return known ? t(known.label) : v;
 }
 
-export function outcomeLabel(v: string): string {
-  return OUTREACH_OUTCOMES.find((o) => o.value === v)?.label ?? v;
+export function outcomeLabel(v: string, t: Translator): string {
+  const known = OUTREACH_OUTCOMES.find((o) => o.value === v);
+  return known ? t(known.label) : v;
 }
 
 export type ProspectWarning =
@@ -168,6 +171,10 @@ export function adoptAreaKey(rows: ProspectRow[], selected: { key: string; label
   return match ? match.areaKey : selected.key;
 }
 
+// "Plan" the NOUN is the same word in Azerbaijani. The dictionary key "Plan" is the button, a verb
+// ("Planla"), so the noun must not go through t().
+export const PLAN_NOUN = "Plan";
+
 // ---------------------------------------------------------------------------------------------
 // WARNINGS
 // ---------------------------------------------------------------------------------------------
@@ -195,16 +202,16 @@ export function hasStrongWarning(warnings: readonly ProspectWarning[]): boolean 
  * href, not in prose), and no detail is invented for a field the server left out: an ACCOUNT
  * warning without a name says only which team holds it, because that is all the server told us.
  */
-export function warningText(w: ProspectWarning): string {
+export function warningText(w: ProspectWarning, t: Translator): string {
   switch (w.kind) {
     case "PROSPECT":
-      return `Also listed by ${w.ownerName}`;
+      return t("Also listed by {name}", { name: w.ownerName });
     case "LEAD":
-      return `Already a lead: ${w.ownerName} (${w.teamName})`;
+      return t("Already a lead: {name} ({team})", { name: w.ownerName, team: w.teamName });
     case "ACCOUNT":
       return w.name
-        ? `Already a client: ${w.name} (${w.teamName})`
-        : `Already a client of ${w.teamName}`;
+        ? t("Already a client: {name} ({team})", { name: w.name, team: w.teamName })
+        : t("Already a client of {team}", { team: w.teamName });
   }
 }
 
@@ -219,7 +226,7 @@ export function warningKey(w: ProspectWarning, i: number): string {
 
 export type DueBucket = "overdue" | "today" | "next7" | "later" | "done" | "none";
 
-export const DUE_BUCKET_LABELS: Record<DueBucket, string> = {
+export const DUE_BUCKET_LABELS: Record<DueBucket, MessageKey> = {
   overdue: "Overdue",
   today: "Today",
   next7: "Next 7 days",

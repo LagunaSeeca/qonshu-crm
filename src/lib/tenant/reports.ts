@@ -11,6 +11,8 @@ import {
   type DashboardStatsNoMoney,
 } from "./dashboard";
 import { listCompanySettlements } from "./settlements";
+import { createTranslator, type MessageKey, type Translator } from "@/lib/i18n/core";
+import { periodLabel } from "@/lib/i18n/server-text";
 import { fetchAllPayments } from "./partner-payments";
 import { getCompanyAnalytics, hasMoney, type PartnerRow as AnalyticsPartnerRow } from "./company-analytics";
 import { resolvePartnerCredentials, type PartnerCredentials } from "@/lib/partner-api/credentials";
@@ -388,7 +390,7 @@ export async function getReport(
 
   // Partner rows preserve the existing per-account shape/order (every account is a row, even the
   // skipped ones). Live payment figures merge in where available; skipped/errored accounts show 0
-  // and are explained by accountStatuses / the CSV "Skipped accounts" section — never faked.
+  // and are explained by accountStatuses / the CSV "Skipped buildings" section — never faked.
   const settlementByAccount = new Map((settlements?.rows ?? []).map((r) => [r.accountId, r]));
   const partnerRowsNoMoney: PartnerRowNoMoney[] = accounts.map((a) => {
     const s = settlementByAccount.get(a.id);
@@ -447,10 +449,9 @@ function esc(v: string | number): string {
 // and the bare `r.collected!` this replaces would have printed the string "undefined" once the
 // service started omitting the key. Spreadsheet software will not silently total a text cell
 // either, which is the right outcome for a column that is missing a value.
-const UNKNOWN_CASH = "unknown";
-const cashCell = (n: number | undefined): string | number => (n === undefined ? UNKNOWN_CASH : n);
+const cashCell = (n: number | undefined, t: Translator): string | number => (n === undefined ? t("unknown") : n);
 
-const REASON_LABEL: Record<AccountReportReason, string> = {
+const REASON_LABEL: Record<AccountReportReason, MessageKey> = {
   not_configured: "not configured",
   duplicate_partner: "duplicate partner",
   invalid_key: "invalid API key",
@@ -466,7 +467,8 @@ function partnerRowsOf(report: ReportResult): (PartnerRow | PartnerRowNoMoney)[]
   return report.partnerRows;
 }
 
-export function toCsv(report: ReportResult): string {
+/** `t` defaults to English: callers that do not pass a translator get exactly the export they always did. */
+export function toCsv(report: ReportResult, t: Translator = createTranslator("en")): string {
   const k = report.kpis;
   // THE EXPORT CARRIES EXACTLY WHAT THE PAYLOAD CARRIES. For a caller without
   // view_money_analytics there are no money rows and no money columns at all — not blank ones,
@@ -477,30 +479,30 @@ export function toCsv(report: ReportResult): string {
   // reads as "collected nothing", which is a different (and false) statement.
   const withSettlements = money !== null && money.kpis.finance.collected !== undefined;
   const lines: string[] = [
-    `Report,${esc(report.label)}`,
-    `Scope,${esc(report.scope)}`,
+    `${esc(t("Report"))},${esc(periodLabel(t, report.label))}`,
+    `${esc(t("Scope"))},${esc(report.scope)}`,
     "",
-    "Metric,Value",
-    `Open leads,${esc(k.sales.openLeads)}`,
-    `Won in period,${esc(k.sales.wonInPeriod)}`,
-    `Meetings done,${esc(k.activity.meetingsDone)}`,
-    `Open tasks (as of today),${esc(k.activity.openTasks)}`,
-    `Overdue tasks (as of today),${esc(k.activity.overdueTasks)}`,
-    `Buildings (live),${esc(k.partners.accounts)}`,
-    `App users,${esc(k.partners.appUsers)}`,
-    `Active on app,${esc(k.partners.activeAppUsers)}`,
+    `${esc(t("Metric"))},${esc(t("Value"))}`,
+    `${esc(t("Open leads"))},${esc(k.sales.openLeads)}`,
+    `${esc(t("Won in period"))},${esc(k.sales.wonInPeriod)}`,
+    `${esc(t("Meetings done"))},${esc(k.activity.meetingsDone)}`,
+    `${esc(t("Open tasks (as of today)"))},${esc(k.activity.openTasks)}`,
+    `${esc(t("Overdue tasks (as of today)"))},${esc(k.activity.overdueTasks)}`,
+    `${esc(t("Buildings (live)"))},${esc(k.partners.accounts)}`,
+    `${esc(t("App users"))},${esc(k.partners.appUsers)}`,
+    `${esc(t("Active on app"))},${esc(k.partners.activeAppUsers)}`,
     // Both of these are payment facts (see CompanyTotalsMoney in ./company-analytics.ts), so the
     // ROWS disappear for a money-free caller rather than printing 0.
     ...(money
       ? [
-          `Unique paying users,${esc(money.kpis.partners.uniquePayingUsers)}`,
-          `Users engaged,${esc(k.partners.engagedUsers)}`,
-          `Payments amount,${esc(money.kpis.partners.paymentsAmount)}`,
+          `${esc(t("Unique paying users"))},${esc(money.kpis.partners.uniquePayingUsers)}`,
+          `${esc(t("Users engaged"))},${esc(k.partners.engagedUsers)}`,
+          `${esc(t("Payments amount"))},${esc(money.kpis.partners.paymentsAmount)}`,
         ]
-      : [`Users engaged,${esc(k.partners.engagedUsers)}`]),
-    `App installs,${esc(k.partners.appInstalls)}`,
-    `Installs iOS,${esc(k.partners.installsIos)}`,
-    `Installs Android,${esc(k.partners.installsAndroid)}`,
+      : [`${esc(t("Users engaged"))},${esc(k.partners.engagedUsers)}`]),
+    `${esc(t("App installs"))},${esc(k.partners.appInstalls)}`,
+    `${esc(t("Installs iOS"))},${esc(k.partners.installsIos)}`,
+    `${esc(t("Installs Android"))},${esc(k.partners.installsAndroid)}`,
     // Read the finance block off `money`, not off `k`: `withSettlements` is a boolean, so it
     // cannot narrow the ReportResult union, and a money-free report has no `kpis.finance` at all.
     ...(withSettlements && money
@@ -508,32 +510,35 @@ export function toCsv(report: ReportResult): string {
           // "Qonshu-held", not a bare "Collected": the figure excludes self-collecting buildings,
           // so an unqualified label invites a month-on-month comparison that reads a building
           // switching to SELF as lost revenue.
-          `Collected (Qonshu-held),${esc(money.kpis.finance.collected!)}`,
-          `Transferred,${esc(money.kpis.finance.transferred!)}`,
-          `Owed,${esc(money.kpis.finance.owed!)}`,
-          `Collected by self-collecting buildings,${esc(money.kpis.finance.selfCollected ?? 0)}`,
+          `${esc(t("Collected (Qonshu-held)"))},${esc(money.kpis.finance.collected!)}`,
+          `${esc(t("Transferred"))},${esc(money.kpis.finance.transferred!)}`,
+          `${esc(t("Owed"))},${esc(money.kpis.finance.owed!)}`,
+          `${esc(t("Collected by self-collecting buildings"))},${esc(money.kpis.finance.selfCollected ?? 0)}`,
         ]
       : []),
-    ...(money ? [`Service fees outstanding,${esc(money.kpis.finance.serviceFeesOutstanding)}`] : []),
+    ...(money ? [`${esc(t("Service fees outstanding"))},${esc(money.kpis.finance.serviceFeesOutstanding)}`] : []),
     "",
-    withSettlements
-      ? "Partner,Payments,Payments Amount,Collected,Transferred,Owed,Settled via"
+    (withSettlements
+      ? [t("Building"), t("Payments"), t("Payments Amount"), t("Collected"), t("Transferred"), t("Owed"), t("Settled via")]
       : money
-        ? "Partner,Payments,Payments Amount"
-        : "Partner",
+        ? [t("Building"), t("Payments"), t("Payments Amount")]
+        : [t("Building")]
+    )
+      .map(esc)
+      .join(","),
     ...partnerRowsOf(report).map((r) =>
       [
         r.accountName,
         ...("paymentsCount" in r ? [r.paymentsCount, r.paymentsAmount] : []),
         ...(withSettlements
           ? [
-              cashCell(r.collected),
-              cashCell(r.transferred),
-              cashCell(r.owed),
+              cashCell(r.collected, t),
+              cashCell(r.transferred, t),
+              cashCell(r.owed, t),
               // Disambiguates the blank `owed` above: "Self-collecting" means nothing is owed by
               // design, whereas a blank with "Qonshu" means the card total could not be fetched.
               r.collectionMode === "SELF"
-                ? "Self-collecting"
+                ? t("Self-collecting")
                 : r.collectionMode === "QONSHU"
                   ? "Qonshu"
                   : "",
@@ -551,8 +556,8 @@ export function toCsv(report: ReportResult): string {
   if (money?.payments) {
     lines.push(
       "",
-      "Payments",
-      "Account,Payment ID,User ID,User Name,Date,Amount,Method,Category",
+      t("Payments"),
+      [t("Building"), t("Payment ID"), t("User ID"), t("User Name"), t("Date"), t("Amount"), t("Method"), t("Category")].map(esc).join(","),
       ...money.payments.map((p) =>
         [p.accountName, p.id, p.userId, p.userName, p.date, p.amount, p.method, p.category].map(esc).join(","),
       ),
@@ -564,10 +569,10 @@ export function toCsv(report: ReportResult): string {
   if (flagged.length > 0) {
     lines.push(
       "",
-      "Skipped accounts",
-      "Account,Reason",
+      t("Skipped buildings"),
+      [t("Building"), t("Reason")].map(esc).join(","),
       ...flagged.map((s) =>
-        [s.accountName, s.reason ? REASON_LABEL[s.reason] : s.status].map(esc).join(","),
+        [s.accountName, s.reason ? t(REASON_LABEL[s.reason]) : s.status].map(esc).join(","),
       ),
     );
   }

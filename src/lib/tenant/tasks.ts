@@ -2,6 +2,7 @@ import type { Lead, PrismaClient, Task, TaskKind } from "@prisma/client";
 import { ForbiddenError, NotFoundError, type SessionUser } from "@/lib/auth/guards";
 import { leadScopeWhere } from "./scope";
 import { getLead } from "./leads";
+import { bakuToday } from "@/lib/baku-time";
 
 // Who may be handed a task on this lead: the people who can actually OPEN it.
 //
@@ -11,8 +12,8 @@ import { getLead } from "./leads";
 // way the assignee cannot see the lead (scope.ts: a MEMBER sees only its own rows), so the task
 // shows up in their work list pointing at a 404 and the work is quietly lost.
 //
-// The visible set is exactly: the lead's OWNER, and the COMPANY_ADMINs ("Team Admins") of the
-// lead's own team. A SUPER_ADMIN sees everything but is not assignable — it has no team and no
+// The visible set is exactly: the lead's OWNER, the people ASSIGNED to it (LeadAssignment), and the
+// COMPANY_ADMINs ("Team Admins") of the lead's own team. A SUPER_ADMIN sees everything but is not assignable — it has no team and no
 // work list of its own (see OWNABLE_ROLES in scope.ts).
 async function assertAssignable(db: PrismaClient, lead: Lead, assigneeId: string): Promise<void> {
   if (assigneeId === lead.ownerId) return;
@@ -27,7 +28,11 @@ async function assertAssignable(db: PrismaClient, lead: Lead, assigneeId: string
   }
   // ForbiddenError, not NotFound: this is a real colleague the caller can legitimately see in
   // the picker, so the honest answer is "that person cannot open this lead", not "who?".
-  if (!(candidate.role === "COMPANY_ADMIN" && candidate.teamId === lead.teamId)) {
+  // The team test covers the assignee too: an assignment never reaches across teams (scope.ts).
+  const onTeam = candidate.teamId === lead.teamId;
+  const canOpen = onTeam && (candidate.role === "COMPANY_ADMIN"
+    || (await db.leadAssignment.count({ where: { leadId: lead.id, userId: assigneeId } })) > 0);
+  if (!canOpen) {
     throw new ForbiddenError("assignee cannot see this lead");
   }
 }
@@ -60,6 +65,23 @@ export async function addTask(
   });
 }
 
+// Did somebody already log this very meeting by hand? `logged` is the parent's UNLINKED meeting rows.
+//
+// Same meeting = same title and same Baku day, where the day is today (what the tick would write) or
+// the day the meeting was planned for: a Monday meeting logged on Monday and ticked off on Tuesday is
+// still one meeting. Compared here rather than in SQL because the title match ignores case and
+// surrounding spaces. Shared with account-tasks.ts.
+export function loggedByHand(
+  task: { title: string; startAt: Date | null; dueDate: Date | null },
+  logged: { body: string; occurredAt: Date }[],
+  now: Date,
+): boolean {
+  const title = (s: string) => s.trim().toLowerCase();
+  const planned = task.startAt ?? task.dueDate;
+  const days = [bakuToday(now), ...(planned ? [bakuToday(planned)] : [])];
+  return logged.some((a) => title(a.body) === title(task.title) && days.includes(bakuToday(a.occurredAt)));
+}
+
 // THE BUG THIS FIXES: this used to be `task.findFirst({ id: taskId, companyId })` and nothing
 // else — the task's PARENT LEAD was never consulted. Any MEMBER who knew (or guessed) a task id
 // could tick off or un-tick any task anywhere in the organisation, including on leads in other
@@ -83,7 +105,8 @@ export async function toggleTask(db: PrismaClient, user: SessionUser, taskId: st
   // THE ACTIVITY IS LINKED TO THE TASK (`sourceTaskId`, unique), and that link is the whole
   // mechanism: at most one Activity per task however often it is ticked, two meetings with the same
   // title never confused for one, and un-ticking removes exactly the row ticking wrote. A meeting
-  // somebody logged by hand has no link and is never touched.
+  // somebody logged by hand has no link and is never touched: if it records this same meeting (see
+  // loggedByHand) the tick logs nothing, so the meeting counts once and un-ticking leaves it there.
   if (!done) {
     return db.$transaction(async (tx) => {
       const task = await tx.task.update({ where: { id: taskId }, data: { done: false } });
@@ -102,14 +125,20 @@ export async function toggleTask(db: PrismaClient, user: SessionUser, taskId: st
       // reads, and a meeting ticked off today is work done today even if it had been planned for
       // some other date.
       const occurredAt = new Date();
-      await tx.activity.upsert({
-        where: { sourceTaskId: taskId },
-        create: {
-          companyId: lead.companyId, leadId: found.leadId, authorId: user.id, kind: "MEETING",
-          body: found.title, occurredAt, sourceTaskId: taskId,
-        },
-        update: { occurredAt },
+      const logged = await tx.activity.findMany({
+        where: { leadId: found.leadId, kind: "MEETING", sourceTaskId: null },
+        select: { body: true, occurredAt: true },
       });
+      if (!loggedByHand(found, logged, occurredAt)) {
+        await tx.activity.upsert({
+          where: { sourceTaskId: taskId },
+          create: {
+            companyId: lead.companyId, leadId: found.leadId, authorId: user.id, kind: "MEETING",
+            body: found.title, occurredAt, sourceTaskId: taskId,
+          },
+          update: { occurredAt },
+        });
+      }
     }
     // Re-read rather than trusting `flipped`: updateMany returns a count, and this function's
     // contract is the row.

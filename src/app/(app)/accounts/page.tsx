@@ -1,20 +1,31 @@
+import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Settings2 } from "lucide-react";
 import { getSessionUser } from "@/lib/auth/session";
 import { prisma } from "@/db/client";
 import { can, isAdmin } from "@/lib/auth/guards";
-import { listAccounts } from "@/lib/tenant/accounts";
+import { listAccountsForView } from "@/lib/tenant/accounts";
 import { loadOwnerOptions, loadTeams, type OwnerOption } from "../_lib/pickers";
 import { AccountCreate } from "./AccountCreate";
 import { AccountTable, type AccountRow } from "./AccountTable";
+import { RefreshCounts } from "./RefreshCounts";
+import { getBuildingUsage, storedApartments, type BuildingUsage } from "@/lib/tenant/building-usage";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/PageHeader";
+import { getT } from "@/lib/i18n/server";
+
+// The same table, once the partner API has answered (or given up) for every building.
+async function TableWithUsage({ rows, usage }: { rows: AccountRow[]; usage: Promise<Record<string, BuildingUsage>> }) {
+  const byId = await usage;
+  return <AccountTable rows={rows.map((r) => ({ ...r, usage: byId[r.id] }))} />;
+}
 
 export default async function AccountsPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
   const user = await getSessionUser();
   if (!user) redirect("/login");
   const sp = await searchParams;
+  const t = await getT();
 
   // THE OWNER PICKER IS LOADED ONLY FOR SOMEONE WHO CAN ACTUALLY CREATE AN ACCOUNT.
   //
@@ -26,7 +37,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
   const canCreate = can(user, "edit_accounts");
   const teams = canCreate ? await loadTeams(user) : [];
   const [accounts, owners] = await Promise.all([
-    listAccounts(prisma, user, { q: sp.q }),
+    listAccountsForView(prisma, user, { q: sp.q }),
     canCreate ? loadOwnerOptions(user, teams) : Promise.resolve([] as OwnerOption[]),
   ]);
 
@@ -43,12 +54,15 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
     name: a.name,
     status: a.status,
     managerName: a.accountManagerId ? (userMap[a.accountManagerId] ?? "—") : "—",
-    industry: a.industry,
   }));
+
+  // Usage figures are asked for only when the viewer may see them, and streamed in: the list itself
+  // never waits for the partner API.
+  const showUsage = can(user, "view_usage_analytics");
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Buildings" subtitle="Buildings you manage" />
+      <PageHeader title={t("Buildings")} subtitle={t("Buildings you manage")} />
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-3">
@@ -56,16 +70,16 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
         <form method="GET" className="flex items-center gap-2 flex-1">
           <Input
             name="q"
-            aria-label="Search buildings"
+            aria-label={t("Search buildings")}
             defaultValue={sp.q ?? ""}
-            placeholder="Search buildings..."
+            placeholder={t("Search buildings...")}
             className="h-8 text-sm max-w-xs"
           />
           <button
             type="submit"
             className="h-8 px-3 rounded-md border border-input bg-muted text-sm font-medium hover:bg-muted/70 transition-colors duration-150 cursor-pointer focus:outline-none focus:ring-2 focus:ring-ring"
           >
-            Search
+            {t("Search")}
           </button>
         </form>
 
@@ -77,9 +91,10 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
               className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-input bg-muted text-sm font-medium hover:bg-muted/70 transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-ring"
             >
               <Settings2 className="size-3.5" />
-              Custom fields
+              {t("Custom fields")}
             </Link>
           )}
+          {user.role === "SUPER_ADMIN" && <RefreshCounts />}
           {canCreate && (
             <AccountCreate owners={owners} currentUserId={user.id} role={user.role} canGrantPartnerAccess={isAdmin(user)} />
           )}
@@ -87,7 +102,22 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
       </div>
 
       {/* Table */}
-      <AccountTable rows={rows} />
+      {showUsage ? (
+        <Suspense
+          fallback={
+            <AccountTable
+              rows={rows.map((r, i) => ({
+                ...r,
+                usage: { appUsers: "loading" as const, apartments: storedApartments(accounts[i]) },
+              }))}
+            />
+          }
+        >
+          <TableWithUsage rows={rows} usage={getBuildingUsage(user, accounts)} />
+        </Suspense>
+      ) : (
+        <AccountTable rows={rows} />
+      )}
     </div>
   );
 }

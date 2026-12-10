@@ -3,6 +3,7 @@ import { getSessionUser } from "@/lib/auth/session";
 import { prisma } from "@/db/client";
 import { listAllAccountsForPartnerAssignment } from "@/lib/platform/account-partners";
 import { listPendingPartnerLinks } from "@/lib/tenant/partner-link-approval";
+import { getT } from "@/lib/i18n/server";
 import { PageHeader } from "@/components/PageHeader";
 import { PartnerAssign } from "./PartnerAssign";
 import { PendingLinks } from "./PendingLinks";
@@ -29,6 +30,7 @@ import { PendingLinks } from "./PendingLinks";
 export default async function PartnerLinksPage() {
   const user = await getSessionUser();
   if (!user) redirect("/login");
+  const t = await getT();
   const isOwner = user.role === "SUPER_ADMIN";
   if (!isOwner && user.role !== "COMPANY_ADMIN") redirect("/dashboard");
 
@@ -40,11 +42,11 @@ export default async function PartnerLinksPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Partner links"
+        title={t("Partner links")}
         subtitle={
           isOwner
-            ? "Confirm which external complexes Qonshu may read, and link them to their buildings"
-            : "Confirm which external complexes your team may read"
+            ? t("Confirm which external complexes Qonshu may read, and link them to their buildings")
+            : t("Confirm which external complexes your team may read")
         }
       />
       <div className="flex flex-col lg:flex-row items-start gap-6">

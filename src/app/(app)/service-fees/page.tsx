@@ -6,6 +6,8 @@ import { prisma } from "@/db/client";
 import { accountScopeWhere } from "@/lib/tenant/scope";
 import { listCompanyServiceFees, type ServiceFeeListStatus } from "@/lib/tenant/service-fees";
 import { isPeriodPreset, resolvePeriodPreset, BAKU_UTC_OFFSET_HOURS } from "@/lib/period-presets";
+import type { MessageKey } from "@/lib/i18n/core";
+import { getT } from "@/lib/i18n/server";
 import { PageHeader } from "@/components/PageHeader";
 import { FilterBar } from "@/components/FilterBar";
 import { ServiceFeesView } from "./ServiceFeesView";
@@ -14,7 +16,7 @@ type Sp = Record<string, string | string[] | undefined>;
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
 // FIRST entry is the default ("All") and is stripped from the URL by FilterBar.
-const STATUS_OPTIONS = [
+const STATUS_OPTIONS: { value: string; label: MessageKey }[] = [
   { value: "all", label: "All" },
   { value: "PAID", label: "Paid" },
   { value: "UNPAID", label: "Unpaid" },
@@ -36,6 +38,7 @@ export default async function ServiceFeesPage({ searchParams }: { searchParams: 
   const user = await getSessionUser();
   if (!user) redirect("/login");
 
+  const t = await getT();
   const sp = await searchParams;
   const isPartner = user.role === "PARTNER_VIEWER";
   const rawPeriod = first(sp.period);
@@ -81,8 +84,8 @@ export default async function ServiceFeesPage({ searchParams }: { searchParams: 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Service fees"
-        subtitle="What buildings pay us monthly for using our app — separate from resident payments and settlements"
+        title={t("Service fees")}
+        subtitle={t("What buildings pay us monthly for using our app — separate from resident payments and settlements")}
       />
 
       <Suspense fallback={null}>
@@ -90,24 +93,24 @@ export default async function ServiceFeesPage({ searchParams }: { searchParams: 
           showPeriod
           defaultPreset={DEFAULT_PRESET}
           buildingOptions={isPartner ? undefined : buildingOptions}
-          statusOptions={STATUS_OPTIONS}
+          statusOptions={STATUS_OPTIONS.map((o) => ({ value: o.value, label: t(o.label) }))}
         />
       </Suspense>
 
       {!hasMonthStart && (
         <div role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3">
-          <p className="text-sm font-medium text-foreground">No monthly fees fall in this period</p>
+          <p className="text-sm font-medium text-foreground">{t("No monthly fees fall in this period")}</p>
           <p className="text-xs text-muted-foreground mt-1">
-            Service fees are dated the 1st of their month, and this period does not include one. Choose This month or This year to see what is billed and unpaid.
+            {t("Service fees are dated the 1st of their month, and this period does not include one. Choose This month or This year to see what is billed and unpaid.")}
           </p>
         </div>
       )}
 
       {!data ? (
         <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3">
-          <p className="text-sm font-medium text-foreground">Invalid date range</p>
+          <p className="text-sm font-medium text-foreground">{t("Invalid date range")}</p>
           <p className="text-xs text-muted-foreground mt-1">
-            Check that both dates are valid and that the start is not after the end.
+            {t("Check that both dates are valid and that the start is not after the end.")}
           </p>
         </div>
       ) : (

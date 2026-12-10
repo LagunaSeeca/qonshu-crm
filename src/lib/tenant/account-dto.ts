@@ -1,5 +1,5 @@
 import type { Account } from "@prisma/client";
-import type { SessionUser } from "@/lib/auth/guards";
+import { can, type SessionUser } from "@/lib/auth/guards";
 
 // THE single account serializer for every route that puts an Account on the wire
 // (GET/POST /api/accounts, GET/PATCH /api/accounts/[id], POST /api/accounts/from-lead).
@@ -33,13 +33,25 @@ import type { SessionUser } from "@/lib/auth/guards";
 // is only a timestamp, but the pair is the link's state, and the half that says "this link is live"
 // belongs to whoever may see the link at all. Omitting it also means a future client that reads it
 // off a response and finds `undefined` fails CLOSED — treating the link as unconfirmed.
+//
+// `unitCount` / `unitCountSyncedAt` are usage figures, so they follow `view_usage_analytics`, the
+// same rule the Buildings list shows them under.
+//
+// `monthlyServiceFee` and `collectionMode` are what Qonshu bills the building and who holds its money,
+// so they follow `view_financials`: ONBOARDING and SUPPORT get the building without them.
 export function maskAccount(account: Account, user: SessionUser) {
   const owner = user.role === "SUPER_ADMIN";
+  const usage = can(user, "view_usage_analytics");
+  const money = can(user, "view_financials");
   return {
     ...account,
     externalApiKeyEnc: undefined,
     externalApiKeyLast4: undefined,
     externalPartnerKey: owner ? account.externalPartnerKey : undefined,
     partnerLinkConfirmedAt: owner ? account.partnerLinkConfirmedAt : undefined,
+    unitCount: usage ? account.unitCount : undefined,
+    unitCountSyncedAt: usage ? account.unitCountSyncedAt : undefined,
+    monthlyServiceFee: money ? account.monthlyServiceFee : undefined,
+    collectionMode: money ? account.collectionMode : undefined,
   };
 }

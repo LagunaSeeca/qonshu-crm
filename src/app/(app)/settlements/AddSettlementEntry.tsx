@@ -3,6 +3,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Plus } from "lucide-react";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/core";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -25,9 +27,10 @@ import {
 type EntryMethod = "CASH" | "BANK_TRANSFER" | "MANUAL";
 type AccountOption = { id: string; name: string };
 
-const METHOD_LABELS: Record<string, string> = { CASH: "Cash", BANK_TRANSFER: "Bank account", MANUAL: "Manual" };
+const METHOD_LABELS: Record<EntryMethod, MessageKey> = { CASH: "Cash", BANK_TRANSFER: "Bank account", MANUAL: "Manual" };
 
 export function AddSettlementEntry({ accounts }: { accounts: AccountOption[] }) {
+  const t = useT();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [accountId, setAccountId] = useState(accounts[0]?.id ?? "");
@@ -37,6 +40,11 @@ export function AddSettlementEntry({ accounts }: { accounts: AccountOption[] }) 
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const methodItems = {
+    CASH: t(METHOD_LABELS.CASH),
+    BANK_TRANSFER: t(METHOD_LABELS.BANK_TRANSFER),
+    MANUAL: t(METHOD_LABELS.MANUAL),
+  };
   const accountItems = Object.fromEntries(accounts.map((a) => [a.id, a.name]));
 
   function reset() {
@@ -50,7 +58,7 @@ export function AddSettlementEntry({ accounts }: { accounts: AccountOption[] }) 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (!accountId) {
-      toast.error("Select a building.");
+      toast.error(t("Select a building."));
       return;
     }
     setSaving(true);
@@ -70,17 +78,17 @@ export function AddSettlementEntry({ accounts }: { accounts: AccountOption[] }) 
         const body = await res.json().catch(() => null);
         toast.error(
           body?.error === "self_collecting"
-            ? "This building collects its own money, so transfers can't be recorded."
-            : "Failed to add entry. Please try again.",
+            ? t("This building collects its own money, so transfers can't be recorded.")
+            : t("Failed to add entry. Please try again."),
         );
         return;
       }
-      toast.success("Entry added.");
+      toast.success(t("Entry added."));
       reset();
       setOpen(false);
       router.refresh();
     } catch {
-      toast.error("Failed to add entry. Please try again.");
+      toast.error(t("Failed to add entry. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -88,19 +96,19 @@ export function AddSettlementEntry({ accounts }: { accounts: AccountOption[] }) 
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button size="sm"><Plus className="h-4 w-4 mr-1.5" />Add entry</Button>} />
+      <DialogTrigger render={<Button size="sm"><Plus className="h-4 w-4 mr-1.5" />{t("Add entry")}</Button>} />
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Add settlement entry</DialogTitle>
+          <DialogTitle>{t("Add settlement entry")}</DialogTitle>
         </DialogHeader>
         <form onSubmit={submit} id="settlement-entry-form" className="space-y-4 pt-2">
           <div className="space-y-1.5">
             <Label htmlFor="se-account">
-              Building <span className="text-destructive">*</span>
+              {t("Building")} <span className="text-destructive">*</span>
             </Label>
             <Select items={accountItems} value={accountId} onValueChange={(v) => { if (v) setAccountId(v); }}>
               <SelectTrigger id="se-account">
-                <SelectValue placeholder="Select a building" />
+                <SelectValue placeholder={t("Select a building")} />
               </SelectTrigger>
               <SelectContent>
                 {accounts.map((a) => (
@@ -112,7 +120,7 @@ export function AddSettlementEntry({ accounts }: { accounts: AccountOption[] }) 
 
           <div className="space-y-3">
             <div className="space-y-1.5">
-              <Label htmlFor="se-amount">Amount <span className="text-destructive">*</span></Label>
+              <Label htmlFor="se-amount">{t("Amount")} <span className="text-destructive">*</span></Label>
               <Input
                 id="se-amount"
                 type="number"
@@ -128,23 +136,23 @@ export function AddSettlementEntry({ accounts }: { accounts: AccountOption[] }) 
 
           <div className="space-y-1.5">
             <Label>
-              Method <span className="text-destructive">*</span>
+              {t("Method")} <span className="text-destructive">*</span>
             </Label>
-            <Select items={METHOD_LABELS} value={method} onValueChange={(v) => { if (v) setMethod(v as EntryMethod); }}>
+            <Select items={methodItems} value={method} onValueChange={(v) => { if (v) setMethod(v as EntryMethod); }}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="CASH">Cash</SelectItem>
-                <SelectItem value="BANK_TRANSFER">Bank account</SelectItem>
-                <SelectItem value="MANUAL">Manual</SelectItem>
+                <SelectItem value="CASH">{methodItems.CASH}</SelectItem>
+                <SelectItem value="BANK_TRANSFER">{methodItems.BANK_TRANSFER}</SelectItem>
+                <SelectItem value="MANUAL">{methodItems.MANUAL}</SelectItem>
               </SelectContent>
             </Select>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="se-date">Date</Label>
+              <Label htmlFor="se-date">{t("Date")}</Label>
               <Input
                 id="se-date"
                 type="date"
@@ -153,10 +161,10 @@ export function AddSettlementEntry({ accounts }: { accounts: AccountOption[] }) 
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="se-note">Note</Label>
+              <Label htmlFor="se-note">{t("Note")}</Label>
               <Input
                 id="se-note"
-                placeholder="Optional note…"
+                placeholder={t("Optional note…")}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
               />
@@ -165,10 +173,10 @@ export function AddSettlementEntry({ accounts }: { accounts: AccountOption[] }) 
         </form>
         <DialogFooter className="pt-2">
           <Button variant="outline" type="button" onClick={() => setOpen(false)} disabled={saving}>
-            Cancel
+            {t("Cancel")}
           </Button>
           <Button type="submit" form="settlement-entry-form" disabled={saving || !accountId}>
-            {saving ? "Adding…" : "Add entry"}
+            {saving ? t("Adding…") : t("Add entry")}
           </Button>
         </DialogFooter>
       </DialogContent>

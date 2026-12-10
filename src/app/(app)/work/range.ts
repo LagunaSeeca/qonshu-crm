@@ -8,6 +8,7 @@
 import { bakuStart } from "@/lib/period-presets";
 import { bakuToday } from "@/lib/baku-time";
 import { resolvePeriod } from "@/lib/reports/period";
+import type { MessageKey, Translator } from "@/lib/i18n/core";
 
 export type Range = "all" | "today" | "week" | "month" | "year" | "custom";
 /** `?from=&to=` for `range=custom`: Baku calendar dates, `to` INCLUSIVE as the user typed it. */
@@ -18,7 +19,7 @@ export const PRESET_RANGES = ["all", "today", "week", "month", "year"] as const 
 export const DEFAULT_RANGE: Range = "all";
 
 // Same words as PeriodControl's PERIODS, so the app has one vocabulary for periods.
-export const RANGE_LABELS: Record<(typeof PRESET_RANGES)[number], string> = {
+export const RANGE_LABELS: Record<(typeof PRESET_RANGES)[number], MessageKey> = {
   all: "All",
   today: "Today",
   week: "This week",
@@ -26,15 +27,37 @@ export const RANGE_LABELS: Record<(typeof PRESET_RANGES)[number], string> = {
   year: "This year",
 };
 
-/** Phrase for "Nothing <phrase>" in empty states. */
-export const RANGE_PHRASES: Record<Range, string> = {
-  all: "",
-  today: "today",
-  week: "this week",
-  month: "this month",
-  year: "this year",
-  custom: "in these dates",
+export type RangeSection = "planned" | "tasks" | "meetings";
+
+/** What an empty section says while a range is hiding its rows. One whole sentence per pair. */
+export const RANGE_EMPTY: Record<RangeSection, Record<Exclude<Range, "all">, MessageKey>> = {
+  planned: {
+    today: "No planned items today.",
+    week: "No planned items this week.",
+    month: "No planned items this month.",
+    year: "No planned items this year.",
+    custom: "No planned items in these dates.",
+  },
+  tasks: {
+    today: "No tasks today.",
+    week: "No tasks this week.",
+    month: "No tasks this month.",
+    year: "No tasks this year.",
+    custom: "No tasks in these dates.",
+  },
+  meetings: {
+    today: "No meetings today.",
+    week: "No meetings this week.",
+    month: "No meetings this month.",
+    year: "No meetings this year.",
+    custom: "No meetings in these dates.",
+  },
 };
+
+/** "3" when unfiltered, "3 of 12" when a range is narrowing the section. */
+export function countLabel(shown: number, total: number, range: Range, t: Translator): string {
+  return range === "all" ? t.num(shown) : t("{shown} of {total}", { shown: t.num(shown), total: t.num(total) });
+}
 
 type SearchParams = Record<string, string | string[] | undefined>;
 

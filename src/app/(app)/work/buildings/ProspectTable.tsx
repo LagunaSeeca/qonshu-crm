@@ -8,6 +8,8 @@
 import Link from "next/link";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { fmtBaku } from "@/lib/baku-time";
+import { useT } from "@/lib/i18n/client";
+import type { Translator } from "@/lib/i18n/core";
 import { cn } from "@/lib/utils";
 import { phoneHref } from "./contact";
 import { WarningChips } from "./Warnings";
@@ -17,23 +19,24 @@ import { channelLabel, dueBucket, hasStrongWarning, isRowOverdue, outcomeLabel, 
 const DAY_MS = 86_400_000;
 
 /** "Today" / "Yesterday" / "N days ago", measured against the render's `nowIso`, never the clock. */
-function relative(iso: string, nowIso: string): string {
+function relative(iso: string, nowIso: string, t: Translator): string {
   const days = Math.floor((new Date(nowIso).getTime() - new Date(iso).getTime()) / DAY_MS);
-  if (days <= 0) return "Today";
-  if (days === 1) return "Yesterday";
-  return `${days} days ago`;
+  if (days <= 0) return t("Today");
+  if (days === 1) return t("Yesterday");
+  return t("{count} days ago", { count: t.num(days) });
 }
 
 function LastOutreach({ row, nowIso }: { row: ProspectRow; nowIso: string }) {
-  if (!row.lastAttempt) return <span className="text-muted-foreground">No outreach yet</span>;
+  const t = useT();
+  if (!row.lastAttempt) return <span className="text-muted-foreground">{t("No outreach yet")}</span>;
   const a = row.lastAttempt;
   return (
     <span className="block">
       <span className="block">
-        {fmtBaku(a.occurredAt, "date")} <span className="text-muted-foreground">· {relative(a.occurredAt, nowIso)}</span>
+        {fmtBaku(a.occurredAt, "date", t.locale)} <span className="text-muted-foreground">· {relative(a.occurredAt, nowIso, t)}</span>
       </span>
       <span className="block text-xs text-muted-foreground">
-        {channelLabel(a.channel)} · {outcomeLabel(a.outcome)}
+        {channelLabel(a.channel, t)} · {outcomeLabel(a.outcome, t)}
       </span>
     </span>
   );
@@ -63,12 +66,13 @@ function ContactCell({ row }: { row: ProspectRow }) {
 }
 
 function PromotedMark({ row }: { row: ProspectRow }) {
+  const t = useT();
   if (!row.promotedLeadId) return null;
   return (
     <span className="text-xs text-muted-foreground">
-      Promoted →{" "}
+      {t("Promoted")} →{" "}
       <Link href={`/crm/${row.promotedLeadId}`} className="underline underline-offset-2 hover:text-foreground">
-        Open lead
+        {t("Open lead")}
       </Link>
     </span>
   );
@@ -87,23 +91,25 @@ function NameButton({ row, onOpen }: { row: ProspectRow; onOpen(id: string): voi
 }
 
 function DueCell({ row, nowIso }: { row: ProspectRow; nowIso: string }) {
+  const t = useT();
   if (!row.dueDate) return <span className="text-muted-foreground">—</span>;
   const overdue = isRowOverdue(row, nowIso);
   const today = dueBucket(row, nowIso) === "today";
   return (
     <span className={cn("block", overdue && "font-medium text-amber-700 dark:text-amber-400")}>
-      {fmtBaku(row.dueDate, "date")}
-      {overdue && <span className="block text-xs">Overdue</span>}
-      {today && <span className="block text-xs text-muted-foreground">Today</span>}
+      {fmtBaku(row.dueDate, "date", t.locale)}
+      {overdue && <span className="block text-xs">{t("Overdue")}</span>}
+      {today && <span className="block text-xs text-muted-foreground">{t("Today")}</span>}
     </span>
   );
 }
 
 function QualifyButton({ row, onPromote }: { row: ProspectRow; onPromote?: (id: string) => void }) {
+  const t = useT();
   if (row.promotedLeadId || !onPromote) return null;
   return (
     <Button type="button" variant="outline" size="sm" onClick={() => onPromote(row.id)}>
-      Make qualified
+      {t("Make qualified")}
     </Button>
   );
 }
@@ -123,21 +129,22 @@ export function ProspectTable({
   onOpen(id: string): void;
   onPromote?(id: string): void;
 }) {
+  const t = useT();
   return (
     <>
       <div className="hidden overflow-hidden rounded-lg border border-border sm:block">
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
-              <TableHead className="font-semibold text-foreground">Building</TableHead>
-              <TableHead className="font-semibold text-foreground">Address</TableHead>
-              <TableHead className="font-semibold text-foreground">Contact</TableHead>
-              <TableHead className="font-semibold text-foreground">Phone</TableHead>
-              <TableHead className="font-semibold text-foreground">Last outreach</TableHead>
-              <TableHead className="font-semibold text-foreground">Due</TableHead>
-              <TableHead className="font-semibold text-foreground">Flags</TableHead>
+              <TableHead className="font-semibold text-foreground">{t("Building")}</TableHead>
+              <TableHead className="font-semibold text-foreground">{t("Address")}</TableHead>
+              <TableHead className="font-semibold text-foreground">{t("Contact")}</TableHead>
+              <TableHead className="font-semibold text-foreground">{t("Phone")}</TableHead>
+              <TableHead className="font-semibold text-foreground">{t("Last outreach")}</TableHead>
+              <TableHead className="font-semibold text-foreground">{t("Due")}</TableHead>
+              <TableHead className="font-semibold text-foreground">{t("Flags")}</TableHead>
               <TableHead className="w-0">
-                <span className="sr-only">Actions</span>
+                <span className="sr-only">{t("Actions")}</span>
               </TableHead>
             </TableRow>
           </TableHeader>
@@ -180,7 +187,7 @@ export function ProspectTable({
         </Table>
       </div>
 
-      <ul className="space-y-2 sm:hidden" aria-label="Buildings">
+      <ul className="space-y-2 sm:hidden" aria-label={t("Buildings")}>
         {rows.map((row) => (
           <li
             key={row.id}
@@ -209,7 +216,7 @@ export function ProspectTable({
             </div>
             {row.dueDate && (
               <div className="text-xs">
-                Due: <DueCell row={row} nowIso={nowIso} />
+                {t("Due")}: <DueCell row={row} nowIso={nowIso} />
               </div>
             )}
             <WarningChips warnings={row.warnings} />

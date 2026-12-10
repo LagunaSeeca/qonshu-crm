@@ -1,6 +1,6 @@
 import type { PlanEntry, Prisma, PrismaClient, TaskKind } from "@prisma/client";
 import { ForbiddenError, NotFoundError, type SessionUser } from "@/lib/auth/guards";
-import { leadScopeWhere, resolveAssignableOwner } from "./scope";
+import { planEntryScopeWhere, resolveAssignableOwner } from "./scope";
 
 // A PLANNED ITEM WITH NO PARENT. "Office day, 10:00-12:00." "Team meeting." Work that belongs on
 // somebody's calendar and to no building at all.
@@ -15,22 +15,23 @@ import { leadScopeWhere, resolveAssignableOwner } from "./scope";
 // OVERDUE IS NOT HERE, and must not be added. It is computed at read time from
 // `!done && dueDate < now` (see tasks.ts isOverdue). There is no status column and no cron.
 
-// THE SCOPE, and it is the app's ordinary lead scope, reused on purpose.
+// THE SCOPE. It used to be leadScopeWhere, reused; it is its own function now because a lead can
+// have several people on it and a planner cannot (see planEntryScopeWhere in scope.ts).
 //
-// leadScopeWhere returns exactly `{ companyId, teamId?, ownerId? }` — the same three columns
+// planEntryScopeWhere returns exactly `{ companyId, teamId?, ownerId? }` — the same three columns
 // PlanEntry carries, with the same meaning:
 //
 //   SUPER_ADMIN    { companyId }                        every team in the company it is given
 //   COMPANY_ADMIN  { companyId, teamId }                its own team, all owners
 //   MEMBER         { companyId, teamId, ownerId }       its own entries only
 //
-// and it THROWS for PARTNER_VIEWER, for ONBOARDING and for a session with no company, before it
+// and it THROWS for PARTNER_VIEWER, ONBOARDING and SUPPORT and for a session with no company, before it
 // has looked at anything the caller sent. That throw is what keeps those roles out of the planner
 // entirely, and it is also why the single scoped findFirst below IS the authorization: the scope
 // cannot be satisfied by a row the caller may not see, so a real id that belongs to someone else
 // refuses identically to an id that was invented.
 function planScopeWhere(user: SessionUser): Prisma.PlanEntryWhereInput {
-  return leadScopeWhere(user);
+  return planEntryScopeWhere(user);
 }
 
 // COMPOSE WITH AND, NEVER WITH A SPREAD. `{ ...scope, OR: [...] }` and `{ ...scope, AND: [...] }`

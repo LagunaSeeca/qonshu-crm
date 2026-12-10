@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { testPrisma, resetDb } from "@/test/db";
 import { makeTeamWithUsers, makeUser, su, confirmedPartnerLink } from "@/test/fixtures";
 import type { SessionUser } from "@/lib/auth/guards";
-import type { PartnerListResponse } from "@/lib/partner-api/schema";
+import type { PartnerListResponse, PartnerObjectsResponse } from "@/lib/partner-api/schema";
 
 // POST /api/accounts/[id]/partner-link — the decision on a pending partner link.
 //
@@ -16,15 +16,33 @@ vi.mock("@/db/client", () => ({ prisma: testPrisma }));
 let mockUser: SessionUser | null = null;
 vi.mock("@/lib/auth/session", () => ({ getSessionUser: async () => mockUser }));
 
-vi.mock("@/lib/partner-api/client", () => ({ fetchPartners: vi.fn() }));
+// `after` only works inside a real Next request. Collected here, and run by the tests that care.
+const afterCallbacks: (() => Promise<void>)[] = [];
+vi.mock("next/server", async (original) => ({
+  ...(await original<typeof import("next/server")>()),
+  after: (fn: () => Promise<void>) => void afterCallbacks.push(fn),
+}));
 
-import { fetchPartners } from "@/lib/partner-api/client";
+vi.mock("@/lib/partner-api/client", () => ({ fetchPartners: vi.fn(), fetchPartnerObjects: vi.fn() }));
+
+import { fetchPartners, fetchPartnerObjects } from "@/lib/partner-api/client";
 import { createAccount } from "@/lib/tenant/accounts";
 import { POST } from "./route";
 
 function list(...names: string[]): PartnerListResponse {
   return { partners: names.map((name) => ({ name, type: "RESIDENTIAL" as const })) };
 }
+
+// A complex with `apartments` apartments in one block.
+const complex = (apartments: number): PartnerObjectsResponse => ({
+  partner: "Komplex B", complex_type: "RESIDENTIAL",
+  buildings: [{
+    id: 1, name: "A", parkings: [], properties: [], offices: [],
+    blocks: [{ id: 1, name: "1", apartments: Array.from({ length: apartments }, (_, id) => ({
+      id, apartment_number: String(id), owner_id: null, owner_name: null, owner_mobile: null, debt: 0, balance: 0, net: 0,
+    })) }],
+  }],
+});
 
 function req(id: string, action: unknown) {
   return new NextRequest(`http://localhost/api/accounts/${id}/partner-link`, {
@@ -45,6 +63,8 @@ describe("POST /api/accounts/[id]/partner-link", () => {
     process.env.PARTNER_API_KEY = "sk_live_decide";
     vi.mocked(fetchPartners).mockReset();
     vi.mocked(fetchPartners).mockResolvedValue(list("Komplex B"));
+    vi.mocked(fetchPartnerObjects).mockReset();
+    afterCallbacks.length = 0;
     mockUser = null;
   });
   afterEach(() => {
@@ -168,6 +188,41 @@ describe("POST /api/accounts/[id]/partner-link", () => {
     expect((await res.json()).error).toBe("partner_api_unavailable");
     expect((await testPrisma.account.findUniqueOrThrow({ where: { id: acc.id } })).partnerLinkConfirmedAt)
       .toBeNull();
+  });
+
+  it("confirming counts the building's apartments straight after the response", async () => {
+    const t = await makeTeamWithUsers();
+    const acc = await createAccount(testPrisma, t.suMember, { name: "Komplex B" });
+    vi.mocked(fetchPartnerObjects).mockResolvedValue(complex(3));
+    mockUser = t.suAdmin;
+
+    expect((await call(acc.id, "confirm")).status).toBe(200);
+    expect(fetchPartnerObjects).not.toHaveBeenCalled();
+    await Promise.all(afterCallbacks.map((fn) => fn()));
+    expect((await testPrisma.account.findUniqueOrThrow({ where: { id: acc.id } })).unitCount).toBe(3);
+  });
+
+  it("a failing count leaves the approval in place", async () => {
+    const t = await makeTeamWithUsers();
+    const acc = await createAccount(testPrisma, t.suMember, { name: "Komplex B" });
+    vi.mocked(fetchPartnerObjects).mockRejectedValue(new Error("boom"));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    mockUser = t.suAdmin;
+
+    expect((await call(acc.id, "confirm")).status).toBe(200);
+    await expect(Promise.all(afterCallbacks.map((fn) => fn()))).resolves.toHaveLength(1);
+    const row = await testPrisma.account.findUniqueOrThrow({ where: { id: acc.id } });
+    expect(row.partnerLinkConfirmedAt).not.toBeNull();
+    expect(row.unitCount).toBeNull();
+    vi.restoreAllMocks();
+  });
+
+  it("rejecting counts nothing", async () => {
+    const t = await makeTeamWithUsers();
+    const acc = await createAccount(testPrisma, t.suMember, { name: "Komplex B" });
+    mockUser = t.suAdmin;
+    await call(acc.id, "reject");
+    expect(afterCallbacks).toHaveLength(0);
   });
 
   it("reject answers 200 with the link cleared", async () => {

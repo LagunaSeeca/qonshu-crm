@@ -4,6 +4,7 @@ import { prisma } from "@/db/client";
 import { listAccounts } from "@/lib/tenant/accounts";
 import { getReport } from "@/lib/tenant/reports";
 import { resolvePeriod } from "@/lib/reports/period";
+import { getT } from "@/lib/i18n/server";
 import { PageHeader } from "@/components/PageHeader";
 import { ReportView } from "./ReportView";
 
@@ -11,6 +12,7 @@ export default async function ReportsPage() {
   const user = await getSessionUser();
   if (!user) redirect("/login");
 
+  const t = await getT();
   const period = resolvePeriod({ type: "MONTH" });
 
   const [accounts, report] = await Promise.all([
@@ -21,8 +23,8 @@ export default async function ReportsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Reports"
-        subtitle="Company-wide or per-building performance, with CSV export"
+        title={t("Reports")}
+        subtitle={t("Company-wide or per-building performance, with CSV export")}
       />
 
       <ReportView

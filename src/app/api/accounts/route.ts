@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/db/client";
 import { getSessionUser } from "@/lib/auth/session";
 import { assertRole } from "@/lib/auth/guards";
-import { listAccounts, createAccountWithLogin, InvalidTrialError } from "@/lib/tenant/accounts";
+import { listAccountsForView, createAccountWithLogin, InvalidTrialError } from "@/lib/tenant/accounts";
 import { maskAccount } from "@/lib/tenant/account-dto";
 import { errorResponse, UnauthorizedError } from "@/lib/http";
 
@@ -11,7 +11,7 @@ export async function GET(req: NextRequest) {
   try {
     const user = await getSessionUser(); if (!user) throw new UnauthorizedError();
     const sp = req.nextUrl.searchParams;
-    const accounts = await listAccounts(prisma, user, {
+    const accounts = await listAccountsForView(prisma, user, {
       status: (sp.get("status") as "DEMO"|"ACTIVE"|"AT_RISK"|"CHURNED"|null) ?? undefined,
       accountManagerId: sp.get("accountManagerId") ?? undefined, q: sp.get("q") ?? undefined,
     });
@@ -50,7 +50,7 @@ const Create = z.object({ name: z.string().min(1), website: z.string().optional(
 export async function POST(req: NextRequest) {
   try {
     const user = await getSessionUser(); if (!user) throw new UnauthorizedError();
-    assertRole(user, ["COMPANY_ADMIN", "MEMBER"]);
+    assertRole(user, ["COMPANY_ADMIN", "MEMBER", "SUPPORT"]);
     const d = Create.parse(await req.json());
     const { account, partnerUser } = await createAccountWithLogin(prisma, user, {
       ...d, primaryContactEmail: d.primaryContactEmail || undefined,

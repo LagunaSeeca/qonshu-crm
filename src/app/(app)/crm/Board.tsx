@@ -22,6 +22,10 @@ import {
   AlertTriangle, User as UserIcon, Lock, Contact,
 } from "lucide-react";
 import { fmtBaku } from "@/lib/baku-time";
+import { useT } from "@/lib/i18n/client";
+import { createTranslator, type Locale, type Translator } from "@/lib/i18n/core";
+import { serverText, stageName } from "@/lib/i18n/server-text";
+import { LeadPeople } from "./LeadPeople";
 import {
   moveFailureMessage,
   moveSuccessMessage,
@@ -57,6 +61,8 @@ type Lead = {
   priority?: string;
   phone?: string | null;
   ownerName?: string;
+  /** Everyone else on the lead. The owner is never in it. */
+  assignees?: { id: string; name: string }[];
   lastActivityAt?: string | null;
   nextDate?: string | null;
   // WHOSE lead this is. The CRM read is company-wide now, so a board carries other people's
@@ -77,30 +83,28 @@ type Lead = {
 
 // "CALL" -> "Call". Unknown or missing kinds fall back to "Next", which is what the card said
 // before the kind was available.
-const KIND_LABELS: Record<string, string> = Object.fromEntries(
-  NEXT_ACTIVITY_KINDS.map((k) => [k.kind, k.label]),
-);
-function nextStepLabel(kind?: string | null): string {
-  return (kind && KIND_LABELS[kind]) || "Next";
+const KIND_LABELS = Object.fromEntries(NEXT_ACTIVITY_KINDS.map((k) => [k.kind, k.label])) as Record<string, (typeof NEXT_ACTIVITY_KINDS)[number]["label"]>;
+function nextStepLabel(kind: string | null | undefined, t: Translator): string {
+  return t((kind && KIND_LABELS[kind]) || "Next");
 }
 
 // Baku-local "01 Dec 2026".
 //
 // This used to pass `timeZone: "UTC"`, a deliberate pin to the wrong zone: Baku is four hours
 // ahead, so between 00:00 and 04:00 Baku every date on the board rendered as the day before.
-function fmtDate(iso?: string | null): string | null {
+function fmtDate(iso: string | null | undefined, locale: Locale): string | null {
   if (!iso) return null;
-  return fmtBaku(iso, "date");
+  return fmtBaku(iso, "date", locale);
 }
 
-function priorityBadge(priority?: string) {
+function priorityBadge(priority: string | undefined, t: Translator) {
   switch (priority) {
     case "HIGH":
-      return <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 text-[11px] font-medium">HIGH</Badge>;
+      return <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 text-[11px] font-medium">{t.dyn("HIGH")}</Badge>;
     case "LOW":
-      return <Badge variant="outline" className="text-slate-600 border-slate-300 bg-slate-50 dark:text-slate-400 dark:border-slate-600 dark:bg-slate-900 text-[11px] font-medium">LOW</Badge>;
+      return <Badge variant="outline" className="text-slate-600 border-slate-300 bg-slate-50 dark:text-slate-400 dark:border-slate-600 dark:bg-slate-900 text-[11px] font-medium">{t.dyn("LOW")}</Badge>;
     default:
-      return <Badge variant="outline" className="text-sky-700 border-sky-300 bg-sky-50 dark:text-sky-400 dark:border-sky-700 dark:bg-sky-950 text-[11px] font-medium">MEDIUM</Badge>;
+      return <Badge variant="outline" className="text-sky-700 border-sky-300 bg-sky-50 dark:text-sky-400 dark:border-sky-700 dark:bg-sky-950 text-[11px] font-medium">{t.dyn("MEDIUM")}</Badge>;
   }
 }
 
@@ -114,25 +118,26 @@ const OVERDUE_CLASSES = "text-amber-700 dark:text-amber-400";
 // error, so it gets no alert colour — otherwise a fresh board would be a wall of amber and the
 // colour would stop meaning anything.
 function NextStep({ lead }: { lead: Lead }) {
+  const t = useT();
   const overdue = (lead.overdueTasks ?? 0) > 0;
   if (!lead.nextActivityAt) {
     return (
-      <span className="inline-flex items-center gap-1 text-muted-foreground" title="No next activity scheduled">
+      <span className="inline-flex items-center gap-1 text-muted-foreground" title={t("No next activity scheduled")}>
         <CircleDashed className="size-3 shrink-0" />
-        No next step
+        {t("No next step")}
       </span>
     );
   }
-  const label = nextStepLabel(lead.nextActivityKind);
+  const label = nextStepLabel(lead.nextActivityKind, t);
   return (
     <span
       className={cn("inline-flex items-center gap-1", overdue ? OVERDUE_CLASSES : "text-foreground/80")}
-      title={overdue ? `${label} is overdue` : `Next activity: ${label}`}
+      title={overdue ? t("{kind} is overdue", { kind: label }) : t("Next activity: {kind}", { kind: label })}
     >
       <CalendarClock className="size-3 shrink-0" />
       {/* The WORD "overdue" still ships with the amber: colour is never the only signal. */}
-      {overdue ? `${label} overdue · ` : `${label} · `}
-      {fmtBaku(lead.nextActivityAt, "dateTime")}
+      {overdue ? `${t("{kind} overdue", { kind: label })} · ` : `${label} · `}
+      {fmtBaku(lead.nextActivityAt, "dateTime", t.locale)}
     </span>
   );
 }
@@ -147,6 +152,7 @@ type CardBodyProps = {
 // Just the card. Deliberately knows nothing about dragging, so the owned and read-only wrappers
 // below cannot drift into looking different for any reason other than the lock itself.
 function LeadCardBody({ lead, ghost, missing }: CardBodyProps) {
+  const t = useT();
   const readOnly = lead.canEdit === false;
   return (
     <Card
@@ -183,9 +189,9 @@ function LeadCardBody({ lead, ghost, missing }: CardBodyProps) {
           <MissingContactBadge fields={missing} />
         </div>
         <div className="flex items-center justify-between gap-2">
-          {priorityBadge(lead.priority)}
+          {priorityBadge(lead.priority, t)}
           {lead.ownerName && lead.ownerName !== "—" && (
-            <span className="text-[11px] text-muted-foreground truncate max-w-[55%] text-right">{lead.ownerName}</span>
+            <span className="text-[11px] text-muted-foreground max-w-[55%] text-right"><LeadPeople ownerName={lead.ownerName} assignees={lead.assignees} /></span>
           )}
         </div>
         {/* Footer: what already happened, and what happens next. The next step is always
@@ -193,17 +199,17 @@ function LeadCardBody({ lead, ghost, missing }: CardBodyProps) {
             exactly on the leads that need attention. */}
         <div className="flex items-center gap-x-3 gap-y-1 flex-wrap mt-2 pt-2 border-t border-border/60 text-[11px] text-muted-foreground">
           {lead.lastActivityAt && (
-            <span className="inline-flex items-center gap-1" title="Last activity">
+            <span className="inline-flex items-center gap-1" title={t("Last activity")}>
               <Clock className="size-3 shrink-0" />
-              {fmtDate(lead.lastActivityAt)}
+              {fmtDate(lead.lastActivityAt, t.locale)}
             </span>
           )}
           <NextStep lead={lead} />
           {/* The expected CLOSE date, which is a different thing from the next activity — kept,
               and now prefixed, because side by side the two were indistinguishable. */}
           {lead.nextDate && (
-            <span className="inline-flex items-center gap-1" title="Expected close date">
-              Close {fmtDate(lead.nextDate)}
+            <span className="inline-flex items-center gap-1" title={t("Expected close date")}>
+              {t("Close {date}", { date: fmtDate(lead.nextDate, t.locale) ?? "" })}
             </span>
           )}
         </div>
@@ -217,8 +223,8 @@ function LeadCardBody({ lead, ghost, missing }: CardBodyProps) {
             >
               <Lock className="size-3 shrink-0" aria-hidden />
               <span className="truncate">
-                Owned by {lead.ownerName ?? "—"}
-                {lead.teamName ? ` · Team ${lead.teamName}` : ""}
+                {t("Owned by {name}", { name: lead.ownerName ?? "—" })}
+                {lead.teamName ? ` · ${t("Team {name}", { name: lead.teamName })}` : ""}
               </span>
             </Badge>
           </div>
@@ -274,6 +280,7 @@ function Column({
   /** The lead being previewed into this column by an unconfirmed move, if any. */
   ghostLeadId?: string | null;
 }) {
+  const t = useT();
   const { setNodeRef, isOver } = useDroppable({ id: stage.id });
   // Server-computed per lead, so summing here stays hydration-safe.
   const overdue = leads.reduce((n, l) => n + (l.overdueTasks ?? 0), 0);
@@ -286,14 +293,14 @@ function Column({
       <div className="p-3 border-b border-border">
         <div className="flex items-center justify-between gap-2">
           <span className="font-semibold text-sm text-foreground inline-flex items-center gap-1.5 min-w-0">
-            <span className="truncate">{stage.name}</span>
+            <span className="truncate">{stageName(t, stage.name)}</span>
             {/* Says WHY a drop here might be refused, before it is. */}
             {demandsContact && (
               <span
                 className="shrink-0"
-                title="Needs contact details: a lead cannot move here without a contact name and phone number."
+                title={t("Needs contact details: a lead cannot move here without a contact name and phone number.")}
               >
-                <Contact className="size-3.5 text-muted-foreground" aria-label="Needs contact details" />
+                <Contact className="size-3.5 text-muted-foreground" aria-label={t("Needs contact details")} />
               </span>
             )}
           </span>
@@ -301,10 +308,10 @@ function Column({
             {overdue > 0 && (
               <span
                 className={cn("inline-flex items-center gap-0.5 text-xs tabular-nums font-medium", OVERDUE_CLASSES)}
-                title={`${overdue} overdue`}
+                title={t("{count} overdue", { count: overdue })}
                 // title is not reliably announced on a <span>, and the bare number next to the
                 // lead count would be meaningless without it.
-                aria-label={`${overdue} overdue`}
+                aria-label={t("{count} overdue", { count: overdue })}
               >
                 <AlertTriangle className="size-3 shrink-0" aria-hidden />
                 {overdue}
@@ -326,7 +333,7 @@ function Column({
             : <DraggableLeadCard key={l.id} {...props} />;
         })}
         {leads.length === 0 && (
-          <p className="text-xs text-muted-foreground text-center py-4">No leads yet</p>
+          <p className="text-xs text-muted-foreground text-center py-4">{t("No leads yet")}</p>
         )}
       </div>
     </div>
@@ -344,17 +351,18 @@ export function moveResultToast(
   targetStage: Pick<Stage, "type"> | undefined,
   autoConverted: boolean,
   reason?: string,
+  t: Translator = createTranslator("en"),
 ): { variant: "success" | "warning"; message: string } | null {
   if (targetStage?.type !== "WON") return null;
-  if (autoConverted) return { variant: "success", message: "Lead marked Won — building created." };
+  if (autoConverted) return { variant: "success", message: t("Lead marked Won — building created.") };
   // `building_claimed`: the building is already held by someone else, so retrying as-is will fail
   // too — point at fixing the building name first. Anything else is a generic failure.
   return {
     variant: "warning",
     message:
       reason === "building_claimed"
-        ? 'Lead marked Won, but no building was created: another salesperson already has it. Fix the building name, then use "Convert to building".'
-        : 'Lead marked Won, but the building could not be created automatically. Use "Convert to building" to retry.',
+        ? t("Lead marked Won, but no building was created: another salesperson already has it. Fix the building name, then use \"Convert to building\".")
+        : t("Lead marked Won, but the building could not be created automatically. Use \"Convert to building\" to retry."),
   };
 }
 
@@ -382,6 +390,7 @@ export function Board({
   stages, leads, isAdmin, stagesHref = "/crm/stages", searchQuery,
   teamSwitcher, mineChip, note,
 }: BoardProps) {
+  const t = useT();
   const router = useRouter();
   const [search, setSearch] = React.useState(searchQuery ?? "");
   // Require ~8px of pointer movement before a drag activates, so a plain click on a
@@ -452,22 +461,22 @@ export function Board({
       // 400 contact_required: the client's `requiresContact` was stale (an admin ticked the box
       // while this board was open). Re-routed into the contact dialog rather than reported as a
       // failure, because it names something the user can fix in two fields.
-      const contact = parseContactRefusal(res.status, body);
+      const contact = parseContactRefusal(res.status, body, t);
       if (contact) return { message: contact.message, contactFields: contact.fields };
       // One specific message per status. 409 building_claimed and a 400 rule text come from the
       // server (only it knows who holds the building / which rule), so they are used verbatim.
-      return { message: moveFailureMessage(res.status, body?.message) };
+      return { message: moveFailureMessage(res.status, body?.message, t) };
     }
     // Body is `{ lead, autoConverted }` — see moveResultToast above for why this matters for
     // Won moves specifically.
     const { autoConverted, reason } = (await res.json()) as { autoConverted: boolean; reason?: string };
     const targetStage = stages.find((s) => s.id === toStageId);
-    const outcome = moveResultToast(targetStage, autoConverted, reason);
+    const outcome = moveResultToast(targetStage, autoConverted, reason, t);
     if (outcome?.variant === "success") toast.success(outcome.message);
     else if (outcome?.variant === "warning") toast.warning(outcome.message);
     // moveResultToast stays silent for every non-Won move; an OPEN move now has something worth
     // confirming, namely what got scheduled.
-    else if (nextActivity && targetStage) toast.success(moveSuccessMessage(targetStage.name, nextActivity));
+    else if (nextActivity && targetStage) toast.success(moveSuccessMessage(stageName(t, targetStage.name), nextActivity, t));
     return null;
   }
 
@@ -533,7 +542,7 @@ export function Board({
     if (!res.ok) {
       const body = (await res.json().catch(() => ({}))) as { message?: string };
       // Inline, with the typed values still on screen. The lead has NOT moved.
-      setContactGate({ ...contactGate, error: body?.message || "Couldn't save the contact details. Please try again.", fields: [] });
+      setContactGate({ ...contactGate, error: serverText(t, body?.message, t("Couldn't save the contact details. Please try again.")), fields: [] });
       return;
     }
     setContactPatch((prev) => ({ ...prev, [leadId]: { contactName: contact.contactName, phone: contact.phone } }));
@@ -597,14 +606,14 @@ export function Board({
         <div className="flex items-center rounded-md border border-border bg-background overflow-hidden">
           <span className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground">
             <LayoutGrid className="h-3.5 w-3.5" />
-            Board
+            {t("Board")}
           </span>
           <Link
             href="/crm/list"
             className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors duration-150"
           >
             <List className="h-3.5 w-3.5" />
-            List
+            {t("List")}
           </Link>
         </div>
 
@@ -614,8 +623,8 @@ export function Board({
         {/* Search */}
         <div className="flex-1 max-w-xs">
           <Input
-            aria-label="Search leads"
-            placeholder="Search leads..."
+            aria-label={t("Search leads")}
+            placeholder={t("Search leads...")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="h-8 text-sm"
@@ -629,7 +638,7 @@ export function Board({
               className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "text-muted-foreground")}
             >
               <Settings2 className="h-4 w-4 mr-1.5" />
-              Stages
+              {t("Stages")}
             </Link>
           )}
           <Link
@@ -637,7 +646,7 @@ export function Board({
             className={cn(buttonVariants({ size: "sm" }))}
           >
             <Plus className="h-4 w-4 mr-1.5" />
-            New Lead
+            {t("New Lead")}
           </Link>
         </div>
       </div>
@@ -657,10 +666,10 @@ export function Board({
           ))}
           {stages.length === 0 && (
             <div className="flex-1 flex flex-col items-center justify-center py-16 text-center">
-              <p className="text-muted-foreground text-sm mb-3">No stages configured yet.</p>
+              <p className="text-muted-foreground text-sm mb-3">{t("No stages configured yet.")}</p>
               {isAdmin && (
                 <Link href={stagesHref} className={cn(buttonVariants({ variant: "outline", size: "sm" }))}>
-                  Configure stages
+                  {t("Configure stages")}
                 </Link>
               )}
             </div>
@@ -673,7 +682,7 @@ export function Board({
       {contactGate && (
         <ContactDialog
           open
-          stageName={contactGate.stage.name}
+          stageName={stageName(t, contactGate.stage.name)}
           lead={gateLead ?? {}}
           submitting={savingContact}
           error={contactGate.error}
@@ -693,7 +702,7 @@ export function Board({
       {wonAsk && !contactGate && (
         <WonDetailsDialog
           open
-          stageName={wonAsk.stage.name}
+          stageName={stageName(t, wonAsk.stage.name)}
           onCancel={() => setWonAsk(null)}
           onConfirm={handleConfirmWon}
         />
@@ -702,7 +711,7 @@ export function Board({
       {pendingMove && !contactGate && (
         <NextActivityDialog
           open
-          stageName={pendingMove.stage.name}
+          stageName={stageName(t, pendingMove.stage.name)}
           stageType={pendingMove.stage.type === "WON" || pendingMove.stage.type === "LOST" ? pendingMove.stage.type : "OPEN"}
           submitting={submitting}
           error={moveError}

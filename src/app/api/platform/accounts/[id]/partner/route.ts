@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/db/client";
 import { getSessionUser } from "@/lib/auth/session";
@@ -10,6 +10,7 @@ import {
   PartnerNameHeldError,
   PartnerListUnavailableError,
 } from "@/lib/platform/account-partners";
+import { syncAccountUnitCount } from "@/lib/tenant/unit-counts";
 import { errorResponse, UnauthorizedError } from "@/lib/http";
 
 // DIRECT assignment of an account's external partner link, off the live complex list.
@@ -39,6 +40,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     assertRole(user, ["SUPER_ADMIN"]);
     const { externalPartnerKey } = Body.parse(await req.json());
     const account = await setAccountPartner(prisma, user, (await params).id, externalPartnerKey);
+    // A direct assignment is an approval too: same first count as POST /api/accounts/[id]/partner-link.
+    if (account.externalPartnerKey !== null) after(() => syncAccountUnitCount(prisma, account.id));
     return NextResponse.json({
       id: account.id, name: account.name, externalPartnerKey: account.externalPartnerKey,
     });

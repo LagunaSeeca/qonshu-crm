@@ -7,16 +7,19 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey, Translator } from "@/lib/i18n/core";
 
 export type AssignedStaff = { userId: string; name: string; role: string };
 export type AssignmentCandidate = { id: string; name: string; role: string };
 
-const ROLE_LABELS: Record<string, string> = {
+const ROLE_LABELS: Record<string, MessageKey> = {
   ONBOARDING: "Onboarding",
   MEMBER: "Sales member",
   COMPANY_ADMIN: "Team admin",
+  SUPPORT: "Support",
 };
-const roleLabel = (r: string) => ROLE_LABELS[r] ?? r;
+const roleLabel = (t: Translator, r: string) => (ROLE_LABELS[r] ? t(ROLE_LABELS[r]) : r);
 
 // Each row here is an AUTHORIZATION GRANT (see account-assignments.ts), not a tag: adding a person
 // lets them see this building, its residents and its tasks; removing one takes that access away.
@@ -33,6 +36,7 @@ export function Assignments({
   assignees: AssignedStaff[];
   candidates?: AssignmentCandidate[];
 }) {
+  const t = useT();
   const router = useRouter();
   const [pick, setPick] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -40,16 +44,16 @@ export function Assignments({
   const [removingId, setRemovingId] = useState<string | null>(null);
 
   const items: Record<string, string> = {};
-  for (const c of candidates ?? []) items[c.id] = `${c.name} · ${roleLabel(c.role)}`;
+  for (const c of candidates ?? []) items[c.id] = `${c.name} · ${roleLabel(t, c.role)}`;
 
   function failure(status: number, verb: "grant" | "remove") {
-    if (status === 403) return `You do not have permission to ${verb} access to this building.`;
+    if (status === 403) return verb === "grant" ? t("You do not have permission to grant access to this building.") : t("You do not have permission to remove access to this building.");
     if (status === 404) {
       return verb === "grant"
-        ? "That person or this building could not be found. The list may be out of date, so it has been refreshed."
-        : "That assignment no longer exists. It may already have been removed.";
+        ? t("That person or this building could not be found. The list may be out of date, so it has been refreshed.")
+        : t("That assignment no longer exists. It may already have been removed.");
     }
-    return verb === "grant" ? "Failed to grant access." : "Failed to remove access.";
+    return verb === "grant" ? t("Failed to grant access.") : t("Failed to remove access.");
   }
 
   async function add() {
@@ -62,14 +66,14 @@ export function Assignments({
         body: JSON.stringify({ userId: pick }),
       });
       if (res.ok) {
-        toast.success("Assigned. They can now see this building.");
+        toast.success(t("Assigned. They can now see this building."));
         setPick(null);
       } else {
         toast.error(failure(res.status, "grant"));
       }
       if (res.ok || res.status === 404) router.refresh();
     } catch {
-      toast.error("Failed to grant access.");
+      toast.error(t("Failed to grant access."));
     } finally {
       setAdding(false);
     }
@@ -80,13 +84,13 @@ export function Assignments({
     try {
       const res = await fetch(`/api/accounts/${accountId}/assignments/${userId}`, { method: "DELETE" });
       if (res.ok) {
-        toast.success("Removed. They can no longer see this building through this assignment.");
+        toast.success(t("Removed. They can no longer see this building through this assignment."));
       } else {
         toast.error(failure(res.status, "remove"));
       }
       if (res.ok || res.status === 404) router.refresh();
     } catch {
-      toast.error("Failed to remove access.");
+      toast.error(t("Failed to remove access."));
     } finally {
       setRemovingId(null);
       setConfirmId(null);
@@ -98,13 +102,13 @@ export function Assignments({
       <CardHeader className="border-b border-border pb-4">
         <CardTitle className="text-base font-semibold flex items-center gap-2">
           <Users className="size-4 text-muted-foreground" aria-hidden="true" />
-          Assigned staff
+          {t("Assigned staff")}
         </CardTitle>
       </CardHeader>
       <CardContent className="pt-4 space-y-4">
         {assignees.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            Nobody is assigned to this building.
+            {t("Nobody is assigned to this building.")}
           </p>
         ) : (
           <ul className="divide-y divide-border">
@@ -112,25 +116,25 @@ export function Assignments({
               <li key={a.userId} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="truncate text-sm font-medium text-foreground">{a.name}</span>
-                  <Badge variant="outline" className="text-xs shrink-0">{roleLabel(a.role)}</Badge>
+                  <Badge variant="outline" className="text-xs shrink-0">{roleLabel(t, a.role)}</Badge>
                 </div>
                 {candidates !== undefined &&
                   (confirmId === a.userId ? (
                     <div className="flex shrink-0 items-center gap-2">
-                      <span className="text-xs text-muted-foreground">Revoke access?</span>
+                      <span className="text-xs text-muted-foreground">{t("Revoke access?")}</span>
                       <Button
                         type="button"
                         size="sm"
                         variant="destructive"
                         disabled={removingId === a.userId}
                         onClick={() => void remove(a.userId)}
-                        aria-label={`Confirm removing ${a.name}`}
+                        aria-label={t("Confirm removing {name}", { name: a.name })}
                       >
                         {removingId === a.userId && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                        Confirm
+                        {t("Confirm")}
                       </Button>
                       <Button type="button" size="sm" variant="ghost" disabled={removingId === a.userId} onClick={() => setConfirmId(null)}>
-                        Cancel
+                        {t("Cancel")}
                       </Button>
                     </div>
                   ) : (
@@ -140,9 +144,9 @@ export function Assignments({
                       variant="ghost"
                       className="shrink-0"
                       onClick={() => setConfirmId(a.userId)}
-                      aria-label={`Remove ${a.name}`}
+                      aria-label={t("Remove {name}", { name: a.name })}
                     >
-                      Remove
+                      {t("Remove")}
                     </Button>
                   ))}
               </li>
@@ -153,16 +157,16 @@ export function Assignments({
         {candidates !== undefined && (
           <div className="space-y-2 border-t border-border pt-4">
             {candidates.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No one else is available to assign to this building.</p>
+              <p className="text-xs text-muted-foreground">{t("No one else is available to assign to this building.")}</p>
             ) : (
               <>
                 <p className="text-xs text-muted-foreground">
-                  Adding a person grants them access to this building, its residents and its tasks.
+                  {t("Adding a person grants them access to this building, its residents and its tasks.")}
                 </p>
                 <div className="flex items-center gap-2">
                   <Select items={items} value={pick} onValueChange={(v) => { if (v) setPick(v); }}>
-                    <SelectTrigger size="sm" className="w-56" aria-label="Person to assign">
-                      <SelectValue placeholder="Select a person…" />
+                    <SelectTrigger size="sm" className="w-56" aria-label={t("Person to assign")}>
+                      <SelectValue placeholder={t("Select a person…")} />
                     </SelectTrigger>
                     <SelectContent>
                       {candidates.map((c) => (
@@ -172,7 +176,7 @@ export function Assignments({
                   </Select>
                   <Button type="button" size="sm" disabled={!pick || adding} onClick={() => void add()}>
                     {adding && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                    Grant access
+                    {t("Grant access")}
                   </Button>
                 </div>
               </>

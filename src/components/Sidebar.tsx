@@ -21,8 +21,10 @@ import {
 import { isAdmin, can } from "@/lib/auth/guards";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/core";
 
-const NAV = [
+const NAV: { href: string; label: MessageKey; icon: typeof Users }[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/work", label: "My Work", icon: ListTodo },
   { href: "/crm", label: "Sales CRM", icon: Briefcase },
@@ -48,6 +50,10 @@ const PARTNER_NAV_HREFS = new Set(["/analytics", "/settlements", "/service-fees"
 // bounces is a nav item that silently teleports people to /onboarding.
 const ONBOARDING_NAV_HREFS = new Set(["/onboarding", "/accounts"]);
 
+// Support staff: live buildings, their checklists and usage figures. In step with
+// SUPPORT_ALLOWED_PREFIXES in (app)/_lib/route-gates.ts, for the reason above.
+const SUPPORT_NAV_HREFS = new Set(["/accounts", "/onboarding", "/analytics"]);
+
 interface SidebarProps {
   role: Role;
   companyName?: string | null;
@@ -58,6 +64,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({ role, companyName, teamName, onNavigate }: SidebarProps) {
+  const t = useT();
   const pathname = usePathname();
   // Built from the real role helper so the nav can never disagree with the server guards.
   const navUser = { id: "", companyId: null, teamId: null, role };
@@ -66,7 +73,9 @@ export function Sidebar({ role, companyName, teamName, onNavigate }: SidebarProp
       ? NAV.filter((item) => PARTNER_NAV_HREFS.has(item.href))
       : role === "ONBOARDING"
         ? NAV.filter((item) => ONBOARDING_NAV_HREFS.has(item.href))
-        : NAV;
+        : role === "SUPPORT"
+          ? NAV.filter((item) => SUPPORT_NAV_HREFS.has(item.href))
+          : NAV;
   // /settlements refuses callers without view_settlements (a MEMBER), so don't offer a dead link.
   const canSettle = can(navUser, "view_settlements");
   // Same rule for the onboarding queue: the page itself redirects callers without the capability,
@@ -89,14 +98,14 @@ export function Sidebar({ role, companyName, teamName, onNavigate }: SidebarProp
   // the pending links their own team staked (src/lib/tenant/partner-link-approval.ts), which is
   // why Partner links is no longer owner-only here. Only the owner manages teams, and only the
   // owner sees the direct-assign card on that page (the page itself decides that, not the nav).
-  const adminNav = [
+  const adminNav: { href: string; label: MessageKey; icon: typeof Users }[] = [
     ...(isAdmin(navUser)
       ? [
-          { href: "/users", label: "Users", icon: Users },
-          { href: "/partner-links", label: "Partner links", icon: Link2 },
+          { href: "/users", label: "Users" as const, icon: Users },
+          { href: "/partner-links", label: "Partner links" as const, icon: Link2 },
         ]
       : []),
-    ...(role === "SUPER_ADMIN" ? [{ href: "/teams", label: "Teams", icon: UsersRound }] : []),
+    ...(role === "SUPER_ADMIN" ? [{ href: "/teams", label: "Teams" as const, icon: UsersRound }] : []),
   ];
 
   function isActive(href: string) {
@@ -110,7 +119,7 @@ export function Sidebar({ role, companyName, teamName, onNavigate }: SidebarProp
   return (
     <nav
       className="flex flex-col w-60 h-full border-r border-border bg-card shrink-0"
-      aria-label="Main navigation"
+      aria-label={t("Main navigation")}
     >
       {/* Brand wordmark */}
       <div className="h-14 flex items-center px-5 border-b border-border">
@@ -141,7 +150,7 @@ export function Sidebar({ role, companyName, teamName, onNavigate }: SidebarProp
               )}
               aria-hidden="true"
             />
-            {label}
+            {t(label)}
           </Link>
         ))}
 
@@ -162,7 +171,7 @@ export function Sidebar({ role, companyName, teamName, onNavigate }: SidebarProp
               className={cn("shrink-0", isActive(href) ? "text-accent" : "text-muted-foreground")}
               aria-hidden="true"
             />
-            {label}
+            {t(label)}
           </Link>
         ))}
       </div>
@@ -181,14 +190,16 @@ export function Sidebar({ role, companyName, teamName, onNavigate }: SidebarProp
               className="text-[10px] px-1.5 py-0 font-medium shrink-0"
             >
               {role === "SUPER_ADMIN"
-                ? "Super Admin"
+                ? t("Super Admin")
                 : role === "COMPANY_ADMIN"
-                  ? "Team Admin"
+                  ? t("Team Admin")
                   : role === "PARTNER_VIEWER"
-                    ? "Partner"
+                    ? t("Partner")
                     : role === "ONBOARDING"
-                      ? "Onboarding"
-                      : "Member"}
+                      ? t("Onboarding")
+                      : role === "SUPPORT"
+                        ? t("Support")
+                        : t("Member")}
             </Badge>
           </div>
         </div>

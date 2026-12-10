@@ -3,6 +3,8 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/core";
 import { resolvePeriodPreset } from "@/lib/period-presets";
 import type { PeriodKey } from "@/lib/reports/period";
 
@@ -10,15 +12,18 @@ import type { PeriodKey } from "@/lib/reports/period";
 // the server's own keys (src/lib/reports/period.ts), all Baku-time; the From/To pair is a CUSTOM range whose `to` is
 // INCLUSIVE as typed. Views own the state and the fetch; this only renders it.
 
-export const PERIODS: { key: Exclude<PeriodKey, "CUSTOM">; label: string }[] = [
+export const PERIODS: { key: Exclude<PeriodKey, "CUSTOM">; label: MessageKey }[] = [
   { key: "TODAY", label: "Today" },
   { key: "WEEK", label: "This week" },
   { key: "MONTH", label: "This month" },
   { key: "YEAR", label: "This year" },
 ];
 
-/** Shown when the API answers 400 `invalid_range` (inverted or impossible dates). */
-export const INVALID_RANGE_MESSAGE =
+/**
+ * Shown when the API answers 400 `invalid_range` (inverted or impossible dates). A dictionary key:
+ * DateRangeError translates it, so callers may pass it on as it is.
+ */
+export const INVALID_RANGE_MESSAGE: MessageKey =
   "That date range isn't valid. Pick a From date on or before the To date. Showing the previous results.";
 
 const rangeErrorId = (idPrefix: string) => `${idPrefix}-range-error`;
@@ -37,11 +42,12 @@ export function DateRangeInputs({
   error?: string | null;
   onDate(which: "from" | "to", value: string): void;
 }) {
+  const t = useT();
   const errId = rangeErrorId(idPrefix);
   return (
-    <div role="group" aria-label="Custom date range" className="flex flex-wrap items-center gap-1.5">
+    <div role="group" aria-label={t("Custom date range")} className="flex flex-wrap items-center gap-1.5">
       <Label htmlFor={`${idPrefix}-from`} className="text-xs text-muted-foreground">
-        From
+        {t("From")}
       </Label>
       <Input
         id={`${idPrefix}-from`}
@@ -54,7 +60,7 @@ export function DateRangeInputs({
         className="h-7 w-36 text-xs"
       />
       <Label htmlFor={`${idPrefix}-to`} className="text-xs text-muted-foreground">
-        To
+        {t("To")}
       </Label>
       <Input
         id={`${idPrefix}-to`}
@@ -71,10 +77,11 @@ export function DateRangeInputs({
 }
 
 export function DateRangeError({ idPrefix, error }: { idPrefix: string; error?: string | null }) {
+  const t = useT();
   if (!error) return null;
   return (
     <p id={rangeErrorId(idPrefix)} role="alert" className="text-xs text-destructive">
-      {error}
+      {t.dyn(error)}
     </p>
   );
 }
@@ -143,10 +150,11 @@ export function PeriodControl({
   onPreset(p: Exclude<PeriodKey, "CUSTOM">): void;
   onDate(which: "from" | "to", value: string): void;
 }) {
+  const t = useT();
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div role="group" aria-label="Period" className="flex flex-wrap items-center gap-1">
+        <div role="group" aria-label={t("Period")} className="flex flex-wrap items-center gap-1">
           {PERIODS.map((p) => {
             const active = period === p.key;
             return (
@@ -159,7 +167,7 @@ export function PeriodControl({
                 disabled={loading}
                 onClick={() => onPreset(p.key)}
               >
-                {p.label}
+                {t(p.label)}
               </Button>
             );
           })}

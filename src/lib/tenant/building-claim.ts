@@ -217,16 +217,17 @@ export async function assertBuildingUnclaimed(tx: ClaimTx, args: ClaimArgs): Pro
 // account half is the live rule and this is the only place that expresses it.
 function claimMessage(holder: Holder, user: SessionUser, display: string, isSelf: boolean): string {
   // "A lead is readable by every CRM user" — so the link follows CRM READ ACCESS, not merely the
-  // record kind. The two roles leadReadScopeWhere refuses cannot open /crm at all, and neither can
-  // reach this function today (resolveAssignableOwner throws for both before any claim is read);
-  // naming them here is the fail-closed direction rather than a reachable branch.
+  // record kind. The roles leadReadScopeWhere refuses cannot open /crm at all. SUPPORT does reach
+  // this function, by naming or renaming a building somebody holds: it gets the holder's name, and a
+  // link only when the holder is a building, which it may open.
   const isLead =
-    holder.recordKind === "lead" && user.role !== "PARTNER_VIEWER" && user.role !== "ONBOARDING";
+    holder.recordKind === "lead" && user.role !== "PARTNER_VIEWER" && user.role !== "ONBOARDING"
+    && user.role !== "SUPPORT";
   const link = holder.recordKind === "lead" ? `/crm/${holder.recordId}` : `/accounts/${holder.recordId}`;
   if (isSelf) return `You already have this building — ${link}`;
   const base = `"${display}" is already registered to ${holder.holderName} (${holder.holderTeamName}). Ask your team admin to reassign it.`;
   const inScope =
-    user.role === "SUPER_ADMIN" || (isAdmin(user) && !!user.teamId && user.teamId === holder.holderTeamId);
+    user.role === "SUPER_ADMIN" || (user.role === "SUPPORT" && holder.recordKind === "account") || (isAdmin(user) && !!user.teamId && user.teamId === holder.holderTeamId);
   return isLead || inScope ? `${base} ${link}` : base;
 }
 

@@ -3,6 +3,7 @@
 import { usePathname, useRouter } from "next/navigation";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useT } from "@/lib/i18n/client";
 
 export const TEMPLATE_VALUE = "template";
 
@@ -17,16 +18,17 @@ type Props = {
 
 // SUPER_ADMIN's `?teamId=` switcher. The URL is the state, so server pages re-render for the new
 // team and the choice survives a refresh.
-export function TeamSwitcher({ teams, value, includeTemplate = false, label = "Team" }: Props) {
+export function TeamSwitcher({ teams, value, includeTemplate = false, label }: Props) {
+  const t = useT();
   const router = useRouter();
   const pathname = usePathname();
 
-  const items: Record<string, string> = Object.fromEntries(teams.map((t) => [t.id, t.name]));
-  if (includeTemplate) items[TEMPLATE_VALUE] = "Default template";
+  const items: Record<string, string> = Object.fromEntries(teams.map((tm) => [tm.id, tm.name]));
+  if (includeTemplate) items[TEMPLATE_VALUE] = t("Default template");
 
   return (
     <div className="flex items-center gap-2">
-      <Label htmlFor="team-switcher" className="text-sm text-muted-foreground">{label}</Label>
+      <Label htmlFor="team-switcher" className="text-sm text-muted-foreground">{label ?? t("Team")}</Label>
       <Select
         items={items}
         value={value}
@@ -35,12 +37,12 @@ export function TeamSwitcher({ teams, value, includeTemplate = false, label = "T
         }}
       >
         <SelectTrigger id="team-switcher" className="h-8 min-w-40 text-sm">
-          <SelectValue placeholder="Select team" />
+          <SelectValue placeholder={t("Select team")} />
         </SelectTrigger>
         <SelectContent>
-          {includeTemplate && <SelectItem value={TEMPLATE_VALUE}>Default template</SelectItem>}
-          {teams.map((t) => (
-            <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
+          {includeTemplate && <SelectItem value={TEMPLATE_VALUE}>{t("Default template")}</SelectItem>}
+          {teams.map((tm) => (
+            <SelectItem key={tm.id} value={tm.id}>{tm.name}</SelectItem>
           ))}
         </SelectContent>
       </Select>

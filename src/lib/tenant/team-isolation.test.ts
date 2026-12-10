@@ -630,7 +630,9 @@ describe("team isolation", () => {
       const w = await world();
       // A MEMBER has no view_settlements, so this is a role refusal before any scope check.
       expect(await outcome(() => getAccountSettlement(testPrisma, w.S.m1, w.accounts.m2.id))).toBe("Forbidden");
-      expect(await outcome(() => getAccountSettlement(testPrisma, w.S.adminB, w.accounts.m1.id))).toBe("NotFound");
+      expect(await outcome(() => getAccountSettlement(testPrisma, w.S.adminA, "no_such_account"))).toBe("NotFound");
+      // A team admin READS every team's buildings (accountReadScopeWhere); writes stay in their team.
+      expect(await outcome(() => getAccountSettlement(testPrisma, w.S.adminB, w.accounts.m1.id))).toBe("ok");
       expect(await outcome(() => getAccountSettlement(testPrisma, w.S.adminA, w.accounts.m1.id))).toBe("ok");
     });
   });

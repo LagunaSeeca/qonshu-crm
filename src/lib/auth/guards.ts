@@ -44,7 +44,13 @@ const MATRIX: Record<Action, readonly Role[]> = {
   // capability. A transfer row moves `remaining`/`owed` directly, i.e. what Qonshu owes a
   // partner, so write authority stays with the owner.
   write_settlements: ["SUPER_ADMIN"],
-  // EVERYONE EXCEPT ONBOARDING — and that is the whole reason this action exists.
+  // EVERYONE EXCEPT ONBOARDING AND SUPPORT — and that is the whole reason this action exists.
+  //
+  // SUPPORT IS ABSENT FROM EVERY MONEY ACTION IN THIS MATRIX (view_payment_detail, view_settlements,
+  // write_settlements, view_financials, view_money_analytics). The owner's rule: "support should see
+  // all buildings, and their analytics, except payments. And they should be able to edit all." The
+  // consequence to keep in mind is that SUPPORT is the first role that holds `edit_accounts` WITHOUT
+  // `view_financials`, so a write path that only checks edit_accounts is not a money gate.
   //
   // "Money" was never one capability. A MEMBER holds NEITHER view_payment_detail NOR
   // view_settlements, yet a member legitimately reads service fees (CRM billing for the buildings
@@ -79,7 +85,7 @@ const MATRIX: Record<Action, readonly Role[]> = {
   //
   // USAGE: app users in the building (installs, logged-in/active, engaged), the activation rate
   // and the per-account/partner row that carries them. No figure here is a sum of money.
-  view_usage_analytics: ["PARTNER_VIEWER", "MEMBER", "COMPANY_ADMIN", "SUPER_ADMIN"],
+  view_usage_analytics: ["PARTNER_VIEWER", "MEMBER", "SUPPORT", "COMPANY_ADMIN", "SUPER_ADMIN"],
   // MONEY, IN ANALYTICS ONLY: total debt, payment counts and amounts, utility payments, the
   // per-method / per-category amount breakdowns, the distinct-payer count (it is derived from
   // payment rows) and the dashboard's service-fee roll-up. Same roster as view_payment_detail,
@@ -94,7 +100,7 @@ const MATRIX: Record<Action, readonly Role[]> = {
   // the WhatsApp group", "train the manager" — none of which can be done without the unit list and
   // the owner names/phones that this capability unlocks. It carries no money (see view_financials,
   // which strips debt/balance/net from the same payload for a role that lacks it).
-  view_object_detail: ["PARTNER_VIEWER", "ONBOARDING", "COMPANY_ADMIN", "SUPER_ADMIN"],
+  view_object_detail: ["PARTNER_VIEWER", "ONBOARDING", "SUPPORT", "COMPANY_ADMIN", "SUPER_ADMIN"],
   // ACCOUNT AND SUB-RESOURCE WRITES, as ONE gate.
   //
   // Before this, every account mutator authorized purely with getAccount — i.e. "if you can read
@@ -107,7 +113,10 @@ const MATRIX: Record<Action, readonly Role[]> = {
   //
   // PARTNER_VIEWER is excluded for the same reason it always was: a building's representative is a
   // reader of their own building, never an editor of our CRM record of it.
-  edit_accounts: ["MEMBER", "COMPANY_ADMIN", "SUPER_ADMIN"],
+  //
+  // SUPPORT edits every building in the company. Deleting one is NOT part of that: deleteAccount has
+  // its own admin gate, because "edit all" does not say "destroy".
+  edit_accounts: ["MEMBER", "SUPPORT", "COMPANY_ADMIN", "SUPER_ADMIN"],
   // READ AND WRITE of the post-contract onboarding checklist. ONBOARDING is the role the checklist
   // exists for; the sales side keeps access because the manager who closed the building is the
   // person chasing the activation, and an admin has to be able to see where it is stuck.
@@ -115,7 +124,7 @@ const MATRIX: Record<Action, readonly Role[]> = {
   // PARTNER_VIEWER is absent on purpose and must stay absent: the checklist is Qonshu's internal
   // record of how an activation is going, including steps that are about the customer rather than
   // for them. A building's representative must never see it.
-  manage_onboarding: ["ONBOARDING", "MEMBER", "COMPANY_ADMIN", "SUPER_ADMIN"],
+  manage_onboarding: ["ONBOARDING", "SUPPORT", "MEMBER", "COMPANY_ADMIN", "SUPER_ADMIN"],
   // WHO MAY GRANT ACCESS TO A BUILDING. Assignment is now a visibility primitive — an
   // AccountAssignment row is what puts a building in a MEMBER's or an ONBOARDING user's scope — so
   // the power to create one is the power to widen somebody's data access. That belongs with the
@@ -134,7 +143,7 @@ const MATRIX: Record<Action, readonly Role[]> = {
   // MEMBER IS ABSENT: a sales manager is measured by the board, and a person who can rewrite the
   // target they are measured against is not measured at all. They still READ it (view_okrs).
   // ONBOARDING is absent for the same reason it is absent from every CRM write — activation staff
-  // run a checklist, they do not set company goals. PARTNER_VIEWER is absent because an OKR board
+  // run a checklist, they do not set company goals — and so is SUPPORT. PARTNER_VIEWER is absent because an OKR board
   // is internal; see view_okrs.
   manage_okrs: ["COMPANY_ADMIN", "SUPER_ADMIN"],
   // WHO MAY READ THE BOARD. A MEMBER is on it: the whole point of publishing a quarter's OKRs is
@@ -149,7 +158,7 @@ const MATRIX: Record<Action, readonly Role[]> = {
   // own representative must never see them, and that is why this is a NEW action rather than a
   // reuse of `view_usage_analytics`, whose roster includes PARTNER_VIEWER.
   //
-  // ONBOARDING is absent: activation staff have no CRM surface at all (see scope.ts), and company
+  // ONBOARDING and SUPPORT are absent: activation and support staff have no CRM surface at all (see scope.ts), and company
   // sales/collection goals are not part of the post-contract checklist they run.
   view_okrs: ["MEMBER", "COMPANY_ADMIN", "SUPER_ADMIN"],
 };

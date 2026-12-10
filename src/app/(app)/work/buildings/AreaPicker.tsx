@@ -16,6 +16,7 @@ import * as React from "react";
 import { MapPin, Plus } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useT } from "@/lib/i18n/client";
 import { cn } from "@/lib/utils";
 import { filterAreas, isExistingArea, localAreaKey, type AreaOption } from "./types";
 
@@ -30,6 +31,7 @@ export function AreaPicker({
   value: AreaSelection | null;
   onSelect(selection: AreaSelection): void;
 }) {
+  const t = useT();
   const [query, setQuery] = React.useState("");
   const [open, setOpen] = React.useState(false);
   const [active, setActive] = React.useState(0);
@@ -93,7 +95,7 @@ export function AreaPicker({
   return (
     <div ref={boxRef} className="relative w-full sm:w-72">
       <Label htmlFor="prospect-area" className="mb-1.5 block text-xs text-muted-foreground">
-        Area
+        {t("Area")}
       </Label>
       <div className="relative">
         <MapPin
@@ -109,7 +111,7 @@ export function AreaPicker({
           aria-autocomplete="list"
           aria-activedescendant={open && rowCount > 0 ? `prospect-area-opt-${active}` : undefined}
           autoComplete="off"
-          placeholder="Type an area, e.g. Bayil"
+          placeholder={t("Type an area, e.g. Bayil")}
           className="pl-8"
           value={text}
           onFocus={() => {
@@ -130,7 +132,7 @@ export function AreaPicker({
         <ul
           id="prospect-area-list"
           role="listbox"
-          aria-label="Areas"
+          aria-label={t("Areas")}
           className="absolute z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-border bg-popover p-1 shadow-md"
         >
           {matches.map((option, i) => (
@@ -168,14 +170,14 @@ export function AreaPicker({
                 )}
               >
                 <Plus size={13} className="shrink-0" aria-hidden="true" />
-                <span className="truncate">Use &quot;{query.trim()}&quot; as a new area</span>
+                <span className="truncate">{t('Use "{area}" as a new area', { area: query.trim() })}</span>
               </button>
             </li>
           )}
 
           {rowCount === 0 && (
             <li role="none" className="px-2 py-1.5 text-sm text-muted-foreground">
-              No areas yet — type one to start.
+              {t("No areas yet — type one to start.")}
             </li>
           )}
         </ul>
@@ -198,11 +200,12 @@ export function AreaChips({
   activeKey: string | null;
   onSelect(selection: AreaSelection): void;
 }) {
+  const t = useT();
   if (options.length === 0) return null;
   return (
     <div
       role="tablist"
-      aria-label="Areas"
+      aria-label={t("Areas")}
       className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
       {options.map((o) => {

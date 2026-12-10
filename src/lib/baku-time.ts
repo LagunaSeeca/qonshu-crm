@@ -21,6 +21,7 @@
 // source of truth (period-presets.ts documents why a fixed offset is safe: Azerbaijan abolished
 // DST in 2016).
 
+import { DEFAULT_LOCALE, monthName, type Locale } from "@/lib/i18n/core";
 import { BAKU_UTC_OFFSET_HOURS } from "./period-presets";
 
 export { BAKU_UTC_OFFSET_HOURS };
@@ -112,10 +113,14 @@ function formatter(style: FmtStyle): Intl.DateTimeFormat {
  *
  * An unparseable value renders as an em-dash rather than "Invalid Date".
  */
-export function fmtBaku(value: Date | string, style: FmtStyle): string {
+export function fmtBaku(value: Date | string, style: FmtStyle, locale: Locale = DEFAULT_LOCALE): string {
   const d = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(d.getTime())) return "—";
-  return formatter(style).format(d);
+  const en = formatter(style).format(d);
+  // Only the month name differs: Azerbaijani uses the same day-month-year order and 24h clock.
+  if (locale !== "az" || style === "time") return en;
+  const month = new Date(d.getTime() + OFFSET_MS).getUTCMonth();
+  return en.replace(/[A-Za-z]+/, monthName(month, locale, "short"));
 }
 
 /**

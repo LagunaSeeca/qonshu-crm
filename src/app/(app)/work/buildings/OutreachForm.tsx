@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { bakuToInstant, bakuToday, fmtBaku } from "@/lib/baku-time";
+import { useT } from "@/lib/i18n/client";
 import { cn } from "@/lib/utils";
 import { api, failureMessage } from "./api";
 import { toClientAttempt } from "./adapt";
@@ -63,6 +64,7 @@ export function OutreachForm({
   nowIso: string;
   onLogged(attempt: ProspectAttempt): void;
 }) {
+  const t = useT();
   const [channel, setChannel] = React.useState<OutreachChannel>(DEFAULT_CHANNEL);
   const [outcome, setOutcome] = React.useState<OutreachOutcome | "">("");
   const [note, setNote] = React.useState("");
@@ -85,16 +87,16 @@ export function OutreachForm({
     if (submitting) return;
 
     const next: typeof errors = {};
-    if (!outcome) next.outcome = "Choose an outcome.";
+    if (!outcome) next.outcome = t("Choose an outcome.");
 
     let occurredAt: string | undefined;
     if (editingWhen) {
       try {
         occurredAt = bakuToInstant(date, time);
         // Read at SUBMIT: the form can sit open while the clock moves.
-        if (new Date(occurredAt).getTime() > Date.now()) next.when = "Outreach can't be in the future";
+        if (new Date(occurredAt).getTime() > Date.now()) next.when = t("Outreach can't be in the future");
       } catch {
-        next.when = "Enter a valid date and time.";
+        next.when = t("Enter a valid date and time.");
       }
     }
     setErrors(next);
@@ -110,7 +112,7 @@ export function OutreachForm({
     setSubmitting(false);
 
     if (!res.ok || !res.body) {
-      setErrors({ form: failureMessage(res, "Couldn't log that outreach. Please try again.") });
+      setErrors({ form: failureMessage(t, res, "Couldn't log that outreach. Please try again.") });
       return;
     }
     onLogged(
@@ -133,12 +135,12 @@ export function OutreachForm({
     <form onSubmit={handleSubmit} noValidate className="space-y-3 rounded-lg border border-border p-3">
       <div className="space-y-1.5">
         <span id="outreach-method-label" className="text-xs font-medium">
-          Method
+          {t("Method")}
         </span>
         <div role="radiogroup" aria-labelledby="outreach-method-label" className="flex flex-wrap gap-1.5">
           {OUTREACH_CHANNELS.map((c) => (
             <Chip key={c.value} selected={channel === c.value} onClick={() => setChannel(c.value)}>
-              {c.label}
+              {t(c.label)}
             </Chip>
           ))}
         </div>
@@ -146,12 +148,12 @@ export function OutreachForm({
 
       <div className="space-y-1.5">
         <span id="outreach-outcome-label" className="text-xs font-medium">
-          Outcome
+          {t("Outcome")}
         </span>
         <div role="radiogroup" aria-labelledby="outreach-outcome-label" className="flex flex-wrap gap-1.5">
           {OUTREACH_OUTCOMES.map((o) => (
             <Chip key={o.value} selected={outcome === o.value} onClick={() => setOutcome(o.value)}>
-              {o.label}
+              {t(o.label)}
             </Chip>
           ))}
         </div>
@@ -159,19 +161,19 @@ export function OutreachForm({
       </div>
 
       <div className="space-y-1.5">
-        <span className="text-xs font-medium">When</span>
+        <span className="text-xs font-medium">{t("When")}</span>
         {editingWhen ? (
           <div className="flex flex-wrap items-center gap-2">
             <Input
               type="date"
-              aria-label="Outreach date"
+              aria-label={t("Outreach date")}
               className="w-40"
               value={date}
               onChange={(e) => setDate(e.target.value)}
             />
             <Input
               type="time"
-              aria-label="Outreach time"
+              aria-label={t("Outreach time")}
               className="w-28"
               value={time}
               onChange={(e) => setTime(e.target.value)}
@@ -184,18 +186,18 @@ export function OutreachForm({
                 setErrors((prev) => ({ ...prev, when: undefined }));
               }}
             >
-              Use now
+              {t("Use now")}
             </button>
           </div>
         ) : (
           <p className="text-sm text-muted-foreground">
-            Now{" "}
+            {t("Now")}{" "}
             <button
               type="button"
               className="text-xs underline underline-offset-2 hover:text-foreground"
               onClick={startEditingWhen}
             >
-              Edit
+              {t("Edit")}
             </button>
           </p>
         )}
@@ -204,7 +206,7 @@ export function OutreachForm({
 
       <div className="space-y-1.5">
         <Label htmlFor="outreach-note" className="text-xs">
-          Note (optional)
+          {t("Note (optional)")}
         </Label>
         <Textarea
           id="outreach-note"
@@ -222,7 +224,7 @@ export function OutreachForm({
       )}
 
       <Button type="submit" size="sm">
-        {submitting ? "Logging…" : "Log outreach"}
+        {submitting ? t("Logging…") : t("Log outreach")}
       </Button>
     </form>
   );

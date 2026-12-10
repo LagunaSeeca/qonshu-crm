@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth/session";
 import { can } from "@/lib/auth/guards";
 import { quarterOf } from "@/lib/fiscal-quarter";
+import { getT } from "@/lib/i18n/server";
 import { PageHeader } from "@/components/PageHeader";
 import { OkrAdmin } from "./OkrAdmin";
 
@@ -14,6 +15,7 @@ export default async function OkrsPage({ searchParams }: { searchParams: Promise
   // Same shape as /settlements: a caller without the capability is bounced, not shown an error.
   if (!can(user, "view_okrs")) redirect("/dashboard");
 
+  const t = await getT();
   const sp = await searchParams;
   const now = quarterOf(new Date());
   const fy = Number(first(sp.fy));
@@ -23,8 +25,8 @@ export default async function OkrsPage({ searchParams }: { searchParams: Promise
   return (
     <div className="space-y-6">
       <PageHeader
-        title="OKRs"
-        subtitle="Quarterly objectives and key results on the Sep–Aug fiscal calendar."
+        title={t("OKRs")}
+        subtitle={t("Quarterly objectives and key results on the Sep–Aug fiscal calendar.")}
       />
       {/* The board is fetched from /api/okrs by the client so the quarter picker can move without a
           full navigation; the server still decides what rows arrive (money rows may be absent). */}

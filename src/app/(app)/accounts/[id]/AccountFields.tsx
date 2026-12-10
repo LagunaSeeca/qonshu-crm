@@ -6,6 +6,7 @@ import { ListChecks, Settings2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useT } from "@/lib/i18n/client";
 
 type FieldType = "TEXT" | "NUMBER" | "CURRENCY" | "DATE";
 type FieldRow = { fieldDefId: string; label: string; type: FieldType; order: number; value: string };
@@ -23,6 +24,11 @@ type Props = {
    * error toast for work the UI had invited. Defaults true so every existing caller is unchanged.
    */
   canEdit?: boolean;
+  /**
+   * `view_financials`. Without it the server blanks every money column and refuses a write to one, so
+   * those rows are left out: an empty box would read as "no figure recorded".
+   */
+  canEditMoney?: boolean;
 };
 
 function inputType(type: FieldType): string {
@@ -37,7 +43,8 @@ function inputType(type: FieldType): string {
   }
 }
 
-export function AccountFields({ accountId, isAdmin = false, canEdit = true }: Props) {
+export function AccountFields({ accountId, isAdmin = false, canEdit = true, canEditMoney = true }: Props) {
+  const t = useT();
   const [rows, setRows] = useState<FieldRow[] | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -46,14 +53,15 @@ export function AccountFields({ accountId, isAdmin = false, canEdit = true }: Pr
     try {
       const res = await fetch(`/api/accounts/${accountId}/fields`);
       if (!res.ok) {
-        toast.error("Failed to load custom fields.");
+        toast.error(t("Failed to load custom fields."));
         return;
       }
-      const data = (await res.json()) as FieldRow[];
+      const all = (await res.json()) as FieldRow[];
+      const data = canEditMoney ? all : all.filter((r) => r.type !== "CURRENCY");
       setRows(data);
       setDrafts(Object.fromEntries(data.map((r) => [r.fieldDefId, r.value])));
     } catch {
-      toast.error("Failed to load custom fields.");
+      toast.error(t("Failed to load custom fields."));
     }
   }
 
@@ -74,13 +82,13 @@ export function AccountFields({ accountId, isAdmin = false, canEdit = true }: Pr
         body: JSON.stringify({ fieldDefId, value }),
       });
       if (!res.ok) {
-        toast.error("Failed to save field. Please try again.");
+        toast.error(t("Failed to save field. Please try again."));
         return;
       }
       setRows((prev) => (prev ? prev.map((r) => (r.fieldDefId === fieldDefId ? { ...r, value } : r)) : prev));
-      toast.success("Field saved.");
+      toast.success(t("Field saved."));
     } catch {
-      toast.error("Failed to save field. Please try again.");
+      toast.error(t("Failed to save field. Please try again."));
     } finally {
       setSavingId(null);
     }
@@ -89,27 +97,27 @@ export function AccountFields({ accountId, isAdmin = false, canEdit = true }: Pr
   return (
     <Card>
       <CardHeader className="border-b border-border pb-4 flex flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-base font-semibold">Details</CardTitle>
+        <CardTitle className="text-base font-semibold">{t("Details")}</CardTitle>
         {isAdmin && (
           <Link
             href="/accounts/fields"
             className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors duration-150"
           >
             <Settings2 className="size-3.5" />
-            Manage fields
+            {t("Manage fields")}
           </Link>
         )}
       </CardHeader>
       <CardContent className="pt-4">
         {rows === null ? (
-          <p className="text-sm text-muted-foreground py-2">Loading…</p>
+          <p className="text-sm text-muted-foreground py-2">{t("Loading…")}</p>
         ) : rows.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
             <ListChecks className="size-8 mb-2 opacity-40" />
-            <p className="text-sm">No custom fields defined yet</p>
+            <p className="text-sm">{t("No custom fields defined yet")}</p>
             {isAdmin && (
               <Link href="/accounts/fields" className="text-xs text-sky-700 dark:text-sky-400 hover:underline mt-1">
-                Define fields
+                {t("Define fields")}
               </Link>
             )}
           </div>

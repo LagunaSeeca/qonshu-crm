@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Plus } from "lucide-react";
+import { useT } from "@/lib/i18n/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -37,12 +38,13 @@ export function AddTask({
   accounts: AccountOption[];
   members: Member[];
 }) {
+  const t = useT();
   const router = useRouter();
   const [open, setOpen] = useState(false);
 
   const refs: ParentRef[] = [
-    ...leads.map((l) => ({ key: `LEAD:${l.id}`, type: "LEAD" as const, id: l.id, label: `Lead — ${l.title}` })),
-    ...accounts.map((a) => ({ key: `ACCOUNT:${a.id}`, type: "ACCOUNT" as const, id: a.id, label: `Building — ${a.name}` })),
+    ...leads.map((l) => ({ key: `LEAD:${l.id}`, type: "LEAD" as const, id: l.id, label: t("Lead — {name}", { name: l.title }) })),
+    ...accounts.map((a) => ({ key: `ACCOUNT:${a.id}`, type: "ACCOUNT" as const, id: a.id, label: t("Building — {name}", { name: a.name }) })),
   ];
   const refItems = Object.fromEntries(refs.map((r) => [r.key, r.label]));
   const memberItems = Object.fromEntries(members.map((m) => [m.id, m.name ?? m.email]));
@@ -64,7 +66,7 @@ export function AddTask({
     e.preventDefault();
     const ref = refs.find((r) => r.key === attachTo);
     if (!ref) {
-      toast.error("Select a lead or building to attach the task to.");
+      toast.error(t("Select a lead or building to attach the task to."));
       return;
     }
     setSaving(true);
@@ -80,15 +82,15 @@ export function AddTask({
         }),
       });
       if (!res.ok) {
-        toast.error("Failed to add task. Please try again.");
+        toast.error(t("Failed to add task. Please try again."));
         return;
       }
-      toast.success("Task added.");
+      toast.success(t("Task added."));
       reset();
       setOpen(false);
       router.refresh();
     } catch {
-      toast.error("Failed to add task. Please try again.");
+      toast.error(t("Failed to add task. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -96,19 +98,19 @@ export function AddTask({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button size="sm"><Plus className="h-4 w-4 mr-1.5" />Add task</Button>} />
+      <DialogTrigger render={<Button size="sm"><Plus className="h-4 w-4 mr-1.5" />{t("Add task")}</Button>} />
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Add task</DialogTitle>
+          <DialogTitle>{t("Add task")}</DialogTitle>
         </DialogHeader>
         <form onSubmit={submit} id="work-add-task-form" className="space-y-4 pt-2">
           <div className="space-y-1.5">
             <Label htmlFor="at-attach">
-              Attach to <span className="text-destructive">*</span>
+              {t("Attach to")} <span className="text-destructive">*</span>
             </Label>
             <Select items={refItems} value={attachTo} onValueChange={(v) => { if (v) setAttachTo(v); }}>
               <SelectTrigger id="at-attach">
-                <SelectValue placeholder="Select a lead or building" />
+                <SelectValue placeholder={t("Select a lead or building")} />
               </SelectTrigger>
               <SelectContent>
                 {refs.map((r) => (
@@ -120,11 +122,11 @@ export function AddTask({
 
           <div className="space-y-1.5">
             <Label htmlFor="at-title">
-              Title <span className="text-destructive">*</span>
+              {t("Title")} <span className="text-destructive">*</span>
             </Label>
             <Input
               id="at-title"
-              placeholder="Task title"
+              placeholder={t("Task title")}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               required
@@ -133,7 +135,7 @@ export function AddTask({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="at-due">Due date</Label>
+              <Label htmlFor="at-due">{t("Due date")}</Label>
               <Input
                 id="at-due"
                 type="date"
@@ -142,10 +144,10 @@ export function AddTask({
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="at-assignee">Assignee</Label>
+              <Label htmlFor="at-assignee">{t("Assignee")}</Label>
               <Select items={memberItems} value={assigneeId} onValueChange={(v) => { setAssigneeId(v ?? ""); }}>
                 <SelectTrigger id="at-assignee">
-                  <SelectValue placeholder="Unassigned" />
+                  <SelectValue placeholder={t("Unassigned")} />
                 </SelectTrigger>
                 <SelectContent>
                   {members.map((m) => (
@@ -158,10 +160,10 @@ export function AddTask({
         </form>
         <DialogFooter className="pt-2">
           <Button variant="outline" type="button" onClick={() => setOpen(false)} disabled={saving}>
-            Cancel
+            {t("Cancel")}
           </Button>
           <Button type="submit" form="work-add-task-form" disabled={saving || !attachTo}>
-            {saving ? "Adding…" : "Add task"}
+            {saving ? t("Adding…") : t("Add task")}
           </Button>
         </DialogFooter>
       </DialogContent>

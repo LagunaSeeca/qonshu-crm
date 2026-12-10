@@ -5,12 +5,13 @@
 // { fy: 2026, q: 2 } and 31 Aug 2027 is { fy: 2026, q: 4 }.
 //
 // All boundaries are Baku midnights built with `bakuStart` from period-presets.ts, which owns the
-// fixed UTC+4 offset (no DST). Nothing here uses local-time Date arithmetic. Client-safe: the only
-// import is the dependency-free period-presets module.
+// fixed UTC+4 offset (no DST). Nothing here uses local-time Date arithmetic. Client-safe: it only
+// imports period-presets and the pure translation core.
 //
 // Every range is HALF-OPEN [start, end). `endInclusive` is end - 1ms for callers that follow the
 // 23:59:59.999 convention of period-presets.
 
+import { DEFAULT_LOCALE, monthName, type Locale } from "@/lib/i18n/core";
 import { BAKU_UTC_OFFSET_HOURS, bakuStart } from "./period-presets";
 
 const OFFSET_MS = BAKU_UTC_OFFSET_HOURS * 3600000;
@@ -18,7 +19,8 @@ export const DAY_MS = 86_400_000;
 
 export type FiscalQuarter = { fy: number; q: 1 | 2 | 3 | 4 };
 
-const QUARTER_MONTHS = ["Sep–Nov", "Dec–Feb", "Mar–May", "Jun–Aug"] as const;
+// Azerbaijani numbers its quarters in Roman numerals: "II rüb".
+const ROMAN = ["I", "II", "III", "IV"] as const;
 
 /** The fiscal quarter containing `instant`, judged on the BAKU wall clock. */
 export function quarterOf(instant: Date): FiscalQuarter {
@@ -40,10 +42,14 @@ export function quarterBounds(fq: FiscalQuarter): { start: Date; end: Date; endI
   return { start, end, endInclusive: new Date(end.getTime() - 1) };
 }
 
-/** e.g. "FY 2026/27 · Q2 (Dec–Feb)". */
-export function quarterLabel(fq: FiscalQuarter): string {
+/** e.g. "FY 2026/27 · Q2 (Dec–Feb)", or "2026/27 maliyyə ili · II rüb (dek–fev)". */
+export function quarterLabel(fq: FiscalQuarter, locale: Locale = DEFAULT_LOCALE): string {
   const next = String((fq.fy + 1) % 100).padStart(2, "0");
-  return `FY ${fq.fy}/${next} · Q${fq.q} (${QUARTER_MONTHS[fq.q - 1]})`;
+  const first = 8 + 3 * (fq.q - 1);
+  const months = `${monthName(first % 12, locale, "short")}–${monthName((first + 2) % 12, locale, "short")}`;
+  return locale === "az"
+    ? `${fq.fy}/${next} maliyyə ili · ${ROMAN[fq.q - 1]} rüb (${months})`
+    : `FY ${fq.fy}/${next} · Q${fq.q} (${months})`;
 }
 
 /** The three Baku calendar months of the quarter, each half-open. */

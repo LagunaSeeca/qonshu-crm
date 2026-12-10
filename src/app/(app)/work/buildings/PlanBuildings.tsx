@@ -33,9 +33,10 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { bakuToInstant, bakuToday } from "@/lib/baku-time";
+import { useT } from "@/lib/i18n/client";
 import { AreaPicker, type AreaSelection } from "./AreaPicker";
 import { api, failureMessage } from "./api";
-import { localAreaKey, warningText, type AreaOption, type ProspectWarning } from "./types";
+import { PLAN_NOUN, localAreaKey, warningText, type AreaOption, type ProspectWarning } from "./types";
 
 export type PlanOption = {
   id: string;
@@ -87,6 +88,7 @@ export function PlanBuildings({
   role?: string;
   openOnMount?: boolean;
 }) {
+  const t = useT();
   const router = useRouter();
   const [open, setOpen] = React.useState(openOnMount);
   const canPickOwner = role === "SUPER_ADMIN" || role === "COMPANY_ADMIN";
@@ -132,11 +134,11 @@ export function PlanBuildings({
   const selectedPlan = localPlans.find((p) => p.id === planChoice);
 
   const planItems: Record<string, string> = {
-    [NONE]: "None",
+    [NONE]: t("None"),
     ...Object.fromEntries(localPlans.map((p) => [p.id, p.name])),
-    [NEW]: "+ New plan",
+    [NEW]: t("+ New plan"),
   };
-  const typeItems = { [NO_TYPE]: "Not specified", BUSINESS: "Business", RESIDENTIAL: "Residential" };
+  const typeItems = { [NO_TYPE]: t("Not specified"), BUSINESS: t("Business"), RESIDENTIAL: t("Residential") };
   const ownerItems = Object.fromEntries(owners.map((o) => [o.id, o.name]));
 
   // Defaults that follow the plan until the person overrides them.
@@ -152,17 +154,17 @@ export function PlanBuildings({
 
   function validate(): Errors {
     const e: Errors = {};
-    if (!name.trim()) e.buildingName = "Building name is required.";
-    else if (name.trim().length > 120) e.buildingName = "Building name must be 120 characters or fewer.";
+    if (!name.trim()) e.buildingName = t("Building name is required.");
+    else if (name.trim().length > 120) e.buildingName = t("Building name must be 120 characters or fewer.");
     if (isNew) {
-      if (!planName.trim()) e.planName = "Plan name is required.";
-      if (!startDate) e.startDate = "From date is required.";
-      if (!endDate) e.endDate = "To date is required.";
-      else if (startDate && endDate < startDate) e.endDate = "To date must not be before the from date.";
+      if (!planName.trim()) e.planName = t("Plan name is required.");
+      if (!startDate) e.startDate = t("From date is required.");
+      if (!endDate) e.endDate = t("To date is required.");
+      else if (startDate && endDate < startDate) e.endDate = t("To date must not be before the from date.");
     }
-    if (parseCount(floors) === "bad") e.floors = "Floors must be a whole number.";
-    if (parseCount(units) === "bad") e.units = "Units must be a whole number.";
-    if (role === "SUPER_ADMIN" && !ownerId) e.owner = "Choose who will own this building.";
+    if (parseCount(floors) === "bad") e.floors = t("Floors must be a whole number.");
+    if (parseCount(units) === "bad") e.units = t("Units must be a whole number.");
+    if (role === "SUPER_ADMIN" && !ownerId) e.owner = t("Choose who will own this building.");
     return e;
   }
 
@@ -204,19 +206,19 @@ export function PlanBuildings({
 
     const f = parseCount(floors) as number | null;
     const u = parseCount(units) as number | null;
-    const t = (s: string) => s.trim() || undefined;
+    const text = (s: string) => s.trim() || undefined;
     const building = {
       buildingName: name.trim(),
       area: areaValue?.label,
       buildingType: buildingType === NO_TYPE ? undefined : buildingType,
-      street: t(street),
-      address: t(address),
+      street: text(street),
+      address: text(address),
       floors: f ?? undefined,
       units: u ?? undefined,
-      contactName: t(contactName),
-      phone: t(phone),
-      email: t(email),
-      notes: t(notes),
+      contactName: text(contactName),
+      phone: text(phone),
+      email: text(email),
+      notes: text(notes),
     };
     const owner = canPickOwner && ownerId ? ownerId : undefined;
 
@@ -227,7 +229,7 @@ export function PlanBuildings({
       if (isNew) {
         res = await api("POST", "/api/prospect-plans", {
           name: planName.trim(),
-          areaName: t(planArea),
+          areaName: text(planArea),
           startDate: bakuToInstant(startDate),
           endDate: bakuToInstant(endDate),
           ownerId: owner,
@@ -243,9 +245,9 @@ export function PlanBuildings({
       }
 
       if (!res.ok) {
-        const message = failureMessage(res, "Could not save the building. Please try again.");
+        const message = failureMessage(t, res, "Could not save the building. Please try again.");
         if (res.status === 409) {
-          setErrors({ buildingName: "Already on your list." });
+          setErrors({ buildingName: t("Already on your list.") });
           setFormError(message);
         } else {
           setFormError(message);
@@ -259,7 +261,7 @@ export function PlanBuildings({
           createdPlan = {
             id,
             name: planName.trim(),
-            areaName: t(planArea) ?? null,
+            areaName: text(planArea) ?? null,
             endDate,
           };
         }
@@ -282,11 +284,11 @@ export function PlanBuildings({
         nameRef.current?.focus();
         return;
       }
-      toast.success("Building planned.");
+      toast.success(t("Building planned."));
       resetAll();
       setOpen(false);
     } catch {
-      setFormError("Could not save the building. Please try again.");
+      setFormError(t("Could not save the building. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -304,13 +306,13 @@ export function PlanBuildings({
         render={
           <Button size="sm">
             <Plus className="mr-1.5 h-4 w-4" />
-            Plan buildings
+            {t("Plan buildings")}
           </Button>
         }
       />
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Plan buildings</DialogTitle>
+          <DialogTitle>{t("Plan buildings")}</DialogTitle>
         </DialogHeader>
         <form
           id={FORM_ID}
@@ -324,7 +326,7 @@ export function PlanBuildings({
           {canPickOwner && (
             <div className="space-y-1.5">
               <Label htmlFor="pb-owner">
-                Owner {role === "SUPER_ADMIN" && <span className="text-destructive">*</span>}
+                {t("Owner")} {role === "SUPER_ADMIN" && <span className="text-destructive">*</span>}
               </Label>
               <Select
                 items={ownerItems}
@@ -335,7 +337,7 @@ export function PlanBuildings({
                 }}
               >
                 <SelectTrigger id="pb-owner" className="w-full" aria-invalid={!!errors.owner}>
-                  <SelectValue placeholder={role === "SUPER_ADMIN" ? "Select an owner" : "Me"} />
+                  <SelectValue placeholder={role === "SUPER_ADMIN" ? t("Select an owner") : t("Me")} />
                 </SelectTrigger>
                 <SelectContent>
                   {owners.map((o) => (
@@ -348,7 +350,7 @@ export function PlanBuildings({
           )}
 
           <div className="space-y-1.5">
-            <Label htmlFor="pb-plan">Plan</Label>
+            <Label htmlFor="pb-plan">{PLAN_NOUN}</Label>
             <Select
               items={planItems}
               value={planChoice}
@@ -360,14 +362,14 @@ export function PlanBuildings({
               }}
             >
               <SelectTrigger id="pb-plan" className="w-full">
-                <SelectValue placeholder="None" />
+                <SelectValue placeholder={t("None")} />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={NONE}>None</SelectItem>
+                <SelectItem value={NONE}>{t("None")}</SelectItem>
                 {localPlans.map((p) => (
                   <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
                 ))}
-                <SelectItem value={NEW}>+ New plan</SelectItem>
+                <SelectItem value={NEW}>{t("+ New plan")}</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -376,12 +378,12 @@ export function PlanBuildings({
             <div className="space-y-3 rounded-lg border border-border p-3">
               <div className="space-y-1.5">
                 <Label htmlFor="pb-plan-name">
-                  Plan name <span className="text-destructive">*</span>
+                  {t("Plan name")} <span className="text-destructive">*</span>
                 </Label>
                 <Input
                   id="pb-plan-name"
                   maxLength={120}
-                  placeholder="e.g. Bayil trip"
+                  placeholder={t("e.g. Bayil trip")}
                   value={planName}
                   aria-invalid={!!errors.planName}
                   onChange={(e) => {
@@ -392,11 +394,11 @@ export function PlanBuildings({
                 <FieldError message={errors.planName} />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="pb-plan-area">Area you will be going to</Label>
+                <Label htmlFor="pb-plan-area">{t("Area you will be going to")}</Label>
                 <Input
                   id="pb-plan-area"
                   maxLength={60}
-                  placeholder="e.g. Bayil"
+                  placeholder={t("e.g. Bayil")}
                   value={planArea}
                   onChange={(e) => setPlanArea(e.target.value)}
                 />
@@ -404,7 +406,7 @@ export function PlanBuildings({
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="pb-plan-from">
-                    From <span className="text-destructive">*</span>
+                    {t("From")} <span className="text-destructive">*</span>
                   </Label>
                   <Input
                     id="pb-plan-from"
@@ -421,7 +423,7 @@ export function PlanBuildings({
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="pb-plan-to">
-                    To <span className="text-destructive">*</span>
+                    {t("To")} <span className="text-destructive">*</span>
                   </Label>
                   <Input
                     id="pb-plan-to"
@@ -441,7 +443,7 @@ export function PlanBuildings({
 
           <div className="space-y-1.5">
             <Label htmlFor="pb-name">
-              Building name <span className="text-destructive">*</span>
+              {t("Building name")} <span className="text-destructive">*</span>
             </Label>
             <Input
               id="pb-name"
@@ -465,16 +467,16 @@ export function PlanBuildings({
           {defaultAreaLabel && !editArea && area === null ? (
             <div className="flex items-center justify-between rounded-md border border-border px-3 py-2 text-sm">
               <span>
-                <span className="text-muted-foreground">Area: </span>
+                <span className="text-muted-foreground">{t("Area")}: </span>
                 <span className="font-medium">{defaultAreaLabel}</span>
-                <span className="text-muted-foreground"> (from plan)</span>
+                <span className="text-muted-foreground"> {t("(from plan)")}</span>
               </span>
               <button
                 type="button"
                 onClick={() => setEditArea(true)}
                 className="text-xs font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
               >
-                Change
+                {t("Change")}
               </button>
             </div>
           ) : (
@@ -483,24 +485,24 @@ export function PlanBuildings({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="pb-type">Type</Label>
+              <Label htmlFor="pb-type">{t("Type")}</Label>
               <Select
                 items={typeItems}
                 value={buildingType}
                 onValueChange={(v) => setBuildingType(v ?? NO_TYPE)}
               >
                 <SelectTrigger id="pb-type" className="w-full">
-                  <SelectValue placeholder="Not specified" />
+                  <SelectValue placeholder={t("Not specified")} />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={NO_TYPE}>Not specified</SelectItem>
-                  <SelectItem value="BUSINESS">Business</SelectItem>
-                  <SelectItem value="RESIDENTIAL">Residential</SelectItem>
+                  <SelectItem value={NO_TYPE}>{t("Not specified")}</SelectItem>
+                  <SelectItem value="BUSINESS">{t("Business")}</SelectItem>
+                  <SelectItem value="RESIDENTIAL">{t("Residential")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="pb-due">Due date</Label>
+              <Label htmlFor="pb-due">{t("Due date")}</Label>
               <Input
                 id="pb-due"
                 type="date"
@@ -519,23 +521,23 @@ export function PlanBuildings({
               className="flex items-center gap-1 text-sm font-medium text-muted-foreground hover:text-foreground"
             >
               {showMore ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-              More details
+              {t("More details")}
             </button>
             {showMore && (
               <div id="pb-more" className="mt-3 space-y-3">
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <Label htmlFor="pb-street">Street</Label>
+                    <Label htmlFor="pb-street">{t("Street")}</Label>
                     <Input id="pb-street" maxLength={200} value={street} onChange={(e) => setStreet(e.target.value)} />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="pb-address">Landmark</Label>
+                    <Label htmlFor="pb-address">{t("Landmark")}</Label>
                     <Input id="pb-address" maxLength={200} value={address} onChange={(e) => setAddress(e.target.value)} />
                   </div>
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <Label htmlFor="pb-floors">Floors</Label>
+                    <Label htmlFor="pb-floors">{t("Floors")}</Label>
                     <Input
                       id="pb-floors"
                       inputMode="numeric"
@@ -549,7 +551,7 @@ export function PlanBuildings({
                     <FieldError message={errors.floors} />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="pb-units">Units</Label>
+                    <Label htmlFor="pb-units">{t("Units")}</Label>
                     <Input
                       id="pb-units"
                       inputMode="numeric"
@@ -564,21 +566,21 @@ export function PlanBuildings({
                   </div>
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="pb-contact">Contact name</Label>
+                  <Label htmlFor="pb-contact">{t("Contact name")}</Label>
                   <Input id="pb-contact" maxLength={200} value={contactName} onChange={(e) => setContactName(e.target.value)} />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <Label htmlFor="pb-phone">Phone</Label>
+                    <Label htmlFor="pb-phone">{t("Phone")}</Label>
                     <Input id="pb-phone" maxLength={40} value={phone} onChange={(e) => setPhone(e.target.value)} />
                   </div>
                   <div className="space-y-1.5">
-                    <Label htmlFor="pb-email">Email</Label>
+                    <Label htmlFor="pb-email">{t("Email")}</Label>
                     <Input id="pb-email" maxLength={200} value={email} onChange={(e) => setEmail(e.target.value)} />
                   </div>
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="pb-notes">Notes</Label>
+                  <Label htmlFor="pb-notes">{t("Notes")}</Label>
                   <Textarea id="pb-notes" maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} />
                 </div>
               </div>
@@ -593,20 +595,20 @@ export function PlanBuildings({
           {warnings.length > 0 && (
             <ul role="status" className="space-y-0.5 text-xs text-muted-foreground">
               {warnings.map((w, i) => (
-                <li key={i}>{warningText(w)}</li>
+                <li key={i}>{warningText(w, t)}</li>
               ))}
             </ul>
           )}
         </form>
         <DialogFooter className="pt-2">
           <Button variant="outline" type="button" onClick={() => setOpen(false)}>
-            Cancel
+            {t("Cancel")}
           </Button>
           <Button variant="outline" type="button" onClick={() => void submit(true)}>
-            Save and add another
+            {t("Save and add another")}
           </Button>
           <Button type="submit" form={FORM_ID}>
-            {saving ? "Saving…" : "Save"}
+            {saving ? t("Saving…") : t("Save")}
           </Button>
         </DialogFooter>
       </DialogContent>

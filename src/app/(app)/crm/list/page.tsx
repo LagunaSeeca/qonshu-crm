@@ -10,15 +10,18 @@ import {
 } from "../_lib/crm-view";
 import { resolveWonWindow } from "@/lib/reports/period";
 import { LeadCreate } from "../LeadCreate";
+import { listTeamColleagues } from "@/lib/tenant/lead-assignments";
 import { LeadTable, type LeadRow } from "../LeadTable";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/PageHeader";
+import { getT } from "@/lib/i18n/server";
 import { LayoutGrid, List } from "lucide-react";
 
 export default async function CrmListPage({ searchParams }: { searchParams: Promise<{ q?: string; stageId?: string; status?: string; mine?: string; teamId?: string; wonFrom?: string; wonTo?: string }> }) {
   const user = await getSessionUser();
   if (!user) redirect("/login");
   const sp = await searchParams;
+  const t = await getT();
   const isSuper = user.role === "SUPER_ADMIN";
   const teams = await loadTeams(user);
   // STAGES FOR NAMING ROWS come from loadCrmStages, which spans every team: the CRM read is
@@ -43,15 +46,16 @@ export default async function CrmListPage({ searchParams }: { searchParams: Prom
 
   // The owner has no team, so their create form's stage list spans every team; everyone else has
   // exactly their own pipeline.
-  const [stagesByTeam, ownStages, owners, leads] = await Promise.all([
+  const [stagesByTeam, ownStages, owners, leads, colleagues] = await Promise.all([
     isSuper ? loadStagesByTeam(user, teams) : Promise.resolve(undefined),
     isSuper ? Promise.resolve([]) : loadOwnStages(user),
     loadOwnerOptions(user, teams, { includeSuperAdmins: true }),
     listLeadCards(prisma, user, { q: sp.q, stageId: sp.stageId, status, mine: mineOnly, teamId, wonFrom: won?.from, wonTo: won?.to }),
+    listTeamColleagues(prisma, user),
   ]);
 
   const stageLabel = (s: { name: string; teamName: string }) =>
-    crmTeams.length > 1 ? `${s.teamName} · ${s.name}` : s.name;
+    crmTeams.length > 1 ? `${s.teamName} · ${t.dyn(s.name)}` : t.dyn(s.name);
   const stageMap = Object.fromEntries(crmStages.map((s) => [s.id, s.name]));
   // The stage filter follows the team filter, so it never offers a stage the team filter hides.
   const stages = crmStages
@@ -66,6 +70,7 @@ export default async function CrmListPage({ searchParams }: { searchParams: Prom
     stageName: stageMap[l.stageId] ?? l.stageId,
     priority: l.priority,
     ownerName: l.ownerName,
+    assignees: l.assignees,
     teamName: l.teamName,
     // Passed through as-is: the key is ABSENT for a colleague's lead, and LeadTable renders that
     // as "—". Never coerced to "".
@@ -76,7 +81,7 @@ export default async function CrmListPage({ searchParams }: { searchParams: Prom
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Sales CRM" subtitle="All leads in your pipeline" />
+      <PageHeader title={t("Sales CRM")} subtitle={t("All leads in your pipeline")} />
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-3">
@@ -87,11 +92,11 @@ export default async function CrmListPage({ searchParams }: { searchParams: Prom
             className="flex items-center gap-1.5 px-3 py-1.5 text-sm text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors duration-150"
           >
             <LayoutGrid className="h-3.5 w-3.5" />
-            Board
+            {t("Board")}
           </Link>
           <span className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium bg-primary text-primary-foreground">
             <List className="h-3.5 w-3.5" />
-            List
+            {t("List")}
           </span>
         </div>
 
@@ -119,28 +124,28 @@ export default async function CrmListPage({ searchParams }: { searchParams: Prom
           {mineOnly && <input type="hidden" name="mine" value="1" />}
           <select
             name="status"
-            aria-label="Filter by status"
+            aria-label={t("Filter by status")}
             defaultValue={status}
             className="h-8 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-colors duration-150 cursor-pointer"
           >
             {CRM_STATUSES.map((st) => (
-              <option key={st.value} value={st.value}>{st.label}</option>
+              <option key={st.value} value={st.value}>{t(st.label)}</option>
             ))}
           </select>
           <Input
             name="q"
-            aria-label="Search leads"
+            aria-label={t("Search leads")}
             defaultValue={sp.q ?? ""}
-            placeholder="Search leads..."
+            placeholder={t("Search leads...")}
             className="h-8 text-sm max-w-xs"
           />
           <select
             name="stageId"
-            aria-label="Filter by stage"
+            aria-label={t("Filter by stage")}
             defaultValue={sp.stageId ?? ""}
             className="h-8 rounded-md border border-input bg-background px-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring transition-colors duration-150 cursor-pointer"
           >
-            <option value="">All stages</option>
+            <option value="">{t("All stages")}</option>
             {stages.map((s) => (
               <option key={s.id} value={s.id}>{s.name}</option>
             ))}
@@ -149,7 +154,7 @@ export default async function CrmListPage({ searchParams }: { searchParams: Prom
             type="submit"
             className="h-8 px-3 rounded-md border border-input bg-muted text-sm font-medium hover:bg-muted/70 transition-colors duration-150 cursor-pointer focus:outline-none focus:ring-2 focus:ring-ring"
           >
-            Filter
+            {t("Filter")}
           </button>
         </form>
 
@@ -159,6 +164,7 @@ export default async function CrmListPage({ searchParams }: { searchParams: Prom
             stages={ownStages}
             stagesByTeam={stagesByTeam}
             owners={owners}
+            colleagues={colleagues}
             teams={teams}
             currentUserId={user.id}
             role={user.role}

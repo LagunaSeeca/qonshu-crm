@@ -16,6 +16,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useT } from "@/lib/i18n/client";
+import { monthName, type Locale } from "@/lib/i18n/core";
 import { formatMoney } from "@/lib/money";
 import { sortServiceFeeRows, type ServiceFeeSortKey, type SortDir } from "@/lib/service-fee-sort";
 
@@ -49,14 +51,15 @@ type Props = {
   defaultMonth: string;
 };
 
-function monthLabel(ym: string) {
+function monthLabel(ym: string, locale: Locale) {
   const [y, m] = ym.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+  return `${monthName(m - 1, locale)} ${y}`;
 }
 
 export function ServiceFeesView({
   totals, rows, isPartner = false, canPrice = false, filtered = false, sortKey, sortDir, defaultMonth,
 }: Props) {
+  const t = useT();
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -109,28 +112,28 @@ export function ServiceFeesView({
         body: JSON.stringify({ month }),
       });
       if (res.status === 403) {
-        toast.error("Only the owner (super admin) can generate fees. Recording a payment is still allowed.");
+        toast.error(t("Only the owner (super admin) can generate fees. Recording a payment is still allowed."));
         return;
       }
       if (!res.ok) {
-        toast.error("Failed to generate fees. Please try again.");
+        toast.error(t("Failed to generate fees. Please try again."));
         return;
       }
       const r = (await res.json()) as { created: number; skipped: number };
       setResult({ month, created: r.created, skipped: r.skipped });
       router.refresh();
     } catch {
-      toast.error("Failed to generate fees. Please try again.");
+      toast.error(t("Failed to generate fees. Please try again."));
     } finally {
       setGenerating(false);
     }
   }
 
   const tiles = [
-    { label: "Billed", value: totals.billed, Icon: ReceiptText, alert: false },
-    { label: "Paid", value: totals.paid, Icon: CheckCircle2, alert: false },
-    { label: "Outstanding", value: totals.outstanding, Icon: Circle, alert: false },
-    { label: "Overdue", value: totals.overdue, Icon: AlertCircle, alert: totals.overdue > 0 },
+    { label: t("Billed"), value: totals.billed, Icon: ReceiptText, alert: false },
+    { label: t("Paid"), value: totals.paid, Icon: CheckCircle2, alert: false },
+    { label: t("Outstanding"), value: totals.outstanding, Icon: Circle, alert: false },
+    { label: t("Overdue"), value: totals.overdue, Icon: AlertCircle, alert: totals.overdue > 0 },
   ];
 
   return (
@@ -143,7 +146,7 @@ export function ServiceFeesView({
               <Icon className={`size-4 ${alert ? "text-destructive" : "text-muted-foreground"}`} />
             </CardHeader>
             <CardContent>
-              <div className={`text-xl font-bold tabular-nums ${alert ? "text-destructive" : ""}`}>{formatMoney(value)}</div>
+              <div className={`text-xl font-bold tabular-nums ${alert ? "text-destructive" : ""}`}>{formatMoney(value, { locale: t.locale })}</div>
             </CardContent>
           </Card>
         ))}
@@ -154,7 +157,7 @@ export function ServiceFeesView({
           <CardContent className="space-y-2">
             <div className="flex flex-wrap items-end gap-3">
               <div className="space-y-1.5">
-                <Label htmlFor="generateMonth">Billing month</Label>
+                <Label htmlFor="generateMonth">{t("Billing month")}</Label>
                 <Input
                   id="generateMonth"
                   type="month"
@@ -164,16 +167,19 @@ export function ServiceFeesView({
                 />
               </div>
               <Button type="button" size="sm" disabled={generating || !month} onClick={generate}>
-                {generating ? "Generating…" : month ? `Generate fees for ${monthLabel(month)}` : "Generate fees"}
+                {generating ? t("Generating…") : month ? t("Generate fees for {month}", { month: monthLabel(month, t.locale) }) : t("Generate fees")}
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">
-              Bills every active building that has a monthly rate. Safe to run again: buildings already billed
-              for the month are skipped, never billed twice.
+              {t("Bills every active building that has a monthly rate. Safe to run again: buildings already billed for the month are skipped, never billed twice.")}
             </p>
             {result && (
               <p role="status" className="text-sm font-medium text-foreground">
-                {monthLabel(result.month)}: created {result.created}, skipped {result.skipped} (already billed)
+                {t("{month}: created {created}, skipped {skipped} (already billed)", {
+                  month: monthLabel(result.month, t.locale),
+                  created: result.created,
+                  skipped: result.skipped,
+                })}
               </p>
             )}
           </CardContent>
@@ -183,9 +189,9 @@ export function ServiceFeesView({
       {sorted.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-center rounded-lg border border-dashed border-border">
           <Building2 className="size-8 mb-2 opacity-40 text-muted-foreground" />
-          <p className="text-muted-foreground text-sm">{filtered ? "No buildings match these filters" : "No buildings yet"}</p>
+          <p className="text-muted-foreground text-sm">{filtered ? t("No buildings match these filters") : t("No buildings yet")}</p>
           <p className="text-xs text-muted-foreground mt-1">
-            {filtered ? "Try a different status, building or period" : "Service fee balances will appear once buildings are billed"}
+            {filtered ? t("Try a different status, building or period") : t("Service fee balances will appear once buildings are billed")}
           </p>
         </div>
       ) : (
@@ -193,12 +199,12 @@ export function ServiceFeesView({
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
-                {sortHead("name", "Building")}
-                {sortHead("rate", "Monthly rate", true)}
-                {sortHead("billed", "Billed", true)}
-                {sortHead("paid", "Paid", true)}
-                {sortHead("outstanding", "Outstanding", true)}
-                <TableHead className="text-right font-semibold text-foreground">Overdue</TableHead>
+                {sortHead("name", t("Building"))}
+                {sortHead("rate", t("Monthly rate"), true)}
+                {sortHead("billed", t("Billed"), true)}
+                {sortHead("paid", t("Paid"), true)}
+                {sortHead("outstanding", t("Outstanding"), true)}
+                <TableHead className="text-right font-semibold text-foreground">{t("Overdue")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -218,19 +224,19 @@ export function ServiceFeesView({
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {r.monthlyServiceFee === null ? (
-                      <span className="text-muted-foreground" title="No agreed rate: this building is never billed automatically">
-                        Not set
+                      <span className="text-muted-foreground" title={t("No agreed rate: this building is never billed automatically")}>
+                        {t("Not set")}
                       </span>
                     ) : (
                       // Display only; the string itself is never posted back from here.
-                      formatMoney(Number(r.monthlyServiceFee), { decimals: 2 })
+                      formatMoney(Number(r.monthlyServiceFee), { decimals: 2, locale: t.locale })
                     )}
                   </TableCell>
-                  <TableCell className="text-right tabular-nums">{formatMoney(r.billed)}</TableCell>
-                  <TableCell className="text-right tabular-nums">{formatMoney(r.paid)}</TableCell>
-                  <TableCell className="text-right tabular-nums font-medium">{formatMoney(r.outstanding)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatMoney(r.billed, { locale: t.locale })}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatMoney(r.paid, { locale: t.locale })}</TableCell>
+                  <TableCell className="text-right tabular-nums font-medium">{formatMoney(r.outstanding, { locale: t.locale })}</TableCell>
                   <TableCell className={`text-right tabular-nums ${r.overdue > 0 ? "text-destructive font-medium" : "text-muted-foreground"}`}>
-                    {formatMoney(r.overdue)}
+                    {formatMoney(r.overdue, { locale: t.locale })}
                   </TableCell>
                 </TableRow>
               ))}

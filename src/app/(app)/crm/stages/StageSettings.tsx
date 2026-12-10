@@ -16,6 +16,9 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { PageHeader } from "@/components/PageHeader";
+import { useT } from "@/lib/i18n/client";
+import { rich } from "@/lib/i18n/rich";
+import { stageName } from "@/lib/i18n/server-text";
 
 type StageType = "OPEN" | "WON" | "LOST";
 
@@ -42,20 +45,23 @@ type Props = {
 };
 
 const STAGE_TYPES: StageType[] = ["OPEN", "WON", "LOST"];
-const STAGE_TYPE_LABELS: Record<string, string> = { OPEN: "Open", WON: "Won", LOST: "Lost" };
+const STAGE_TYPE_KEYS = { OPEN: "Open", WON: "Won", LOST: "Lost" } as const;
 
 function StageBadge({ type }: { type: StageType }) {
+  const t = useT();
   switch (type) {
     case "WON":
-      return <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50 dark:text-green-400 dark:border-green-700 dark:bg-green-950 text-xs">{type}</Badge>;
+      return <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50 dark:text-green-400 dark:border-green-700 dark:bg-green-950 text-xs">{t.dyn(type)}</Badge>;
     case "LOST":
-      return <Badge variant="destructive" className="text-xs">{type}</Badge>;
+      return <Badge variant="destructive" className="text-xs">{t.dyn(type)}</Badge>;
     default:
-      return <Badge variant="outline" className="text-sky-700 border-sky-300 bg-sky-50 dark:text-sky-400 dark:border-sky-700 dark:bg-sky-950 text-xs">{type}</Badge>;
+      return <Badge variant="outline" className="text-sky-700 border-sky-300 bg-sky-50 dark:text-sky-400 dark:border-sky-700 dark:bg-sky-950 text-xs">{t.dyn(type)}</Badge>;
   }
 }
 
 export function StageSettings({ initialStages, scopeQuery = "", switcher, isTemplate = false }: Props) {
+  const t = useT();
+  const STAGE_TYPE_LABELS: Record<string, string> = { OPEN: t(STAGE_TYPE_KEYS.OPEN), WON: t(STAGE_TYPE_KEYS.WON), LOST: t(STAGE_TYPE_KEYS.LOST) };
   const router = useRouter();
   const [stages, setStages] = useState<Stage[]>(initialStages);
 
@@ -80,23 +86,23 @@ export function StageSettings({ initialStages, scopeQuery = "", switcher, isTemp
     });
     if (res.ok) {
       cancelEdit(stage.id);
-      toast.success("Stage saved.");
+      toast.success(t("Stage saved."));
       router.refresh();
     } else {
-      toast.error("Failed to save stage. Please try again.");
+      toast.error(t("Failed to save stage. Please try again."));
     }
   }
 
   async function handleDelete(id: string) {
     const res = await fetch(`/api/stages/${id}${scopeQuery}`, { method: "DELETE" });
     if (res.status === 409) {
-      toast.error("Move its leads first before deleting this stage.");
+      toast.error(t("Move its leads first before deleting this stage."));
     } else if (res.ok) {
       setStages((prev) => prev.filter((s) => s.id !== id));
-      toast.success("Stage deleted.");
+      toast.success(t("Stage deleted."));
       router.refresh();
     } else {
-      toast.error("Failed to delete stage. Please try again.");
+      toast.error(t("Failed to delete stage. Please try again."));
     }
   }
 
@@ -114,7 +120,7 @@ export function StageSettings({ initialStages, scopeQuery = "", switcher, isTemp
       body: JSON.stringify({ orderedIds: next.map((s) => s.id) }),
     });
     if (!res.ok) {
-      toast.error("Failed to reorder stages. Please try again.");
+      toast.error(t("Failed to reorder stages. Please try again."));
       setStages(stages);
       return;
     }
@@ -137,40 +143,41 @@ export function StageSettings({ initialStages, scopeQuery = "", switcher, isTemp
     });
     setAdding(false);
     if (!res.ok) {
-      toast.error("Failed to add stage. Please try again.");
+      toast.error(t("Failed to add stage. Please try again."));
       return;
     }
     const created = await res.json() as Stage;
     setStages((prev) => [...prev, created]);
     setNewName("");
     setNewProb(0);
-    toast.success("Stage added.");
+    toast.success(t("Stage added."));
     router.refresh();
   }
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
       <PageHeader
-        title="Stage Settings"
-        subtitle={isTemplate ? "Default stages for newly created teams." : "Manage your team's pipeline stages."}
+        title={t("Stage Settings")}
+        subtitle={isTemplate ? t("Default stages for newly created teams.") : t("Manage your team's pipeline stages.")}
         action={switcher}
       />
 
       {isTemplate && (
         <p className="rounded-lg border border-input bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-          You are editing the <span className="font-medium text-foreground">default template</span>.
-          Changes apply only to teams created later; existing teams keep their own stages.
+          {rich(t("You are editing the {template}. Changes apply only to teams created later; existing teams keep their own stages."), {
+            template: <span className="font-medium text-foreground">{t("default template")}</span>,
+          })}
         </p>
       )}
 
       {/* Pipeline stages card */}
       <Card>
         <CardHeader>
-          <CardTitle>Pipeline Stages</CardTitle>
+          <CardTitle>{t("Pipeline Stages")}</CardTitle>
         </CardHeader>
         <CardContent className="space-y-2">
           {stages.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-4 text-center">No stages yet — add one below.</p>
+            <p className="text-sm text-muted-foreground py-4 text-center">{t("No stages yet — add one below.")}</p>
           ) : (
             <div className="divide-y divide-border">
               {stages.map((stage, idx) => {
@@ -187,10 +194,10 @@ export function StageSettings({ initialStages, scopeQuery = "", switcher, isTemp
                           value={ed.name ?? stage.name}
                           onChange={(e) => setEditing((prev) => ({ ...prev, [stage.id]: { ...prev[stage.id], name: e.target.value } }))}
                           className="h-7 text-sm w-36"
-                          aria-label="Stage name"
+                          aria-label={t("Stage name")}
                         />
                       ) : (
-                        <span className="text-sm font-medium text-foreground">{stage.name}</span>
+                        <span className="text-sm font-medium text-foreground">{stageName(t, stage.name)}</span>
                       )}
                     </div>
 
@@ -208,8 +215,8 @@ export function StageSettings({ initialStages, scopeQuery = "", switcher, isTemp
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
-                            {STAGE_TYPES.map((t) => (
-                              <SelectItem key={t} value={t}>{STAGE_TYPE_LABELS[t]}</SelectItem>
+                            {STAGE_TYPES.map((st) => (
+                              <SelectItem key={st} value={st}>{STAGE_TYPE_LABELS[st]}</SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
@@ -228,7 +235,7 @@ export function StageSettings({ initialStages, scopeQuery = "", switcher, isTemp
                           value={ed.probability ?? stage.probability}
                           onChange={(e) => setEditing((prev) => ({ ...prev, [stage.id]: { ...prev[stage.id], probability: Number(e.target.value) } }))}
                           className="h-7 text-xs text-center w-full tabular-nums"
-                          aria-label="Probability"
+                          aria-label={t("Probability")}
                         />
                       ) : (
                         <span className="tabular-nums text-muted-foreground">{stage.probability}%</span>
@@ -244,7 +251,7 @@ export function StageSettings({ initialStages, scopeQuery = "", switcher, isTemp
                         className="h-7 w-7 p-0"
                         onClick={() => handleReorder(stage.id, "up")}
                         disabled={idx === 0}
-                        aria-label="Move stage up"
+                        aria-label={t("Move stage up")}
                       >
                         <ChevronUp className="h-3.5 w-3.5" />
                       </Button>
@@ -255,7 +262,7 @@ export function StageSettings({ initialStages, scopeQuery = "", switcher, isTemp
                         className="h-7 w-7 p-0"
                         onClick={() => handleReorder(stage.id, "down")}
                         disabled={idx === stages.length - 1}
-                        aria-label="Move stage down"
+                        aria-label={t("Move stage down")}
                       >
                         <ChevronDown className="h-3.5 w-3.5" />
                       </Button>
@@ -268,7 +275,7 @@ export function StageSettings({ initialStages, scopeQuery = "", switcher, isTemp
                             size="sm"
                             className="h-7 w-7 p-0 text-green-600 hover:text-green-700 hover:bg-green-50 dark:hover:bg-green-950"
                             onClick={() => saveEdit(stage)}
-                            aria-label="Save stage"
+                            aria-label={t("Save stage")}
                           >
                             <Check className="h-3.5 w-3.5" />
                           </Button>
@@ -278,7 +285,7 @@ export function StageSettings({ initialStages, scopeQuery = "", switcher, isTemp
                             size="sm"
                             className="h-7 w-7 p-0"
                             onClick={() => cancelEdit(stage.id)}
-                            aria-label="Cancel edit"
+                            aria-label={t("Cancel edit")}
                           >
                             <X className="h-3.5 w-3.5" />
                           </Button>
@@ -290,7 +297,7 @@ export function StageSettings({ initialStages, scopeQuery = "", switcher, isTemp
                           size="sm"
                           className="h-7 w-7 p-0"
                           onClick={() => startEdit(stage)}
-                          aria-label="Edit stage"
+                          aria-label={t("Edit stage")}
                         >
                           <Pencil className="h-3.5 w-3.5" />
                         </Button>
@@ -302,7 +309,7 @@ export function StageSettings({ initialStages, scopeQuery = "", switcher, isTemp
                         size="sm"
                         className="h-7 w-7 p-0 text-destructive hover:text-destructive hover:bg-destructive/10"
                         onClick={() => handleDelete(stage.id)}
-                        aria-label="Delete stage"
+                        aria-label={t("Delete stage")}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </Button>
@@ -318,36 +325,36 @@ export function StageSettings({ initialStages, scopeQuery = "", switcher, isTemp
       {/* Add stage card */}
       <Card>
         <CardHeader>
-          <CardTitle>Add Stage</CardTitle>
+          <CardTitle>{t("Add Stage")}</CardTitle>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleAdd} className="flex flex-wrap gap-3 items-end">
             <div className="space-y-1.5">
-              <Label htmlFor="new-stage-name">Name <span className="text-destructive">*</span></Label>
+              <Label htmlFor="new-stage-name">{t("Name")} <span className="text-destructive">*</span></Label>
               <Input
                 id="new-stage-name"
                 className="w-40"
-                placeholder="Stage name"
+                placeholder={t("Stage name")}
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 required
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="new-stage-type">Type</Label>
+              <Label htmlFor="new-stage-type">{t("Type")}</Label>
               <Select items={STAGE_TYPE_LABELS} value={newType} onValueChange={(v) => { if (v) setNewType(v as StageType); }}>
                 <SelectTrigger id="new-stage-type" className="w-28">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {STAGE_TYPES.map((t) => (
-                    <SelectItem key={t} value={t}>{STAGE_TYPE_LABELS[t]}</SelectItem>
+                  {STAGE_TYPES.map((st) => (
+                    <SelectItem key={st} value={st}>{STAGE_TYPE_LABELS[st]}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="new-stage-prob">Probability %</Label>
+              <Label htmlFor="new-stage-prob">{t("Probability %")}</Label>
               <Input
                 id="new-stage-prob"
                 type="number"
@@ -360,7 +367,7 @@ export function StageSettings({ initialStages, scopeQuery = "", switcher, isTemp
             </div>
             <Button type="submit" disabled={adding} className="shrink-0">
               <Plus className="h-4 w-4 mr-1.5" />
-              {adding ? "Adding…" : "Add Stage"}
+              {adding ? t("Adding…") : t("Add Stage")}
             </Button>
           </form>
         </CardContent>

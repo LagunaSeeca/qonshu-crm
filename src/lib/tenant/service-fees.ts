@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { SessionUser } from "@/lib/auth/guards";
 import { assertCan, can, ForbiddenError, NotFoundError } from "@/lib/auth/guards";
 import { BAKU_UTC_OFFSET_HOURS } from "@/lib/period-presets";
-import { getAccount, getWritableAccount } from "./accounts";
+import { getAccount, getAccountForView, getWritableAccount } from "./accounts";
 import { accountScopeWhere } from "./scope";
 
 // GATING LIVES HERE, IN THE SERVICE, NOT ONLY IN THE ROUTE HANDLERS — the same invariant
@@ -13,7 +13,7 @@ import { accountScopeWhere } from "./scope";
 // numbers into the browser on the page render.
 //
 // A SERVICE FEE IS MONEY: it is what Qonshu invoices a building. READS therefore require
-// `view_financials`, which every role holds EXCEPT ONBOARDING — a MEMBER included, unchanged, since
+// `view_financials`, which every role holds EXCEPT ONBOARDING and SUPPORT — a MEMBER included, unchanged, since
 // their own buildings' billing has always been theirs to see. WRITES go through getWritableAccount
 // (`edit_accounts`), so an assigned onboarding user cannot create, amend, delete, or flip the paid
 // state of an invoice on a building they are merely activating.
@@ -45,9 +45,8 @@ export const BillingMonthSchema = z
 
 // BILLING PERIODS ARE BAKU LOCAL TIME (UTC+4, no DST) — the product owner's explicit choice. The
 // offset comes from the one constant in period-presets.ts. TODO: unify with that module by exporting
-// month/day boundary helpers from it; the rest of the app (reports/period.ts, analytics/range.ts)
-// is still UTC, a known and accepted inconsistency. periodMonth itself stays the UTC first-of-month
-// (firstOfMonth below), because that is the @@unique key manual rows already use.
+// month/day boundary helpers from it. periodMonth itself stays the UTC first-of-month (firstOfMonth
+// below), because that is the @@unique key manual rows already use.
 const BAKU_OFFSET_MS = BAKU_UTC_OFFSET_HOURS * 3600000;
 
 // Instant of Baku-local midnight at the start of the day containing `now`.
@@ -109,6 +108,9 @@ async function requireFeeInScope(db: PrismaClient, user: SessionUser, feeId: str
   // a real fee id and 404 for an invented one — reinstating, for exactly the roles being kept out,
   // the id-probing oracle that the shared NotFoundError below exists to close.
   assertCan(user, "edit_accounts");
+  // AND THE MONEY CAPABILITY. The two used to coincide; SUPPORT edits buildings but may not see what
+  // they are billed, so without this line it could delete an invoice or mark one paid blind.
+  assertCan(user, "view_financials");
   const found = await db.serviceFee.findUnique({ where: { id: feeId } });
   if (!found || !(await getWritableAccount(db, user, found.accountId))) throw new NotFoundError("fee not in scope");
   return found;
@@ -153,7 +155,8 @@ export async function getAccountServiceFees(db: PrismaClient, user: SessionUser,
   // the refusal is the same for every id and discloses nothing — while putting it after would make
   // "403 vs 404" tell an onboarding user whether a building exists in someone else's book.
   assertCan(user, "view_financials");
-  const acc = await getAccount(db, user, accountId);
+  // READ scope: one building's fees, as shown on its page. The company roll-up below stays narrow.
+  const acc = await getAccountForView(db, user, accountId);
   if (!acc) throw new NotFoundError("account not in scope");
   const fees = await db.serviceFee.findMany({
     where: { companyId: acc.companyId, accountId },

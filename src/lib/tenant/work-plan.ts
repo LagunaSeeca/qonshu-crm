@@ -1,6 +1,6 @@
 import type { AccountTask, PlanEntry, PrismaClient, Prisma, Task, TaskKind } from "@prisma/client";
 import { assertCan, can, NotFoundError, type SessionUser } from "@/lib/auth/guards";
-import { accountScopeWhere, leadScopeWhere } from "./scope";
+import { accountScopeWhere, leadScopeWhere, planEntryScopeWhere } from "./scope";
 import { buildingClaimedError, findBuildingHolder, normalizeBuildingName } from "./building-claim";
 import { createPlanEntry } from "./plan-entries";
 
@@ -50,22 +50,25 @@ export type PlanResult =
 
 // Who the planner may book this on: themselves, when they can actually open the lead.
 //
-// Mirrors tasks.ts assertAssignable exactly — the lead's OWNER, or a COMPANY_ADMIN of the LEAD'S
-// OWN TEAM. A SUPER_ADMIN sees every lead but is not assignable (no team, no work list of its own),
+// Mirrors tasks.ts assertAssignable exactly — the lead's OWNER, somebody ASSIGNED to it, or a
+// COMPANY_ADMIN of the LEAD'S OWN TEAM. A SUPER_ADMIN sees every lead but is not assignable (no team, no work list of its own),
 // so it books the activity UNASSIGNED, which surfaces it for the lead's owner through work.ts's
 // "unassigned on a lead I own" branch rather than for nobody.
-function plannerAssignee(user: SessionUser, lead: { ownerId: string; teamId: string }): string | null {
+function plannerAssignee(
+  user: SessionUser, lead: { ownerId: string; teamId: string; assignments: { userId: string }[] },
+): string | null {
   if (user.role === "SUPER_ADMIN") return null;
   if (lead.ownerId === user.id) return user.id;
   if (user.role === "COMPANY_ADMIN" && user.teamId === lead.teamId) return user.id;
-  // A MEMBER cannot reach a lead it does not own (leadScopeWhere pins ownerId), so this is the
+  if (user.teamId === lead.teamId && lead.assignments.some((a) => a.userId === user.id)) return user.id;
+  // A MEMBER cannot reach a lead it neither owns nor is assigned to (leadScopeWhere), so this is the
   // fail-closed tail rather than a case the UI can produce.
   return null;
 }
 
 async function attachToLead(
   tx: Tx, user: SessionUser,
-  lead: { id: string; companyId: string; teamId: string; ownerId: string; title: string; companyName: string | null },
+  lead: { id: string; companyId: string; teamId: string; ownerId: string; title: string; companyName: string | null; assignments: { userId: string }[] },
   activity: PlanActivityInput,
 ): Promise<Task> {
   return tx.task.create({
@@ -80,6 +83,7 @@ async function attachToLead(
 
 const LEAD_SELECT = {
   id: true, companyId: true, teamId: true, ownerId: true, title: true, companyName: true,
+  assignments: { select: { userId: true } },
 } satisfies Prisma.LeadSelect;
 
 // FIND-OR-LINK. Pass `leadId` to plan against a lead the caller already picked, or `newBuilding` to
@@ -177,6 +181,10 @@ export async function planLeadMeeting(db: PrismaClient, user: SessionUser, args:
 export async function planAccountMeeting(
   db: PrismaClient, user: SessionUser, accountId: string, activity: PlanActivityInput,
 ): Promise<PlanResult> {
+  // THE PLANNER'S OWN GATE FIRST. `edit_accounts` used to imply "has a My Work page"; SUPPORT edits
+  // buildings and has none, so it is refused here like on every other planner route. (Support adds
+  // tasks from the building's own page: account-tasks.ts.)
+  planEntryScopeWhere(user);
   assertCan(user, "edit_accounts");
   const account = await db.account.findFirst({
     where: { AND: [accountScopeWhere(user), { id: accountId }] },

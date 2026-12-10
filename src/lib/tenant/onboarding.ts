@@ -1,6 +1,6 @@
 import type { Account, OnboardingStep, PrismaClient } from "@prisma/client";
 import { assertCan, ForbiddenError, NotFoundError, type SessionUser } from "@/lib/auth/guards";
-import { getAccount } from "./accounts";
+import { getAccount, getAccountForView } from "./accounts";
 import { accountScopeWhere } from "./scope";
 import { isStepApplicable } from "./onboarding-template";
 
@@ -67,6 +67,8 @@ function toView(s: OnboardingStep, account: Pick<Account, "takesOnlinePayments">
   };
 }
 
+// FOR WRITES AND FOR THE ASSIGNEE PICKER: the write scope. Reading the checklist uses the read scope,
+// so a team admin can follow another team's activation without being able to tick its steps.
 async function requireAccount(db: PrismaClient, user: SessionUser, accountId: string): Promise<Account> {
   assertCan(user, "manage_onboarding");
   const account = await getAccount(db, user, accountId);
@@ -95,6 +97,7 @@ async function requireStep(
 //   - the account's manager,
 //   - every user ASSIGNED to the account (AccountAssignment),
 //   - every COMPANY_ADMIN whose teamId is the account's teamId,
+//   - every SUPPORT user of the company: they open every building, and the Onboarding page is theirs,
 // restricted to ACTIVE users of the account's own company. Same derivation as accountScopeWhere.
 async function assigneeSet(db: PrismaClient, account: Account): Promise<{ id: string; name: string }[]> {
   return db.user.findMany({
@@ -105,6 +108,7 @@ async function assigneeSet(db: PrismaClient, account: Account): Promise<{ id: st
         { id: account.accountManagerId },
         { accountAssignments: { some: { accountId: account.id } } },
         { role: "COMPANY_ADMIN", teamId: account.teamId },
+        { role: "SUPPORT" },
       ],
     },
     select: { id: true, name: true },
@@ -127,7 +131,9 @@ export async function listOnboardingAssignees(
 export async function listOnboardingSteps(
   db: PrismaClient, user: SessionUser, accountId: string,
 ): Promise<OnboardingStepView[]> {
-  const account = await requireAccount(db, user, accountId);
+  assertCan(user, "manage_onboarding");
+  const account = await getAccountForView(db, user, accountId);
+  if (!account) throw new NotFoundError("account not in scope");
   const steps = await db.onboardingStep.findMany({ where: { accountId: account.id }, orderBy: { position: "asc" } });
   const names = await userNames(db, steps.flatMap((s) => [s.completedById, s.assigneeId]));
   return steps.map((s) => toView(s, account, names));

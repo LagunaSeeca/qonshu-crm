@@ -2,6 +2,7 @@
 // (which parses the URL) and the tests all agree. Nothing here reads the clock: `nowIso` is the
 // server's one "now" for the render.
 
+import type { Translator } from "@/lib/i18n/core";
 import {
   DUE_BUCKET_LABELS,
   adoptAreaKey,
@@ -89,20 +90,20 @@ export type RowGroup = { key: string; label: string; rows: ProspectRow[] };
 
 const BUCKET_ORDER: DueBucket[] = ["overdue", "today", "next7", "later", "done", "none"];
 
-export function groupRows(rows: ProspectRow[], by: GroupBy, nowIso: string): RowGroup[] {
+export function groupRows(rows: ProspectRow[], by: GroupBy, nowIso: string, t: Translator): RowGroup[] {
   const map = new Map<string, RowGroup>();
   for (const r of rows) {
     let key: string;
     let label: string;
     if (by === "area") {
       key = r.areaKey;
-      label = r.area || "No area";
+      label = r.area || t("No area");
     } else if (by === "plan") {
       key = r.planId ?? "";
-      label = r.planName ?? "No plan";
+      label = r.planName ?? t("No plan");
     } else {
       key = dueBucket(r, nowIso);
-      label = DUE_BUCKET_LABELS[key as DueBucket];
+      label = t(DUE_BUCKET_LABELS[key as DueBucket]);
     }
     const g = map.get(key) ?? { key, label, rows: [] };
     g.rows.push(r);

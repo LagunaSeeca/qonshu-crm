@@ -15,6 +15,8 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { OwnerSelectItems } from "@/components/OwnerSelectItems";
+import { useT } from "@/lib/i18n/client";
+import { serverText } from "@/lib/i18n/server-text";
 import {
   Select,
   SelectContent,
@@ -34,12 +36,14 @@ type Props = {
 };
 
 export function AccountCreate({ owners = [], currentUserId, role, canGrantPartnerAccess = false }: Props) {
-  const isSuper = role === "SUPER_ADMIN";
+  // Nobody to default to: neither role can manage a building, so one has to be named.
+  const isSuper = role === "SUPER_ADMIN" || role === "SUPPORT";
   // A member always manages what they create — no picker at all (the server ignores a supplied one).
   const showManagerPicker = role !== "MEMBER";
   // Default to the CURRENT user, never owners[0]: that is usually the admin, and under owner-only
   // visibility a member's own new account would vanish from their view. The owner has no default.
   const defaultManager = isSuper ? "" : currentUserId;
+  const t = useT();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
@@ -75,11 +79,11 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (partnerLoginInvalid) {
-      toast.error("Partner login password must be at least 8 characters");
+      toast.error(t("Partner login password must be at least 8 characters"));
       return;
     }
     if (showManagerPicker && !accountManagerId) {
-      toast.error("Choose who manages this building");
+      toast.error(t("Choose who manages this building"));
       return;
     }
     setLoading(true);
@@ -101,7 +105,7 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
       });
       if (r.ok) {
         const body = await r.json().catch(() => ({}));
-        toast.success(body?.partnerUser ? "Building created with a partner login" : "Building created");
+        toast.success(body?.partnerUser ? t("Building created with a partner login") : t("Building created"));
         reset();
         setOpen(false);
         router.refresh();
@@ -109,13 +113,13 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
         // building_claimed: another salesperson already registered this building. Show the
         // server's message verbatim and keep the dialog open so the name can be edited.
         const body = await r.json().catch(() => ({}));
-        toast.error(body?.error === "building_claimed" && body?.message ? body.message : (body?.message ?? "That login email is already in use"));
+        toast.error(serverText(t, body?.message, t("That login email is already in use")));
       } else {
         const body = await r.json().catch(() => ({}));
-        toast.error(body?.error ?? "Failed to create building");
+        toast.error(serverText(t, body?.error, t("Failed to create building")));
       }
     } catch {
-      toast.error("Failed to create building");
+      toast.error(t("Failed to create building"));
     } finally {
       setLoading(false);
     }
@@ -123,26 +127,26 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button size="sm"><Plus className="h-4 w-4 mr-1.5" />New building</Button>} />
+      <DialogTrigger render={<Button size="sm"><Plus className="h-4 w-4 mr-1.5" />{t("New building")}</Button>} />
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Create building</DialogTitle>
+          <DialogTitle>{t("Create building")}</DialogTitle>
         </DialogHeader>
         <form onSubmit={submit} id="account-create-form" className="space-y-4 pt-2">
           <div className="space-y-1.5">
             <Label htmlFor="ac-name">
-              Building name <span className="text-destructive">*</span>
+              {t("Building name")} <span className="text-destructive">*</span>
             </Label>
             <Input
               id="ac-name"
-              placeholder="Residential complex / building"
+              placeholder={t("Residential complex / building")}
               value={name}
               onChange={(e) => setName(e.target.value)}
               required
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="ac-website">Website</Label>
+            <Label htmlFor="ac-website">{t("Website")}</Label>
             <Input
               id="ac-website"
               placeholder="https://example.com"
@@ -151,10 +155,10 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="ac-industry">Industry</Label>
+            <Label htmlFor="ac-industry">{t("Industry")}</Label>
             <Input
               id="ac-industry"
-              placeholder="e.g. SaaS"
+              placeholder={t("e.g. SaaS")}
               value={industry}
               onChange={(e) => setIndustry(e.target.value)}
             />
@@ -163,22 +167,22 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
               here would let one team pull another's debt, payments and unit-level owner
               names/phones — assignment is SUPER_ADMIN-only (Partner links). */}
           <div className="space-y-1.5">
-            <Label>Analytics partner link</Label>
+            <Label>{t("Analytics partner link")}</Label>
             <p className="rounded-lg border border-input bg-muted/40 px-2.5 py-2 text-sm text-muted-foreground">
-              Not linked yet — the owner links the external partner after the building exists.
+              {t("Not linked yet — the owner links the external partner after the building exists.")}
             </p>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="ac-contact-name">Primary contact name</Label>
+            <Label htmlFor="ac-contact-name">{t("Primary contact name")}</Label>
             <Input
               id="ac-contact-name"
-              placeholder="Contact name"
+              placeholder={t("Contact name")}
               value={primaryContactName}
               onChange={(e) => setPrimaryContactName(e.target.value)}
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="ac-contact-email">Primary contact email</Label>
+            <Label htmlFor="ac-contact-email">{t("Primary contact email")}</Label>
             <Input
               id="ac-contact-email"
               type="email"
@@ -190,11 +194,11 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
           {showManagerPicker && (
             <div className="space-y-1.5">
               <Label htmlFor="ac-manager">
-                Building manager {isSuper && <span className="text-destructive">*</span>}
+                {t("Building manager")} {isSuper && <span className="text-destructive">*</span>}
               </Label>
               <Select items={managerItems} value={accountManagerId} onValueChange={(v) => { if (v !== null) setAccountManagerId(v); }}>
                 <SelectTrigger id="ac-manager">
-                  <SelectValue placeholder={isSuper ? "Choose a manager" : "Select manager"} />
+                  <SelectValue placeholder={isSuper ? t("Choose a manager") : t("Select manager")} />
                 </SelectTrigger>
                 <SelectContent>
                   <OwnerSelectItems owners={owners} grouped={isSuper} />
@@ -211,7 +215,7 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
               className="flex w-full items-center justify-between text-sm font-medium text-foreground cursor-pointer"
               aria-expanded={showPartnerLogin}
             >
-              Give this partner portal access (optional)
+              {t("Give this partner portal access (optional)")}
               <ChevronDown
                 className={`h-4 w-4 text-muted-foreground transition-transform duration-150 ${showPartnerLogin ? "rotate-180" : ""}`}
               />
@@ -219,19 +223,19 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
             {showPartnerLogin && (
               <div className="space-y-4 pt-3">
                 <p className="text-xs text-muted-foreground">
-                  The partner signs in with this email/password and sees only their own analytics & records.
+                  {t("The partner signs in with this email/password and sees only their own analytics & records.")}
                 </p>
                 <div className="space-y-1.5">
-                  <Label htmlFor="ac-partner-name">Name</Label>
+                  <Label htmlFor="ac-partner-name">{t("Name")}</Label>
                   <Input
                     id="ac-partner-name"
-                    placeholder="Defaults to building name"
+                    placeholder={t("Defaults to building name")}
                     value={partnerName}
                     onChange={(e) => setPartnerName(e.target.value)}
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="ac-partner-email">Login email</Label>
+                  <Label htmlFor="ac-partner-email">{t("Login email")}</Label>
                   <Input
                     id="ac-partner-email"
                     type="email"
@@ -241,17 +245,17 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label htmlFor="ac-partner-password">Password</Label>
+                  <Label htmlFor="ac-partner-password">{t("Password")}</Label>
                   <Input
                     id="ac-partner-password"
                     type="password"
-                    placeholder="Min 8 characters"
+                    placeholder={t("Min 8 characters")}
                     value={partnerPassword}
                     onChange={(e) => setPartnerPassword(e.target.value)}
                     minLength={8}
                   />
                   {partnerLoginInvalid && (
-                    <p className="text-xs text-destructive">Password must be at least 8 characters</p>
+                    <p className="text-xs text-destructive">{t("Password must be at least 8 characters")}</p>
                   )}
                 </div>
               </div>
@@ -261,10 +265,10 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
         </form>
         <DialogFooter className="pt-2">
           <Button variant="outline" type="button" onClick={() => setOpen(false)} disabled={loading}>
-            Cancel
+            {t("Cancel")}
           </Button>
           <Button type="submit" form="account-create-form" disabled={loading || partnerLoginInvalid}>
-            {loading ? "Creating…" : "Create building"}
+            {loading ? t("Creating…") : t("Create building")}
           </Button>
         </DialogFooter>
       </DialogContent>

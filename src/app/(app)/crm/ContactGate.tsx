@@ -34,11 +34,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useT } from "@/lib/i18n/client";
+import { createTranslator, type MessageKey, type Translator } from "@/lib/i18n/core";
+import { serverText } from "@/lib/i18n/server-text";
 
 /** The two fields a `requiresContact` stage demands. Mirrors `ContactField` in leads.ts. */
 export type ContactField = "contactName" | "phone";
 
-export const CONTACT_FIELD_LABELS: Record<ContactField, string> = {
+export const CONTACT_FIELD_LABELS: Record<ContactField, MessageKey> = {
   contactName: "Contact name",
   phone: "Phone",
 };
@@ -108,25 +111,24 @@ function isContactField(value: unknown): value is ContactField {
 export function parseContactRefusal(
   status: number,
   body: unknown,
+  t: Translator = createTranslator("en"),
 ): { message: string; fields: ContactField[] } | null {
   if (status !== 400) return null;
   const b = body as { error?: unknown; message?: unknown; fields?: unknown } | null;
   if (!b || b.error !== "contact_required") return null;
   const fields = Array.isArray(b.fields) ? b.fields.filter(isContactField) : [];
   return {
-    message:
-      typeof b.message === "string" && b.message.trim()
-        ? b.message
-        : "This stage needs the contact's name and phone number.",
+    message: serverText(t, b.message, t("This stage needs the contact's name and phone number.")),
     fields,
   };
 }
 
 /** "Missing contact name", "Missing contact name and phone" — for the badge's `title`. */
-export function missingContactTitle(fields: ContactField[]): string {
-  const names = fields.map((f) => CONTACT_FIELD_LABELS[f].toLowerCase());
-  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
-  return `This stage requires contact details — missing ${list ?? "contact details"}.`;
+export function missingContactTitle(fields: ContactField[], t: Translator = createTranslator("en")): string {
+  const names = fields.map((f) => t(CONTACT_FIELD_LABELS[f]).toLowerCase());
+  const list =
+    names.length > 1 ? t("{first} and {last}", { first: names.slice(0, -1).join(", "), last: names[names.length - 1] }) : names[0];
+  return t("This stage requires contact details — missing {list}.", { list: list ?? t("contact details") });
 }
 
 /**
@@ -135,8 +137,9 @@ export function missingContactTitle(fields: ContactField[]): string {
  * the badge answers "which bit?" without opening the lead.
  */
 export function MissingContactBadge({ fields, className }: { fields: ContactField[]; className?: string }) {
+  const t = useT();
   if (fields.length === 0) return null;
-  const title = missingContactTitle(fields);
+  const title = missingContactTitle(fields, t);
   return (
     <Badge
       variant="outline"
@@ -150,7 +153,7 @@ export function MissingContactBadge({ fields, className }: { fields: ContactFiel
       ].join(" ")}
     >
       <AlertTriangle className="size-3 shrink-0" aria-hidden />
-      Missing contact
+      {t("Missing contact")}
     </Badge>
   );
 }
@@ -199,6 +202,7 @@ export function ContactDialog({
   onCancel,
   onConfirm,
 }: ContactDialogProps) {
+  const t = useT();
   // Seeded from whatever IS on file: usually one of the two is already filled, and retyping it
   // would be the dialog's own fault.
   const [contactName, setContactName] = React.useState(lead.contactName ?? "");
@@ -241,17 +245,17 @@ export function ContactDialog({
             making every message below dead code. One validator, one wording. */}
         <form onSubmit={handleSubmit} noValidate className="grid gap-4">
           <DialogHeader>
-            <DialogTitle>Add contact details</DialogTitle>
+            <DialogTitle>{t("Add contact details")}</DialogTitle>
             <DialogDescription>
               {stageName
-                ? `${stageName} needs a contact name and a phone number before a lead can sit there.`
-                : "This stage needs a contact name and a phone number."}
+                ? t("{stage} needs a contact name and a phone number before a lead can sit there.", { stage: stageName })
+                : t("This stage needs a contact name and a phone number.")}
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-1.5">
             <Label htmlFor="gate-contact-name">
-              Contact name <span className="text-destructive">*</span>
+              {t("Contact name")} <span className="text-destructive">*</span>
             </Label>
             <Input
               id="gate-contact-name"
@@ -262,13 +266,13 @@ export function ContactDialog({
               onChange={(e) => setContactName(e.target.value)}
             />
             {shown.contactName && (
-              <p id="gate-contact-name-error" className="text-xs text-destructive">{shown.contactName}</p>
+              <p id="gate-contact-name-error" className="text-xs text-destructive">{t.dyn(shown.contactName)}</p>
             )}
           </div>
 
           <div className="space-y-1.5">
             <Label htmlFor="gate-contact-phone">
-              Phone <span className="text-destructive">*</span>
+              {t("Phone")} <span className="text-destructive">*</span>
             </Label>
             <Input
               id="gate-contact-phone"
@@ -279,12 +283,12 @@ export function ContactDialog({
               onChange={(e) => setPhone(e.target.value)}
             />
             {shown.phone && (
-              <p id="gate-contact-phone-error" className="text-xs text-destructive">{shown.phone}</p>
+              <p id="gate-contact-phone-error" className="text-xs text-destructive">{t.dyn(shown.phone)}</p>
             )}
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="gate-contact-email">Email (optional)</Label>
+            <Label htmlFor="gate-contact-email">{t("Email (optional)")}</Label>
             <Input
               id="gate-contact-email"
               type="email"
@@ -299,10 +303,10 @@ export function ContactDialog({
 
           <DialogFooter>
             <Button type="button" variant="outline" disabled={submitting} onClick={onCancel}>
-              Cancel
+              {t("Cancel")}
             </Button>
             {/* Never disabled: a dead submit button is indistinguishable from a broken one. */}
-            <Button type="submit">{submitting ? "Saving…" : "Save and continue"}</Button>
+            <Button type="submit">{submitting ? t("Saving…") : t("Save and continue")}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

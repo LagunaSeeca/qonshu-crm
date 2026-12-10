@@ -4,6 +4,9 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/core";
+import { serverText } from "@/lib/i18n/server-text";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import {
@@ -34,7 +37,7 @@ type PartnerListState =
   | { status: "not_configured" }
   | { status: "error" };
 
-const ERROR_MESSAGES: Record<string, string> = {
+const ERROR_MESSAGES: Record<string, MessageKey> = {
   partner_already_claimed: "That partner is already linked to another building.",
   partner_name_held:
     "Another lead or building already claims that name. Reassign that record first.",
@@ -47,6 +50,7 @@ const ERROR_MESSAGES: Record<string, string> = {
 };
 
 export function PartnerAssign({ accounts }: { accounts: AccountOption[] }) {
+  const t = useT();
   const router = useRouter();
   const [accountId, setAccountId] = useState("");
   const [partnerName, setPartnerName] = useState("");
@@ -97,19 +101,20 @@ export function PartnerAssign({ accounts }: { accounts: AccountOption[] }) {
         // building_claimed / partner_name_held carry the server's own message, which names the
         // record holding the building; show it verbatim. The assignment form stays as it is so the
         // admin can pick a different partner.
+        const known = ERROR_MESSAGES[body?.error];
         toast.error(
-          (body?.error === "building_claimed" || body?.error === "partner_name_held") && body?.message
-            ? body.message
-            : (ERROR_MESSAGES[body?.error] ?? body?.message ?? "Failed to update the partner link"),
+          known && !((body?.error === "building_claimed" || body?.error === "partner_name_held") && body?.message)
+            ? t(known)
+            : serverText(t, body?.message, t("Failed to update the partner link")),
         );
         return;
       }
-      toast.success(nextKey ? `Linked to "${nextKey}"` : "Partner link cleared");
+      toast.success(nextKey ? t('Linked to "{name}"', { name: nextKey }) : t("Partner link cleared"));
       setPartnerName("");
       reloadPartners();
       router.refresh();
     } catch {
-      toast.error("Failed to update the partner link");
+      toast.error(t("Failed to update the partner link"));
     } finally {
       setSaving(false);
     }
@@ -125,17 +130,16 @@ export function PartnerAssign({ accounts }: { accounts: AccountOption[] }) {
   return (
     <Card className="w-full max-w-lg shadow-sm">
       <CardHeader className="pb-4">
-        <CardTitle>Partner link</CardTitle>
+        <CardTitle>{t("Partner link")}</CardTitle>
         <CardDescription>
-          The external partner namespace is shared across every team, so linking a building to
-          a partner is an owner-only action. Team admins and members see the link read-only.
+          {t("The external partner namespace is shared across every team, so linking a building to a partner is an owner-only action. Team admins and members see the link read-only.")}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <div className="space-y-1.5">
-          <Label htmlFor="pa-account">Building</Label>
+          <Label htmlFor="pa-account">{t("Building")}</Label>
           {accounts.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No buildings yet.</p>
+            <p className="text-sm text-muted-foreground">{t("No buildings yet.")}</p>
           ) : (
             <Select
               items={accountItems}
@@ -146,7 +150,7 @@ export function PartnerAssign({ accounts }: { accounts: AccountOption[] }) {
               }}
             >
               <SelectTrigger id="pa-account" className="w-full">
-                <SelectValue placeholder="Select a building" />
+                <SelectValue placeholder={t("Select a building")} />
               </SelectTrigger>
               <SelectContent>
                 {accounts.map((a) => (
@@ -159,37 +163,37 @@ export function PartnerAssign({ accounts }: { accounts: AccountOption[] }) {
 
         {selected && (
           <p className="text-sm">
-            <span className="text-muted-foreground">Currently linked to: </span>
+            <span className="text-muted-foreground">{t("Currently linked to:")} </span>
             {selected.externalPartnerKey ? (
               <span className="font-medium">{selected.externalPartnerKey}</span>
             ) : selected.partnerLinkPending ? (
               <span className="text-muted-foreground italic">
-                nothing yet — a link is awaiting your confirmation above
+                {t("nothing yet — a link is awaiting your confirmation above")}
               </span>
             ) : (
-              <span className="text-muted-foreground italic">not linked yet</span>
+              <span className="text-muted-foreground italic">{t("not linked yet")}</span>
             )}
           </p>
         )}
 
         <div className="space-y-1.5">
-          <Label htmlFor="pa-partner">Assign an unclaimed partner</Label>
+          <Label htmlFor="pa-partner">{t("Assign an unclaimed partner")}</Label>
           {list.status === "loading" ? (
-            <p className="text-sm text-muted-foreground">Loading partners…</p>
+            <p className="text-sm text-muted-foreground">{t("Loading partners…")}</p>
           ) : list.status === "not_configured" ? (
             <p className="text-sm text-muted-foreground">
-              PARTNER_API_KEY isn&apos;t configured, so there is no live partner list.
+              {t("PARTNER_API_KEY isn't configured, so there is no live partner list.")}
             </p>
           ) : list.status === "error" ? (
             <p className="text-sm text-amber-600 dark:text-amber-400">
-              Couldn&apos;t load the partner list.{" "}
+              {t("Couldn't load the partner list.")}{" "}
               <button type="button" onClick={reloadPartners} className="underline cursor-pointer">
-                Retry
+                {t("Retry")}
               </button>
             </p>
           ) : list.partners.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              Every live partner is already linked to a building.
+              {t("Every live partner is already linked to a building.")}
             </p>
           ) : (
             <Select
@@ -198,7 +202,7 @@ export function PartnerAssign({ accounts }: { accounts: AccountOption[] }) {
               onValueChange={(v) => setPartnerName(v ?? "")}
             >
               <SelectTrigger id="pa-partner" className="w-full">
-                <SelectValue placeholder="Select a partner" />
+                <SelectValue placeholder={t("Select a partner")} />
               </SelectTrigger>
               <SelectContent>
                 {list.partners.map((p) => (
@@ -212,7 +216,7 @@ export function PartnerAssign({ accounts }: { accounts: AccountOption[] }) {
         <div className="flex gap-2 pt-1">
           <Button type="button" onClick={() => void save(partnerName)} disabled={!canAssign}>
             {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            Assign
+            {t("Assign")}
           </Button>
           <Button
             type="button"
@@ -220,7 +224,7 @@ export function PartnerAssign({ accounts }: { accounts: AccountOption[] }) {
             onClick={() => void save(null)}
             disabled={!selected?.externalPartnerKey || saving}
           >
-            Clear link
+            {t("Clear link")}
           </Button>
         </div>
       </CardContent>

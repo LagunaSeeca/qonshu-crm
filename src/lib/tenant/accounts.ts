@@ -3,7 +3,11 @@ import type { PrismaClient, Account, AccountStatus, User } from "@prisma/client"
 import { assertCan, ForbiddenError, isAdmin, NotFoundError, type SessionUser } from "@/lib/auth/guards";
 import { removeLeadDir } from "@/lib/files/storage";
 import { hashPassword } from "@/lib/auth/password";
-import { accountScopeWhere, resolveAssignableOwner, type AssignableOwner } from "./scope";
+import {
+  accountReadScopeWhere, accountScopeWhere, resolveAccountManager, resolveAssignableOwner,
+  resolveConvertedLeadOwner, type AccountScope, type AssignableOwner,
+} from "./scope";
+import { carryAssigneesToAccount } from "./lead-assignments";
 import { assertBuildingUnclaimed, normalizeBuildingName } from "./building-claim";
 import { recordPartnerLinkChange } from "./partner-link-audit";
 import { seedOnboardingChecklist } from "./onboarding-seed";
@@ -163,7 +167,7 @@ function assertTrialOrder(startsAt: Date, endsAt: Date): void {
 function assertStatusTransition(from: AccountStatus, to: AccountStatus): void {
   if (from === to) return;
   if (to === "DEMO") {
-    throw new InvalidStatusTransitionError("invalid_status_transition: an account can only start as DEMO");
+    throw new InvalidStatusTransitionError("invalid_status_transition: a building can only start as DEMO");
   }
   if (from === "DEMO" && to !== "ACTIVE" && to !== "CHURNED") {
     throw new InvalidStatusTransitionError("invalid_status_transition: a trial can only be activated or churned");
@@ -200,13 +204,19 @@ export type CreateAccountOptions = {
 // manager is not a request field at all: it is the lead's own owner, already validated when the
 // lead was created or reassigned. `opts.teamId` is set ONLY by lead conversion (no route schema
 // accepts it), which is what marks that path — see CreateAccountOptions above.
+//
+// AND ONE FOR AN ASSIGNEE. A MEMBER converting a lead they are only ASSIGNED to would otherwise
+// become the building's manager, because resolveAssignableOwner always answers "yourself" for a
+// MEMBER. The manager is the person in charge of the lead, whoever pressed the button.
 async function resolveOwnership(
   db: PrismaClient, user: SessionUser, data: NewAccountData, opts?: CreateAccountOptions,
 ): Promise<{ owner: AssignableOwner; companyId: string }> {
   const converted = opts?.teamId && data.accountManagerId
     ? await loadSuperAdminLeadOwner(db, data.accountManagerId, opts.teamId)
+      ?? await resolveConvertedLeadOwner(db, user, data.accountManagerId, opts.teamId)
     : null;
-  const resolved = converted ?? await resolveAssignableOwner(db, user, data.accountManagerId);
+  // resolveAccountManager is resolveAssignableOwner plus SUPPORT, who must name the manager.
+  const resolved = converted ?? await resolveAccountManager(db, user, data.accountManagerId);
   const teamId = opts?.teamId ?? resolved.teamId;
   const team = await db.team.findUnique({ where: { id: teamId }, select: { companyId: true } });
   // Fail closed rather than fall back to user.companyId: a teamId with no team is a data bug, and
@@ -285,6 +295,10 @@ async function insertAccount(
     // not granting — the same as any member.
     partnerLinkProposedById: pendingKey === null ? null : user.id,
   } });
+
+  // The people who worked the lead keep the building. In this transaction, so a building can never
+  // exist without the access it was supposed to come with.
+  if (data.sourceLeadId) await carryAssigneesToAccount(tx, account, data.sourceLeadId, user.id);
 
   // SEED HOOK (a): an account that is born ACTIVE has a signed contract from day one, so its
   // onboarding checklist starts now. This covers BOTH manual creation and the Won -> convert path
@@ -463,7 +477,7 @@ async function assertNoActivePartnerLogin(db: PrismaClient, accountId: string): 
     where: { accountId, role: "PARTNER_VIEWER", status: "ACTIVE" },
     select: { id: true },
   });
-  if (existing) throw new PartnerLoginExistsError("this account already has an active partner login");
+  if (existing) throw new PartnerLoginExistsError("this building already has an active partner login");
 }
 
 export type PartnerLoginRow = { id: string; name: string; email: string; status: User["status"] };
@@ -526,7 +540,23 @@ export async function createPartnerLogin(
   });
 }
 
-export function listAccounts(db: PrismaClient, user: SessionUser, opts?: { status?: AccountStatus; accountManagerId?: string; q?: string }): Promise<Account[]> {
+export type AccountListOptions = { status?: AccountStatus; accountManagerId?: string; q?: string };
+
+// THE SAME LIST OVER THE READ SCOPE: for a COMPANY_ADMIN, every team's buildings instead of their
+// own (accountReadScopeWhere). Identical to listAccounts for every other role.
+//
+// A separate function and not an option, so that widening a caller is visible at the call site.
+// Only for surfaces that show rows and change nothing: the Buildings list and usage analytics. A
+// picker that feeds a write (My Work, partner logins) and the reports stay on listAccounts.
+export function listAccountsForView(db: PrismaClient, user: SessionUser, opts?: AccountListOptions): Promise<Account[]> {
+  return findAccounts(db, accountReadScopeWhere(user), opts);
+}
+
+export function listAccounts(db: PrismaClient, user: SessionUser, opts?: AccountListOptions): Promise<Account[]> {
+  return findAccounts(db, accountScopeWhere(user), opts);
+}
+
+function findAccounts(db: PrismaClient, scope: AccountScope, opts?: AccountListOptions): Promise<Account[]> {
   // accountScopeWhere (./scope.ts) is the single source of truth: manager-or-assigned inside their
   // own team for a MEMBER, own team for a team admin, assigned-only for ONBOARDING, the whole
   // company for a super admin given a company, and exactly one id for a PARTNER_VIEWER. The local
@@ -551,16 +581,28 @@ export function listAccounts(db: PrismaClient, user: SessionUser, opts?: { statu
     { name: { contains: opts.q, mode: "insensitive" } },
     { industry: { contains: opts.q, mode: "insensitive" } },
   ] });
-  const scope = accountScopeWhere(user);
   const where: Prisma.AccountWhereInput = filters.length > 0 ? { AND: [scope, ...filters] } : scope;
   // `id` breaks ties: equal updatedAt values would otherwise order nondeterministically, and
   // the partner dedup in company-analytics.ts takes the FIRST account per partner off this list.
   return db.account.findMany({ where, orderBy: [{ updatedAt: "desc" }, { id: "asc" }] });
 }
 
-// THE CHOKEPOINT: every account-scoped read/write flows through this. A caller who cannot see the
-// account gets null -> 404 everywhere downstream.
+// THE CHOKEPOINT: every account-scoped write, and every read that has not been deliberately widened,
+// flows through this. A caller who cannot see the account gets null -> 404 everywhere downstream.
 export async function getAccount(db: PrismaClient, user: SessionUser, id: string): Promise<Account | null> {
+  return findAccount(db, user, id, accountScopeWhere);
+}
+
+// THE READ-ONLY TWIN, over accountReadScopeWhere: it lets a COMPANY_ADMIN open another team's
+// building. NEVER resolve a mutation through it; getWritableAccount is what stops a team lead from
+// editing a building they can only look at. `canEditReadableAccount` (scope.ts) says which it is.
+export async function getAccountForView(db: PrismaClient, user: SessionUser, id: string): Promise<Account | null> {
+  return findAccount(db, user, id, accountReadScopeWhere);
+}
+
+async function findAccount(
+  db: PrismaClient, user: SessionUser, id: string, scopeOf: (user: SessionUser) => AccountScope,
+): Promise<Account | null> {
   // A partner login requesting any account other than their own, or with no accountId at all
   // (a data bug), gets nothing — checked before any query so it cannot be answered by one.
   if (user.role === "PARTNER_VIEWER" && (!user.accountId || user.accountId !== id)) {
@@ -576,7 +618,7 @@ export async function getAccount(db: PrismaClient, user: SessionUser, id: string
   if (user.role === "SUPER_ADMIN" && !user.companyId) {
     const row = await db.account.findUnique({ where: { id } });
     if (!row) return null;
-    const scope = accountScopeWhere({ ...user, companyId: row.companyId });
+    const scope = scopeOf({ ...user, companyId: row.companyId });
     return row.companyId === scope.companyId ? row : null;
   }
 
@@ -584,7 +626,7 @@ export async function getAccount(db: PrismaClient, user: SessionUser, id: string
   // a scalar `id`, so nothing of the scope was overwritten) and is still replaced, because the
   // scope now carries an `AND` and a one-key spread next to a membership filter is exactly the
   // shape that turns into a leak the first time somebody adds a second key here.
-  return db.account.findFirst({ where: { AND: [{ id }, accountScopeWhere(user)] } });
+  return db.account.findFirst({ where: { AND: [{ id }, scopeOf(user)] } });
 }
 
 // THE WRITE CHOKEPOINT. Use this, never getAccount, for anything that MUTATES an account or one of
@@ -661,7 +703,7 @@ export async function updateAccount(db: PrismaClient, user: SessionUser, id: str
   let trial: { trialStartsAt: Date; trialEndsAt: Date } | null = null;
   if (editingTrial) {
     if (found.status !== "DEMO" || (data.status !== undefined && data.status !== "DEMO")) {
-      throw new InvalidTrialError("trial dates can only be changed while the account is on trial");
+      throw new InvalidTrialError("trial dates can only be changed while the building is on trial");
     }
     // Each side falls back to what the row already holds, so extending a trial means sending the
     // new end date alone. A DEMO row always has both (the DB CHECK guarantees it); the `??` is
@@ -871,6 +913,9 @@ async function remapFieldValuesToTeam(
 export async function deleteAccount(db: PrismaClient, user: SessionUser, id: string): Promise<void> {
   const found = await getWritableAccount(db, user, id);
   if (!found) throw new NotFoundError("account not in scope");
+  // SUPPORT edits every building and deletes none: "edit all" is not "destroy". In the service and
+  // not only in the route's role list, because edit_accounts above admits them.
+  if (user.role === "SUPPORT") throw new ForbiddenError("support staff cannot delete a building");
   // found.companyId, not user.companyId: a SUPER_ADMIN has none, and the uploads directory is
   // keyed by the ACCOUNT's company either way.
   await removeLeadDir(found.companyId, `account-${id}`); // uploads/<companyId>/account-<id>

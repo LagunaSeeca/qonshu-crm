@@ -1,7 +1,7 @@
 import type { PrismaClient, AccountAsk } from "@prisma/client";
 import type { SessionUser } from "@/lib/auth/guards";
 import { assertCan, NotFoundError } from "@/lib/auth/guards";
-import { getAccount, getWritableAccount } from "./accounts";
+import { getAccountForView, getWritableAccount } from "./accounts";
 
 export async function addAsk(db: PrismaClient, user: SessionUser, accountId: string, args: { title: string; detail?: string }): Promise<AccountAsk> {
   const acc = await getWritableAccount(db, user, accountId);
@@ -10,7 +10,7 @@ export async function addAsk(db: PrismaClient, user: SessionUser, accountId: str
 }
 
 export async function listAsks(db: PrismaClient, user: SessionUser, accountId: string): Promise<AccountAsk[]> {
-  const acc = await getAccount(db, user, accountId);
+  const acc = await getAccountForView(db, user, accountId);
   if (!acc) return [];
   return db.accountAsk.findMany({ where: { companyId: acc.companyId, accountId }, orderBy: [{ status: "asc" }, { createdAt: "desc" }] });
 }

@@ -6,9 +6,11 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { PeriodControl, useDateRangeDraft } from "@/components/PeriodControl";
 import { bakuToday } from "@/lib/baku-time";
+import { useT } from "@/lib/i18n/client";
 import { isPeriodPreset, resolvePeriodPreset, type PeriodPreset } from "@/lib/period-presets";
 import { inclusiveEndDate, resolvePeriod, type PeriodKey } from "@/lib/reports/period";
 
+/** `label` is shown as given: the page translates it, since some labels are building names. */
 export type FilterOption = { value: string; label: string };
 
 const ALL_BUILDINGS = "__all__";
@@ -51,10 +53,10 @@ export function FilterBar({
   showPeriod,
   defaultPreset = "this-month",
   showSearch,
-  searchPlaceholder = "Search buildings...",
+  searchPlaceholder,
   buildingOptions,
   statusOptions,
-  statusLabel = "Status",
+  statusLabel,
   className,
 }: {
   showPeriod?: boolean;
@@ -66,6 +68,7 @@ export function FilterBar({
   statusLabel?: string;
   className?: string;
 }) {
+  const t = useT();
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -104,7 +107,7 @@ export function FilterBar({
   }
 
   const buildingItems: Record<string, string> = {
-    [ALL_BUILDINGS]: "All buildings",
+    [ALL_BUILDINGS]: t("All buildings"),
     ...Object.fromEntries((buildingOptions ?? []).map((o) => [o.value, o.label])),
   };
   const statusItems: Record<string, string> = Object.fromEntries((statusOptions ?? []).map((o) => [o.value, o.label]));
@@ -127,8 +130,8 @@ export function FilterBar({
       {showSearch && (
         <Input
           type="search"
-          aria-label="Search by building name"
-          placeholder={searchPlaceholder}
+          aria-label={t("Search by building name")}
+          placeholder={searchPlaceholder ?? t("Search buildings...")}
           value={q}
           onChange={(e) => {
             const v = e.target.value;
@@ -145,11 +148,11 @@ export function FilterBar({
           value={params.get("building") ?? ALL_BUILDINGS}
           onValueChange={(v) => { if (v) update({ building: v === ALL_BUILDINGS ? null : v }); }}
         >
-          <SelectTrigger size="sm" className="w-44" aria-label="Building">
+          <SelectTrigger size="sm" className="w-44" aria-label={t("Building")}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={ALL_BUILDINGS}>All buildings</SelectItem>
+            <SelectItem value={ALL_BUILDINGS}>{t("All buildings")}</SelectItem>
             {buildingOptions.map((o) => (
               <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>
             ))}
@@ -162,7 +165,7 @@ export function FilterBar({
           value={params.get("status") ?? statusDefault ?? ""}
           onValueChange={(v) => { if (v) update({ status: v === statusDefault ? null : v }); }}
         >
-          <SelectTrigger size="sm" className="w-36" aria-label={statusLabel}>
+          <SelectTrigger size="sm" className="w-36" aria-label={statusLabel ?? t("Status")}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

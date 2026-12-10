@@ -18,6 +18,8 @@ import {
 import { AddSettlementEntry } from "./AddSettlementEntry";
 import { PageHeader } from "@/components/PageHeader";
 import { formatMoney } from "@/lib/money";
+import type { MessageKey } from "@/lib/i18n/core";
+import { getT } from "@/lib/i18n/server";
 import { FilterBar } from "@/components/FilterBar";
 import { resolvePeriodPreset, isPeriodPreset } from "@/lib/period-presets";
 import { accountScopeWhere } from "@/lib/tenant/scope";
@@ -26,15 +28,11 @@ import { Badge } from "@/components/ui/badge";
 type Sp = Record<string, string | string[] | undefined>;
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
-const STATUS_OPTIONS = [
+const STATUS_OPTIONS: { value: string; label: MessageKey }[] = [
   { value: "all", label: "All" },
   { value: "owed", label: "Owed" },
   { value: "settled", label: "Settled" },
 ];
-
-// A historical SELF row has no Owed (Qonshu owes it nothing). "—" already means "upstream unknown"
-// on this page, and 0 would read as "settled", so it gets this distinct muted marker.
-const NA = <span className="text-muted-foreground font-normal" title="Not applicable: Qonshu no longer collects for this building">n/a</span>;
 
 export default async function SettlementsPage({ searchParams }: { searchParams: Promise<Sp> }) {
   const user = await getSessionUser();
@@ -43,6 +41,7 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
   // A MEMBER can reach this by bookmark/history/KPI link; bounce instead of letting the guard throw a 500.
   if (!can(user, "view_settlements")) redirect("/dashboard");
 
+  const t = await getT();
   const sp = await searchParams;
   const rawPeriod = first(sp.period);
   const q = first(sp.q)?.trim() || undefined;
@@ -88,13 +87,21 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
   // down, key rejected, no link). The service omits the key in that case rather than sending 0,
   // because a ₼0 Collected reads as "collected nothing" — a false statement about money. Render
   // the absence as "—", never as a number, and never with `?? 0`.
-  const money = (n: number | undefined) => (n === undefined ? "—" : formatMoney(n));
+  const money = (n: number | undefined) => (n === undefined ? "—" : formatMoney(n, { locale: t.locale }));
+
+  // A historical SELF row has no Owed (Qonshu owes it nothing). "—" already means "upstream unknown"
+  // on this page, and 0 would read as "settled", so it gets this distinct muted marker.
+  const notApplicable = (
+    <span className="text-muted-foreground font-normal" title={t("Not applicable: Qonshu no longer collects for this building")}>
+      {t("n/a")}
+    </span>
+  );
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Settlements"
-        subtitle="Card money Qonshu collects for buildings, and what has been transferred"
+        title={t("Settlements")}
+        subtitle={t("Card money Qonshu collects for buildings, and what has been transferred")}
         action={
           can(user, "write_settlements") && (
             <AddSettlementEntry accounts={transferTargets} />
@@ -103,14 +110,14 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
       />
 
       <Suspense fallback={null}>
-        <FilterBar showPeriod showSearch buildingOptions={buildingOptions} statusOptions={STATUS_OPTIONS} />
+        <FilterBar showPeriod showSearch buildingOptions={buildingOptions} statusOptions={STATUS_OPTIONS.map((o) => ({ value: o.value, label: t(o.label) }))} />
       </Suspense>
 
       {!totals ? (
         <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3">
-          <p className="text-sm font-medium text-foreground">Invalid date range</p>
+          <p className="text-sm font-medium text-foreground">{t("Invalid date range")}</p>
           <p className="text-xs text-muted-foreground mt-1">
-            Check that both dates are valid and that the start is not after the end.
+            {t("Check that both dates are valid and that the start is not after the end.")}
           </p>
         </div>
       ) : (<>
@@ -120,11 +127,13 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
           Collected - Transferred != Owed while this banner is showing. */}
       {totals.partial && (
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3">
-          <p className="text-sm font-medium text-foreground">Partial data</p>
+          <p className="text-sm font-medium text-foreground">{t("Partial data")}</p>
           <p className="text-xs text-muted-foreground mt-1">
-            Collected could not be retrieved for {totals.degradedAccountIds.length}{" "}
-            {totals.degradedAccountIds.length === 1 ? "building" : "buildings"}, shown as “—” below.
-            The Collected and Owed totals cover only the buildings that responded.
+            {t.n(
+              totals.degradedAccountIds.length,
+              "Collected could not be retrieved for {count} building, shown as “—” below. The Collected and Owed totals cover only the buildings that responded.",
+              "Collected could not be retrieved for {count} buildings, shown as “—” below. The Collected and Owed totals cover only the buildings that responded.",
+            )}
           </p>
         </div>
       )}
@@ -133,7 +142,7 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <Card size="sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground">Collected</CardTitle>
+            <CardTitle className="text-xs font-medium text-muted-foreground">{t("Collected")}</CardTitle>
             <ArrowDownCircle className="size-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
@@ -142,16 +151,16 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
         </Card>
         <Card size="sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground">Transferred</CardTitle>
+            <CardTitle className="text-xs font-medium text-muted-foreground">{t("Transferred")}</CardTitle>
             <ArrowUpCircle className="size-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl font-bold tabular-nums">{formatMoney(totals.transferred)}</div>
+            <div className="text-xl font-bold tabular-nums">{formatMoney(totals.transferred, { locale: t.locale })}</div>
           </CardContent>
         </Card>
         <Card size="sm">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-xs font-medium text-muted-foreground">Owed</CardTitle>
+            <CardTitle className="text-xs font-medium text-muted-foreground">{t("Owed")}</CardTitle>
             <Landmark className="size-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
@@ -165,10 +174,10 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
         <div className="flex flex-col items-center justify-center py-16 text-center rounded-lg border border-dashed border-border">
           <Landmark className="size-8 mb-2 opacity-40 text-muted-foreground" />
           <p className="text-muted-foreground text-sm">
-            {q || building || status ? "No buildings match these filters" : "No buildings yet"}
+            {q || building || status ? t("No buildings match these filters") : t("No buildings yet")}
           </p>
           <p className="text-xs text-muted-foreground mt-1">
-            {q || building || status ? "Try clearing the search or status filter" : "Settlement balances will appear once buildings have entries"}
+            {q || building || status ? t("Try clearing the search or status filter") : t("Settlement balances will appear once buildings have entries")}
           </p>
         </div>
       ) : (
@@ -176,10 +185,10 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableHead className="font-semibold text-foreground">Building</TableHead>
-                <TableHead className="text-right font-semibold text-foreground">Collected</TableHead>
-                <TableHead className="text-right font-semibold text-foreground">Transferred</TableHead>
-                <TableHead className="text-right font-semibold text-foreground">Owed</TableHead>
+                <TableHead className="font-semibold text-foreground">{t("Building")}</TableHead>
+                <TableHead className="text-right font-semibold text-foreground">{t("Collected")}</TableHead>
+                <TableHead className="text-right font-semibold text-foreground">{t("Transferred")}</TableHead>
+                <TableHead className="text-right font-semibold text-foreground">{t("Owed")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -202,18 +211,18 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
                       <Badge
                         variant="secondary"
                         className="ml-2 align-middle"
-                        title="Qonshu no longer collects for this building, but transfers were recorded in this period"
+                        title={t("Qonshu no longer collects for this building, but transfers were recorded in this period")}
                       >
-                        No longer collecting
+                        {t("No longer collecting")}
                       </Badge>
                     )}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{money(r.collected)}</TableCell>
                   <TableCell className="text-right tabular-nums">
-                    {formatMoney(r.transferred)}
+                    {formatMoney(r.transferred, { locale: t.locale })}
                   </TableCell>
                   <TableCell className="text-right tabular-nums font-medium">
-                    {r.historical && r.collectionMode === "SELF" ? NA : money(r.remaining ?? r.owed)}
+                    {r.historical && r.collectionMode === "SELF" ? notApplicable : money(r.remaining ?? r.owed)}
                   </TableCell>
                 </TableRow>
               ))}

@@ -15,6 +15,9 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { OwnerSelectItems } from "@/components/OwnerSelectItems";
+import { useT } from "@/lib/i18n/client";
+import type { MessageKey } from "@/lib/i18n/core";
+import { serverText, stageName } from "@/lib/i18n/server-text";
 import {
   Select,
   SelectContent,
@@ -27,7 +30,7 @@ type Stage = { id: string; name: string };
 type Owner = { id: string; name: string; teamId: string | null; teamName: string | null };
 type Team = { id: string; name: string };
 
-const PRIORITY_LABELS: Record<string, string> = { LOW: "Low", MEDIUM: "Medium", HIGH: "High" };
+const PRIORITY_KEYS: Record<string, MessageKey> = { LOW: "Low", MEDIUM: "Medium", HIGH: "High" };
 
 type Props = {
   /** The pipeline to pick a stage from (the viewer's own team). Ignored for the owner, who uses `stagesByTeam`. */
@@ -38,11 +41,15 @@ type Props = {
   owners?: Owner[];
   /** SUPER_ADMIN only: the teams to choose from when the owner picks THEMSELVES (they have no team). */
   teams?: Team[];
+  /** Everyone who can be put on a lead beside its owner, with their team; narrowed to the owner's team. */
+  colleagues?: { id: string; name: string; teamId: string }[];
   currentUserId: string;
   role: string;
 };
 
-export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], currentUserId, role }: Props) {
+export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], colleagues = [], currentUserId, role }: Props) {
+  const t = useT();
+  const PRIORITY_LABELS: Record<string, string> = Object.fromEntries(Object.entries(PRIORITY_KEYS).map(([k, v]) => [k, t(v)]));
   const router = useRouter();
   const isSuper = role === "SUPER_ADMIN";
   // A member always owns what they create — no picker at all (the server ignores a supplied owner).
@@ -58,6 +65,7 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], curr
   const [stageChoice, setStageChoice] = useState("");
   const [ownerId, setOwnerId] = useState(defaultOwner);
   const [teamChoice, setTeamChoice] = useState("");
+  const [assigneeChoice, setAssigneeChoice] = useState<string[]>([]);
   const [priority, setPriority] = useState("MEDIUM");
   const [loading, setLoading] = useState(false);
 
@@ -71,9 +79,16 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], curr
   // The chosen stage only counts while it is still in the list (the owner changing team swaps the list).
   const stageId = stageList.some((s) => s.id === stageChoice) ? stageChoice : (stageList[0]?.id ?? "");
 
+  // Only people on the lead's team can be assigned, and never its owner. A choice that stops being
+  // valid when the owner changes is left out of the request, not just hidden.
+  const effectiveOwnerId = showOwnerPicker ? ownerId : currentUserId;
+  const leadTeamId = showOwnerPicker ? ownerTeamId : (colleagues.find((c) => c.id === currentUserId)?.teamId ?? null);
+  const candidates = colleagues.filter((c) => c.teamId === leadTeamId && c.id !== effectiveOwnerId);
+  const assigneeIds = candidates.filter((c) => assigneeChoice.includes(c.id)).map((c) => c.id);
+
   const ownerItems = Object.fromEntries(owners.map((m) => [m.id, m.name]));
-  const teamItems = Object.fromEntries(teams.map((t) => [t.id, t.name]));
-  const stageItems = Object.fromEntries(stageList.map((s) => [s.id, s.name]));
+  const teamItems = Object.fromEntries(teams.map((tm) => [tm.id, tm.name]));
+  const stageItems = Object.fromEntries(stageList.map((s) => [s.id, stageName(t, s.name)]));
 
   function reset() {
     setTitle("");
@@ -83,6 +98,7 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], curr
     setStageChoice("");
     setOwnerId(defaultOwner);
     setTeamChoice("");
+    setAssigneeChoice([]);
     setPriority("MEDIUM");
   }
 
@@ -92,11 +108,11 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], curr
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (needsOwner) {
-      toast.error("Choose who owns this lead");
+      toast.error(t("Choose who owns this lead"));
       return;
     }
     if (needsTeam) {
-      toast.error("Choose which team this lead belongs to");
+      toast.error(t("Choose which team this lead belongs to"));
       return;
     }
     setLoading(true);
@@ -116,10 +132,11 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], curr
           // Sent only for the teamless owner; the server ignores it for anybody else.
           teamId: needsTeamChoice ? teamChoice : undefined,
           priority,
+          assigneeIds: assigneeIds.length > 0 ? assigneeIds : undefined,
         }),
       });
       if (r.ok) {
-        toast.success("Lead created");
+        toast.success(t("Lead created"));
         reset();
         setOpen(false);
         router.refresh();
@@ -127,11 +144,11 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], curr
         const body = await r.json().catch(() => ({}));
         // 409 building_claimed: someone else already registered this building. The server's
         // message names who; show it verbatim and keep the dialog open so the name can be fixed.
-        if (r.status === 409 && body?.message) toast.error(body.message);
-        else toast.error(body?.error ?? "Failed to create lead");
+        if (r.status === 409 && body?.message) toast.error(serverText(t, body.message, t("Failed to create lead")));
+        else toast.error(serverText(t, body?.error, t("Failed to create lead")));
       }
     } catch {
-      toast.error("Failed to create lead");
+      toast.error(t("Failed to create lead"));
     } finally {
       setLoading(false);
     }
@@ -139,19 +156,19 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], curr
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button size="sm"><Plus className="h-4 w-4 mr-1.5" />New Lead</Button>} />
+      <DialogTrigger render={<Button size="sm"><Plus className="h-4 w-4 mr-1.5" />{t("New Lead")}</Button>} />
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Create lead</DialogTitle>
+          <DialogTitle>{t("Create lead")}</DialogTitle>
         </DialogHeader>
         <form onSubmit={submit} id="lead-create-form" className="space-y-4 pt-2">
           <div className="space-y-1.5">
             <Label htmlFor="lc-title">
-              Title <span className="text-destructive">*</span>
+              {t("Title")} <span className="text-destructive">*</span>
             </Label>
             <Input
               id="lc-title"
-              placeholder="Deal title"
+              placeholder={t("Deal title")}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               required
@@ -159,11 +176,11 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], curr
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="lc-building">
-              Building name <span className="text-destructive">*</span>
+              {t("Building name")} <span className="text-destructive">*</span>
             </Label>
             <Input
               id="lc-building"
-              placeholder="Residential complex / building"
+              placeholder={t("Residential complex / building")}
               value={buildingName}
               onChange={(e) => setBuildingName(e.target.value)}
               required
@@ -171,22 +188,22 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], curr
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="lc-contact">
-              Contact name <span className="text-destructive">*</span>
+              {t("Contact name")} <span className="text-destructive">*</span>
             </Label>
             <Input
               id="lc-contact"
-              placeholder="Contact name"
+              placeholder={t("Contact name")}
               value={contactName}
               onChange={(e) => setContactName(e.target.value)}
               required
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="lc-phone">Contact phone</Label>
+            <Label htmlFor="lc-phone">{t("Contact phone")}</Label>
             <Input
               id="lc-phone"
               type="tel"
-              placeholder="Contact phone number"
+              placeholder={t("Contact phone number")}
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
             />
@@ -194,11 +211,11 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], curr
           {showOwnerPicker && (
             <div className="space-y-1.5">
               <Label htmlFor="lc-owner">
-                Person in charge {isSuper && <span className="text-destructive">*</span>}
+                {t("Person in charge")} {isSuper && <span className="text-destructive">*</span>}
               </Label>
               <Select items={ownerItems} value={ownerId} onValueChange={(v) => { if (v !== null) setOwnerId(v); }}>
                 <SelectTrigger id="lc-owner">
-                  <SelectValue placeholder={isSuper ? "Choose an owner" : "Assign to me"} />
+                  <SelectValue placeholder={isSuper ? t("Choose an owner") : t("Assign to me")} />
                 </SelectTrigger>
                 <SelectContent>
                   <OwnerSelectItems owners={owners} grouped={isSuper} />
@@ -209,44 +226,64 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], curr
           {needsTeamChoice && (
             <div className="space-y-1.5">
               <Label htmlFor="lc-team">
-                Team <span className="text-destructive">*</span>
+                {t("Team")} <span className="text-destructive">*</span>
               </Label>
               <Select items={teamItems} value={teamChoice} onValueChange={(v) => { if (v !== null) setTeamChoice(v); }}>
                 <SelectTrigger id="lc-team">
-                  <SelectValue placeholder="Choose a team" />
+                  <SelectValue placeholder={t("Choose a team")} />
                 </SelectTrigger>
                 <SelectContent>
-                  {teams.map((t) => (
-                    <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
+                  {teams.map((tm) => (
+                    <SelectItem key={tm.id} value={tm.id}>{tm.name}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
           )}
+          {candidates.length > 0 && (
+            <fieldset className="space-y-1.5">
+              <legend className="text-sm font-medium">{t("Also assigned")}</legend>
+              <div className="max-h-32 space-y-1 overflow-y-auto rounded-md border border-input p-2">
+                {candidates.map((c) => (
+                  <label key={c.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="size-4"
+                      checked={assigneeChoice.includes(c.id)}
+                      onChange={(e) =>
+                        setAssigneeChoice((cur) => (e.target.checked ? [...cur, c.id] : cur.filter((x) => x !== c.id)))}
+                    />
+                    {c.name}
+                  </label>
+                ))}
+              </div>
+              <p className="text-xs text-muted-foreground">{t("Everyone assigned can edit this lead and move it between stages.")}</p>
+            </fieldset>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="lc-stage">Stage</Label>
+              <Label htmlFor="lc-stage">{t("Stage")}</Label>
               <Select items={stageItems} value={stageId} onValueChange={(v) => { if (v !== null) setStageChoice(v); }}>
                 <SelectTrigger id="lc-stage">
-                  <SelectValue placeholder={isSuper && !ownerTeamId ? "Choose an owner first" : "Select stage"} />
+                  <SelectValue placeholder={isSuper && !ownerTeamId ? t("Choose an owner first") : t("Select stage")} />
                 </SelectTrigger>
                 <SelectContent>
                   {stageList.map((s) => (
-                    <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>
+                    <SelectItem key={s.id} value={s.id}>{stageName(t, s.name)}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="lc-priority">Priority</Label>
+              <Label htmlFor="lc-priority">{t("Priority")}</Label>
               <Select items={PRIORITY_LABELS} value={priority} onValueChange={(v) => { if (v !== null) setPriority(v); }}>
                 <SelectTrigger id="lc-priority">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="LOW">Low</SelectItem>
-                  <SelectItem value="MEDIUM">Medium</SelectItem>
-                  <SelectItem value="HIGH">High</SelectItem>
+                  <SelectItem value="LOW">{PRIORITY_LABELS.LOW}</SelectItem>
+                  <SelectItem value="MEDIUM">{PRIORITY_LABELS.MEDIUM}</SelectItem>
+                  <SelectItem value="HIGH">{PRIORITY_LABELS.HIGH}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -254,10 +291,10 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], curr
         </form>
         <DialogFooter className="pt-2">
           <Button variant="outline" type="button" onClick={() => setOpen(false)} disabled={loading}>
-            Cancel
+            {t("Cancel")}
           </Button>
           <Button type="submit" form="lead-create-form" disabled={loading || !stageId}>
-            {loading ? "Creating…" : "Create lead"}
+            {loading ? t("Creating…") : t("Create lead")}
           </Button>
         </DialogFooter>
       </DialogContent>

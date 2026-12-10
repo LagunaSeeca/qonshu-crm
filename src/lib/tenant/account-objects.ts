@@ -1,6 +1,6 @@
 import { prisma } from "@/db/client";
 import { can, type SessionUser } from "@/lib/auth/guards";
-import { getAccount } from "./accounts";
+import { getAccountForView } from "./accounts";
 import { fetchPartnerObjects } from "@/lib/partner-api/client";
 import { resolvePartnerCredentials, type PartnerCredentials } from "@/lib/partner-api/credentials";
 import {
@@ -206,7 +206,7 @@ export async function getAccountObjects(
   user: SessionUser, accountId: string,
 ): Promise<ObjectsResult | ObjectsFullNoMoney> {
   // Same-company / partner-scope chokepoint: violations resolve to null.
-  const account = await getAccount(prisma, user, accountId);
+  const account = await getAccountForView(prisma, user, accountId);
   if (!account) return { status: "not_found" };
 
   let creds: PartnerCredentials | null;

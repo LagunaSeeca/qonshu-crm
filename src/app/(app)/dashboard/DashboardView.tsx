@@ -23,6 +23,8 @@ import { cn } from "@/lib/utils";
 import { formatMoney } from "@/lib/money";
 import type { PeriodKey } from "@/lib/reports/period";
 import { PeriodControl, INVALID_RANGE_MESSAGE } from "@/components/PeriodControl";
+import { useT } from "@/lib/i18n/client";
+import { stageName } from "@/lib/i18n/server-text";
 import { UpcomingMeetings, type UpcomingMeetingsData } from "./UpcomingMeetings";
 
 type PartnersUsage = {
@@ -134,25 +136,26 @@ const TILE_LINK =
 // The headline keeps its own link and each stage gets one, so this tile cannot be a KpiCard: that
 // wraps the whole card in a single anchor and anchors do not nest.
 function OpenLeadsCard({ total, href, stages }: { total: number; href: string; stages?: OpenLeadsStage[] }) {
-  const value = total.toLocaleString();
-  if (!stages?.length) return <KpiCard label="Open leads" value={value} icon={Users} href={href} />;
+  const t = useT();
+  const value = t.num(total);
+  if (!stages?.length) return <KpiCard label={t("Open leads")} value={value} icon={Users} href={href} />;
   return (
     <Card size="sm" className="col-span-2">
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-        <CardTitle className="text-xs font-medium text-muted-foreground">Open leads</CardTitle>
+        <CardTitle className="text-xs font-medium text-muted-foreground">{t("Open leads")}</CardTitle>
         <Users className="size-4 text-muted-foreground" />
       </CardHeader>
       <CardContent>
-        <Link href={href} aria-label={`Open leads: ${value}`} className={cn(TILE_LINK, "text-xl font-bold tabular-nums")}>
+        <Link href={href} aria-label={t("Open leads: {value}", { value })} className={cn(TILE_LINK, "text-xl font-bold tabular-nums")}>
           {value}
         </Link>
-        <ul aria-label="Open leads by stage" className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
+        <ul aria-label={t("Open leads by stage")} className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
           {stages.map((s) => (
             <li key={s.stageId}>
               <Link href={s.href} className={cn(TILE_LINK, "flex items-baseline justify-between gap-2 text-xs")}>
                 {/* Tenant-editable and unbounded in length. */}
-                <span className="min-w-0 truncate text-muted-foreground" title={s.name}>{s.name}</span>{" "}
-                <span className="font-medium tabular-nums">{s.count.toLocaleString()}</span>
+                <span className="min-w-0 truncate text-muted-foreground" title={stageName(t, s.name)}>{stageName(t, s.name)}</span>{" "}
+                <span className="font-medium tabular-nums">{t.num(s.count)}</span>
               </Link>
             </li>
           ))}
@@ -172,6 +175,7 @@ function KpiGroup({ title, children }: { title: string; children: React.ReactNod
 }
 
 export function DashboardView({ initialStats, initialPeriod, upcoming }: Props) {
+  const t = useT();
   const [stats, setStats] = useState<DashboardStatsResult>(initialStats);
   const [period, setPeriod] = useState<PeriodKey>(initialPeriod);
   const [customFrom, setCustomFrom] = useState("");
@@ -194,13 +198,13 @@ export function DashboardView({ initialStats, initialPeriod, upcoming }: Props) 
         return;
       }
       if (!res.ok) {
-        toast.error("Failed to load dashboard.");
+        toast.error(t("Failed to load dashboard."));
         return;
       }
       setRangeError(null);
       setStats(await res.json());
     } catch {
-      toast.error("Failed to load dashboard.");
+      toast.error(t("Failed to load dashboard."));
     } finally {
       setLoading(false);
     }
@@ -240,85 +244,85 @@ export function DashboardView({ initialStats, initialPeriod, upcoming }: Props) 
       />
 
       <div className={cn("space-y-6", loading && "opacity-60 pointer-events-none transition-opacity")} aria-busy={loading}>
-        <KpiGroup title="Sales">
+        <KpiGroup title={t("Sales")}>
           <OpenLeadsCard total={stats.sales.openLeads} href={stats.links.openLeads} stages={stats.sales.openLeadsByStage} />
-          <KpiCard label="Won this period" value={stats.sales.wonInPeriod.toLocaleString()} icon={Trophy} href={stats.links.won} />
+          <KpiCard label={t("Won this period")} value={t.num(stats.sales.wonInPeriod)} icon={Trophy} href={stats.links.won} />
         </KpiGroup>
 
-        <KpiGroup title="Activity">
-          <KpiCard label="Meetings done" value={stats.activity.meetingsDone.toLocaleString()} icon={CalendarCheck} href={stats.links.tasks} />
-          <KpiCard label="Open tasks" value={stats.activity.openTasks.toLocaleString()} icon={ListTodo} href={stats.links.tasks} />
+        <KpiGroup title={t("Activity")}>
+          <KpiCard label={t("Meetings done")} value={t.num(stats.activity.meetingsDone)} icon={CalendarCheck} href={stats.links.tasks} />
+          <KpiCard label={t("Open tasks")} value={t.num(stats.activity.openTasks)} icon={ListTodo} href={stats.links.tasks} />
           <KpiCard
-            label="Overdue"
-            value={stats.activity.overdueTasks.toLocaleString()}
+            label={t("Overdue")}
+            value={t.num(stats.activity.overdueTasks)}
             icon={AlertTriangle}
             warning
             href={stats.links.tasks}
           />
         </KpiGroup>
 
-        <KpiGroup title="Buildings">
+        <KpiGroup title={t("Buildings")}>
           <KpiCard
-            label="Buildings"
-            value={stats.partners.accounts.toLocaleString()}
+            label={t("Buildings")}
+            value={t.num(stats.partners.accounts)}
             icon={Building2}
             // The headline IS the live count, so repeating it here ("N live of M") says the same
             // number twice. The hint's job is the one figure the tile does not already show: how
             // many building records exist in total, demo and churned included.
-            hint={`of ${stats.partners.allAccounts.toLocaleString()} total`}
+            hint={t("of {total} total", { total: t.num(stats.partners.allAccounts) })}
             href="/accounts"
           />
           <KpiCard
-            label="App users (active/total)"
-            value={`${stats.partners.activeAppUsers.toLocaleString()}/${stats.partners.appUsers.toLocaleString()}`}
+            label={t("App users (active/total)")}
+            value={`${t.num(stats.partners.activeAppUsers)}/${t.num(stats.partners.appUsers)}`}
             icon={Smartphone}
             href="/accounts"
           />
           <KpiCard
-            label="Users engaged"
-            value={stats.partners.engagedUsers.toLocaleString()}
+            label={t("Users engaged")}
+            value={t.num(stats.partners.engagedUsers)}
             icon={UserCheck}
-            hint={full ? "Made a payment this period" : undefined}
+            hint={full ? t("Made a payment this period") : undefined}
             href="/accounts"
           />
           {full && (
-            <KpiCard label="Payments amount" value={formatMoney(full.partners.paymentsAmount)} icon={DollarSign} href="/accounts" />
+            <KpiCard label={t("Payments amount")} value={formatMoney(full.partners.paymentsAmount, { locale: t.locale })} icon={DollarSign} href="/accounts" />
           )}
           <KpiCard
-            label="App installs"
-            value={stats.partners.appInstalls.toLocaleString()}
+            label={t("App installs")}
+            value={t.num(stats.partners.appInstalls)}
             icon={Download}
-            hint={`iOS ${stats.partners.installsIos.toLocaleString()} / Android ${stats.partners.installsAndroid.toLocaleString()}`}
+            hint={t("iOS {ios} / Android {android}", { ios: t.num(stats.partners.installsIos), android: t.num(stats.partners.installsAndroid) })}
             href="/accounts"
           />
         </KpiGroup>
 
         {full && (
-        <KpiGroup title="Finance">
+        <KpiGroup title={t("Finance")}>
           {/* Each cash card exists only when the service supplied the figure; /settlements refuses
               members, so the link goes with the card. No placeholder card for a hidden value. */}
           {full.finance.collected !== undefined && (
             <KpiCard
-              label="Collected (Qonshu-held)"
-              value={formatMoney(full.finance.collected)}
+              label={t("Collected (Qonshu-held)")}
+              value={formatMoney(full.finance.collected, { locale: t.locale })}
               icon={ArrowDownCircle}
               hint={
                 full.finance.selfCollected !== undefined && full.finance.selfCollected > 0
-                  ? `Excludes ${formatMoney(full.finance.selfCollected)} collected by self-collecting buildings (separate; do not add)`
+                  ? t("Excludes {amount} collected by self-collecting buildings (separate; do not add)", { amount: formatMoney(full.finance.selfCollected, { locale: t.locale }) })
                   : undefined
               }
               href="/settlements"
             />
           )}
           {full.finance.transferred !== undefined && (
-            <KpiCard label="Transferred" value={formatMoney(full.finance.transferred)} icon={ArrowUpCircle} href="/settlements" />
+            <KpiCard label={t("Transferred")} value={formatMoney(full.finance.transferred, { locale: t.locale })} icon={ArrowUpCircle} href="/settlements" />
           )}
           {full.finance.owed !== undefined && (
-            <KpiCard label="Owed" value={formatMoney(full.finance.owed)} icon={Landmark} emphasize href="/settlements" />
+            <KpiCard label={t("Owed")} value={formatMoney(full.finance.owed, { locale: t.locale })} icon={Landmark} emphasize href="/settlements" />
           )}
           <KpiCard
-            label="Service fees outstanding"
-            value={formatMoney(full.finance.serviceFeesOutstanding)}
+            label={t("Service fees outstanding")}
+            value={formatMoney(full.finance.serviceFeesOutstanding, { locale: t.locale })}
             icon={ReceiptText}
             href="/service-fees"
           />

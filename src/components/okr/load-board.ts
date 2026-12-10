@@ -1,11 +1,11 @@
 import { prisma } from "@/db/client";
 import type { SessionUser } from "@/lib/auth/guards";
 import { getOkrBoard, type OkrBoardObjectiveNoMoney } from "@/lib/tenant/okrs";
-import { quarterOf } from "@/lib/fiscal-quarter";
+import { quarterOf, type FiscalQuarter } from "@/lib/fiscal-quarter";
 import type { Status } from "./okr-ui";
 
 export type LoadedBoard = {
-  quarter: { label: string; daysTotal: number; daysElapsed: number };
+  quarter: FiscalQuarter & { daysTotal: number; daysElapsed: number };
   score: number | null;
   // Widened to the money-free row shape: every Full row satisfies it, and nothing here reads a
   // money-only key, so there is no way to index one off the union.
