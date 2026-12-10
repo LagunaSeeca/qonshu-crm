@@ -101,6 +101,8 @@ type Props = {
   teams?: { id: string; name: string }[];
   /** Only admins (team admin / owner) may change the owner; a member never sees the picker. */
   isAdmin?: boolean;
+  /** Owner, team admin or super admin: may delete this lead. */
+  canDelete?: boolean;
   /** The owner sees several teams, so the picker groups people by team. */
   groupOwners?: boolean;
 };
@@ -163,7 +165,7 @@ export function moveResultToast(
   };
 }
 
-export function LeadDetail({ lead, meeting = {}, stages, activities, tasks, attachments, members, owners = [], assignees = [], assigneeCandidates, teams = [], isAdmin = false, groupOwners = false }: Props) {
+export function LeadDetail({ lead, meeting = {}, stages, activities, tasks, attachments, members, owners = [], assignees = [], assigneeCandidates, teams = [], isAdmin = false, canDelete = false, groupOwners = false }: Props) {
   const t = useT();
   const router = useRouter();
   const PRIORITY_LABELS: Record<string, string> = Object.fromEntries(Object.entries(PRIORITY_KEYS).map(([k, v]) => [k, t(v)]));
@@ -573,7 +575,7 @@ export function LeadDetail({ lead, meeting = {}, stages, activities, tasks, atta
                   {converting ? t("Converting…") : t("Convert to building")}
                 </Button>
               )}
-              {isAdmin && (
+              {canDelete && (
                 <Button size="sm" variant="destructive" onClick={handleDelete} disabled={deleting}>
                   <Trash2 className="size-3.5" />
                   {deleting ? t("Deleting…") : t("Delete lead")}

@@ -111,6 +111,7 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
       assigneeCandidates={candidates}
       teams={teams}
       isAdmin={admin}
+      canDelete={canManageLeadAssignees(user, lead)}
       groupOwners={user.role === "SUPER_ADMIN"}
     />
   );

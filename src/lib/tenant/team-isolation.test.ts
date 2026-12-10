@@ -284,8 +284,9 @@ describe("team isolation", () => {
           const afterUpdate = await testPrisma.lead.findUniqueOrThrow({ where: { id: lead.id } });
           expect(afterUpdate.title, `title after update ${tag}`).toBe(visible ? "HACKED" : lead.title);
 
-          // Deleting is for admins only: a visible lead is Forbidden to a non-admin (even its owner).
-          const admin = actor.role === "COMPANY_ADMIN" || actor.role === "SUPER_ADMIN";
+          // Delete: owner or admin. Every lead here is owned by `owner`, so a visible lead is
+          // deletable by an admin or by the actor who owns it.
+          const admin = actor.role === "COMPANY_ADMIN" || actor.role === "SUPER_ADMIN" || lead.ownerId === actor.id;
           expect(await outcome(() => deleteLead(testPrisma, actor, lead.id)), `delete ${tag}`)
             .toBe(!visible ? "NotFound" : admin ? "ok" : "Forbidden");
           const stillThere = await testPrisma.lead.findUnique({ where: { id: lead.id } });
