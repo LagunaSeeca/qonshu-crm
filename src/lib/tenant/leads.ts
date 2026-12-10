@@ -5,6 +5,7 @@ import { addLeadAssignees, canManageLeadAssignees, pruneLeadAssignments, type Le
 import { assertBuildingUnclaimed, BuildingClaimedError, normalizeBuildingName } from "./building-claim";
 import { removeLeadDir } from "@/lib/files/storage";
 import { convertLeadToAccount } from "./lead-conversion";
+import { detailsUpdate, type LeadDetailsInput } from "./lead-details";
 
 // Anything shaped like an interactive-transaction client: what $transaction's callback hands us.
 // Deliberately NOT PrismaClient — assertBuildingUnclaimed throws if it is given a full client,
@@ -37,6 +38,29 @@ export class ContactRequiredError extends Error {
     this.name = "ContactRequiredError";
     this.fields = fields;
   }
+}
+
+// Entering a stage with `requiresMeeting` needs meetingAt AND a non-empty meetingNote, on the lead
+// already or in the same request. errorResponse() answers 400 `{ error: "meeting_required", message, fields }`.
+export type MeetingField = "meetingAt" | "meetingNote";
+export class MeetingRequiredError extends Error {
+  readonly fields: MeetingField[];
+  constructor(fields: MeetingField[], stageName?: string) {
+    super(`${stageName ?? "this stage"} requires a meeting: ${fields.map((f) => (f === "meetingAt" ? "meeting date" : "meeting note")).join(" and ")}`);
+    this.name = "MeetingRequiredError";
+    this.fields = fields;
+  }
+}
+
+function assertMeetingPresent(
+  stage: { requiresMeeting: boolean; type: StageType; name: string },
+  c: { meetingAt?: Date | null; meetingNote?: string | null },
+): void {
+  if (!stage.requiresMeeting || stage.type === "LOST") return;
+  const missing: MeetingField[] = [];
+  if (!c.meetingAt) missing.push("meetingAt");
+  if (isBlank(c.meetingNote)) missing.push("meetingNote");
+  if (missing.length > 0) throw new MeetingRequiredError(missing, stage.name);
 }
 
 function fieldLabel(f: ContactField): string {
@@ -281,6 +305,7 @@ export type LeadCard = {
   // went in satisfied it on the way into the stage. So the badge marks "this predates the rule
   // and will be stopped the next time it moves", which is precisely what the owner needs to know.
   stageRequiresContact: boolean;
+  stageRequiresMeeting: boolean;
   missingContact: boolean;
   // Newest NOTE on the lead, truncated. Sent for EVERY row in the list, a colleague's included (the
   // owner asked for the column, and a note is not analytics). This one preview is the whole
@@ -372,7 +397,7 @@ export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: 
       assignments: ASSIGNEES,
       // One more join on a query that already does three, for the badge. Read from the STAGE and
       // not from a list of names, because the flag is per team and per stage.
-      stage: { select: { requiresContact: true, type: true } },
+      stage: { select: { requiresContact: true, requiresMeeting: true, type: true } },
       activities: { orderBy: { occurredAt: "desc" }, take: 1, select: { occurredAt: true } },
       tasks: {
         where: { done: false, dueDate: { not: null } },
@@ -414,6 +439,7 @@ export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: 
     nextActivityAt: l.tasks[0]?.dueDate?.toISOString() ?? null,
     nextActivityKind: l.tasks[0]?.kind ?? null,
     stageRequiresContact: stageDemandsContact(l.stage),
+    stageRequiresMeeting: l.stage.requiresMeeting && l.stage.type !== "LOST",
     missingContact: stageDemandsContact(l.stage) && missingContactFields(l).length > 0,
     ...(lastNotes.has(l.id) ? { lastNote: lastNotes.get(l.id) } : {}),
   }));
@@ -462,8 +488,18 @@ export type LeadView = {
   // Same three fields as LeadCard, same meaning — the detail header shows the same badge, and the
   // edit form uses `stageRequiresContact` to mark the two inputs required before it submits.
   stageRequiresContact: boolean;
+  stageRequiresMeeting: boolean;
   missingContact: boolean;
   lostReason: string | null;
+  meetingAt: string | null;
+  meetingNote: string | null;
+  apartmentCount: number | null;
+  totalArea: number | null;
+  wantsHardware: boolean;
+  hwElevatorQty: number | null;
+  hwDoorQty: number | null;
+  hwParkingQty: number | null;
+  hardwareNote: string | null;
   // What happens next (lead tasks only; a PlanEntry has no lead).
   nextActivityAt: string | null;
   nextActivityKind: TaskKind | null;
@@ -482,11 +518,13 @@ export async function getLeadForView(
     select: {
       id: true, title: true, contactName: true, companyName: true, email: true, phone: true,
       priority: true, source: true, expectedCloseDate: true, lostReason: true,
+      meetingAt: true, meetingNote: true, apartmentCount: true, totalArea: true, wantsHardware: true,
+      hwElevatorQty: true, hwDoorQty: true, hwParkingQty: true, hardwareNote: true,
       companyId: true, ownerId: true, teamId: true, stageId: true,
       owner: { select: { name: true, email: true } },
       team: { select: { name: true } },
       assignments: ASSIGNEES,
-      stage: { select: { name: true, type: true, requiresContact: true } },
+      stage: { select: { name: true, type: true, requiresContact: true, requiresMeeting: true } },
       tasks: {
         where: { done: false, dueDate: { not: null } },
         orderBy: { dueDate: "asc" }, take: 1, select: { dueDate: true, kind: true },
@@ -514,8 +552,18 @@ export async function getLeadForView(
     stageName: lead.stage?.name ?? "—",
     stageType: lead.stage.type,
     stageRequiresContact: stageDemandsContact(lead.stage),
+    stageRequiresMeeting: lead.stage.requiresMeeting && lead.stage.type !== "LOST",
     missingContact: stageDemandsContact(lead.stage) && missingContactFields(lead).length > 0,
     lostReason: lead.lostReason ?? null,
+    meetingAt: lead.meetingAt?.toISOString() ?? null,
+    meetingNote: lead.meetingNote ?? null,
+    apartmentCount: lead.apartmentCount ?? null,
+    totalArea: lead.totalArea == null ? null : Number(lead.totalArea),
+    wantsHardware: lead.wantsHardware,
+    hwElevatorQty: lead.hwElevatorQty ?? null,
+    hwDoorQty: lead.hwDoorQty ?? null,
+    hwParkingQty: lead.hwParkingQty ?? null,
+    hardwareNote: lead.hardwareNote ?? null,
     nextActivityAt: lead.tasks[0]?.dueDate?.toISOString() ?? null,
     nextActivityKind: lead.tasks[0]?.kind ?? null,
     canEdit,
@@ -540,7 +588,7 @@ export type UpdateLeadInput = Partial<{
   // naming a team cannot transfer it as a side effect.
   teamId: string;
   expectedCloseDate: Date | null;
-}>;
+}> & LeadDetailsInput;
 
 export async function updateLead(
   db: PrismaClient, user: SessionUser, id: string, data: UpdateLeadInput,
@@ -594,6 +642,8 @@ export async function updateLead(
     if (data.priority !== undefined) update.priority = data.priority;
     if (data.expectedCloseDate !== undefined) update.expectedCloseDate = data.expectedCloseDate;
     if (data.companyName !== undefined) update.companyName = data.companyName;
+    Object.assign(update, detailsUpdate(found, data));
+    await meetingNoteActivity(tx, found, user.id, data.meetingNote);
 
     // A rename is a re-claim: the building this lead occupies changes, so the new key has to be
     // free. `exceptLeadId` is this lead, so re-saving a record without really changing its
@@ -626,6 +676,17 @@ export async function updateLead(
     }
 
     return tx.lead.update({ where: { id }, data: update });
+  });
+}
+
+// A newly set / changed meeting note is also a NOTE activity, so the CRM list's `lastNote` shows it.
+async function meetingNoteActivity(
+  tx: Tx, lead: Pick<Lead, "id" | "companyId" | "meetingNote">, authorId: string, note: string | null | undefined,
+): Promise<void> {
+  const text = blankToNull(note);
+  if (!text || text === lead.meetingNote) return;
+  await tx.activity.create({
+    data: { companyId: lead.companyId, leadId: lead.id, authorId, kind: "NOTE", body: text },
   });
 }
 
@@ -749,7 +810,7 @@ export type WonDetails = {
   takesOnlinePayments: boolean | null;
   collectionMode: "QONSHU" | "SELF";
 };
-export type MoveLeadExtras = { note?: string; wonDetails?: WonDetails };
+export type MoveLeadExtras = { note?: string; wonDetails?: WonDetails; details?: LeadDetailsInput };
 export const MOVE_NOTE_MAX = 2000;
 
 export type NextActivityInput = { kind: TaskKind; title: string; dueAt: Date; startAt?: Date | null };
@@ -794,6 +855,14 @@ export async function moveLeadStage(
   // details up front. The server refuses in the same order so a client that skips the client-side
   // pre-check gets the same first answer rather than a different one.
   assertContactPresent(to, lead);
+  // MEETING NEXT: on the lead already, or supplied in this same request.
+  const details = extras?.details ?? {};
+  assertMeetingPresent(to, {
+    meetingAt: details.meetingAt !== undefined ? details.meetingAt : lead.meetingAt,
+    meetingNote: details.meetingNote !== undefined ? details.meetingNote : lead.meetingNote,
+  });
+  const detailNote = blankToNull(details.meetingNote);
+  const detailNoteIsNew = !!detailNote && detailNote !== lead.meetingNote;
 
   // THE NEXT ACTIVITY IS OPTIONAL (owner decision). It is written only when supplied AND the target
   // stays OPEN; a Won/Lost move ignores one. This is independent of the contact gate above, which
@@ -814,6 +883,7 @@ export async function moveLeadStage(
         // A WON -> WON move (a team with two won stages) keeps the original timestamp:
         // `undefined` means "leave this column alone", where null would erase the win date.
         wonAt: enteringWon ? (from?.type === "WON" ? undefined : new Date()) : null,
+        ...detailsUpdate(lead, details),
       },
     }),
     db.activity.create({
@@ -822,6 +892,11 @@ export async function moveLeadStage(
         body: `Moved from ${from?.name ?? "?"} to ${to.name}`,
       },
     }),
+    ...(detailNoteIsNew
+      ? [db.activity.create({
+          data: { companyId: lead.companyId, leadId, authorId: user.id, kind: "NOTE", body: detailNote! },
+        })]
+      : []),
     // The optional note rides in the SAME array: a move can never land without its note.
     ...(note
       ? [db.activity.create({

@@ -125,14 +125,12 @@ export const work = {
   "Enter a building name.": "Binanın adını yazın.",
   "Couldn't add that building. Please try again.": "Binanı əlavə etmək mümkün olmadı. Yenidən cəhd edin.",
   "Couldn't save the contact details. Please try again.": "Əlaqə məlumatlarını yadda saxlamaq mümkün olmadı. Yenidən cəhd edin.",
-  "Couldn't make this building qualified. Please try again.": "Binanı lidə çevirmək mümkün olmadı. Yenidən cəhd edin.",
   "Phone is required.": "Telefon nömrəsini yazın.",
   "Contact name is required.": "Əlaqədar şəxsin adını yazın.",
   "Last outreach": "Son əlaqə",
   "No outreach yet": "Hələ əlaqə saxlanılmayıb",
   Flags: "Diqqət",
   "Open lead": "Lidi aç",
-  "Make qualified": "Lidə çevir",
   // Row panel.
   "A phone number needs at least one digit.": "Telefon nömrəsində ən azı bir rəqəm olmalıdır.",
   "Enter a valid email address.": "Düzgün e-poçt ünvanı yazın.",
@@ -166,7 +164,6 @@ export const work = {
   "Enter a valid date and time.": "Düzgün tarix və vaxt yazın.",
   "Couldn't log that outreach. Please try again.": "Əlaqəni qeyd etmək mümkün olmadı. Yenidən cəhd edin.",
   // Make-qualified dialog.
-  "{name} leaves the register and enters the pipeline.": "{name} bina siyahısından çıxır və satış mərhələlərinə keçir.",
   "Lead title": "Lidin adı",
   "Email (optional)": "E-poçt (istəyə bağlı)",
   "Give the lead a title.": "Lidin adını yazın.",
@@ -185,4 +182,7 @@ export const work = {
   "Someone is already on this building": "Bu bina ilə artıq kimsə işləyir",
   "You can still work it — check with them first so the building is not called twice.": "Siz də işləyə bilərsiniz, amma binaya iki dəfə zəng edilməməsi üçün əvvəlcə həmin şəxslə dəqiqləşdirin.",
 
+  "Move to Contacted": "Əlaqə saxlanılıb mərhələsinə keçir",
+  "Couldn't move this building to Contacted. Please try again.": "Binanı “Əlaqə saxlanılıb” mərhələsinə keçirmək mümkün olmadı. Yenidən cəhd edin.",
+  "{name} will appear in the CRM at the Contacted stage. Contact name and phone are required.": "{name} CRM-də “Əlaqə saxlanılıb” mərhələsində görünəcək. Əlaqədar şəxsin adı və telefon nömrəsi tələb olunur.",
 } as const;

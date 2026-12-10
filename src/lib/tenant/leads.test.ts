@@ -642,7 +642,7 @@ describe("listLeadCards filters and lastNote", () => {
     expect(Object.keys(card).sort()).toEqual([
       "assignees", "canEdit", "contactName", "id", "lastActivityAt", "lastNote", "missingContact", "nextActivityAt",
       "nextActivityKind", "nextDate", "overdueTasks", "ownerName", "phone", "priority", "stageId",
-      "stageRequiresContact", "teamId", "teamName", "title",
+      "stageRequiresContact", "stageRequiresMeeting", "teamId", "teamName", "title",
     ]);
     // The records themselves stay behind the write scope.
     expect(await listTasks(testPrisma, t.suMember, theirs.id)).toEqual([]);

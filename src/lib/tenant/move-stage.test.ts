@@ -3,7 +3,7 @@ import { NotFoundError } from "@/lib/auth/guards";
 import { testPrisma, resetDb } from "@/test/db";
 import { buildingKey, makeTeamWithUsers, makeUser, su, uniq } from "@/test/fixtures";
 import { listStages, seedTeamStages } from "./stages";
-import { createLead, moveLeadStage, ContactRequiredError } from "./leads";
+import { createLead, moveLeadStage, updateLead, getLeadForView, ContactRequiredError, MeetingRequiredError } from "./leads";
 import { startTrialFromLead } from "./lead-conversion";
 // Asserted against the template's own length, never a literal: the checklist grew from 6 steps to
 // 10 when the five per-category data-entry steps replaced one combined step, and a hardcoded count
@@ -221,6 +221,8 @@ describe("moveLeadStage: the next activity", () => {
 
   it("STILL refuses a requiresContact stage for a lead with no contact (gate untouched)", async () => {
     const t = await fixture();
+    // The default first stage now requires contact too; relax it so a contact-less lead can exist.
+    await testPrisma.stage.update({ where: { id: t.open.id }, data: { requiresContact: false } });
     const lead = await createLead(testPrisma, t.suMember, {
       title: "D", stageId: t.open.id, companyName: uniq("Building "),
     });
@@ -461,5 +463,75 @@ describe("moveLeadStage: the next activity", () => {
     // never becomes a 400 that confirms the lead exists.
     await expect(moveLeadStage(testPrisma, b.suAdmin, lead.id, b.open.id))
       .rejects.toThrow(NotFoundError);
+  });
+});
+
+describe("meeting rule + lead details", () => {
+  beforeEach(resetDb);
+  afterAll(() => testPrisma.$disconnect());
+
+  async function setup() {
+    const t = await fixture();
+    const meeting = await testPrisma.stage.create({
+      data: {
+        companyId: t.companyId, teamId: t.team.id, name: "Meeting Done", type: "OPEN", order: 2,
+        requiresContact: true, requiresMeeting: true,
+      },
+    });
+    const lead = await createLead(testPrisma, t.suMember, {
+      title: "D", contactName: "C", phone: "+994500000000", stageId: t.open.id, companyName: uniq("Building "),
+    });
+    return { t, meeting, lead };
+  }
+
+  it("refuses entering a requiresMeeting stage without meetingAt + note, before any write", async () => {
+    const { t, meeting, lead } = await setup();
+    const err = await moveLeadStage(testPrisma, t.suMember, lead.id, meeting.id).catch((e) => e);
+    expect(err).toBeInstanceOf(MeetingRequiredError);
+    expect(err.fields).toEqual(["meetingAt", "meetingNote"]);
+    expect((await testPrisma.lead.findUniqueOrThrow({ where: { id: lead.id } })).stageId).toBe(t.open.id);
+    // note alone is not enough
+    await expect(moveLeadStage(testPrisma, t.suMember, lead.id, meeting.id, undefined, undefined,
+      { details: { meetingNote: "x" } })).rejects.toThrow(MeetingRequiredError);
+  });
+
+  it("accepts meeting details in the same request and logs the note as a NOTE activity", async () => {
+    const { t, meeting, lead } = await setup();
+    const at = new Date(Date.UTC(2031, 0, 6, 10, 0));
+    const moved = await moveLeadStage(testPrisma, t.suMember, lead.id, meeting.id, undefined, undefined,
+      { details: { meetingAt: at, meetingNote: "  met the manager  " } });
+    expect(moved.lead.stageId).toBe(meeting.id);
+    expect(moved.lead.meetingAt).toEqual(at);
+    expect(moved.lead.meetingNote).toBe("met the manager");
+    const note = await testPrisma.activity.findFirstOrThrow({ where: { leadId: lead.id, kind: "NOTE" } });
+    expect(note.body).toBe("met the manager");
+  });
+
+  it("accepts details already on the lead (set via updateLead), one NOTE only", async () => {
+    const { t, meeting, lead } = await setup();
+    const at = new Date(Date.UTC(2031, 0, 6, 10, 0));
+    await updateLead(testPrisma, t.suMember, lead.id, { meetingAt: at, meetingNote: "visited" });
+    await updateLead(testPrisma, t.suMember, lead.id, { meetingNote: "visited" });
+    await moveLeadStage(testPrisma, t.suMember, lead.id, meeting.id);
+    expect(await testPrisma.activity.count({ where: { leadId: lead.id, kind: "NOTE" } })).toBe(1);
+  });
+
+  it("wantsHardware=false clears the hardware fields; true keeps them; area is stored to 2dp", async () => {
+    const { t, lead } = await setup();
+    await updateLead(testPrisma, t.suMember, lead.id, {
+      wantsHardware: true, hwElevatorQty: 2, hwDoorQty: 3, hwParkingQty: 1, hardwareNote: "n",
+      apartmentCount: 40, totalArea: 1234.567,
+    });
+    let row = await testPrisma.lead.findUniqueOrThrow({ where: { id: lead.id } });
+    expect([row.hwElevatorQty, row.hwDoorQty, row.hwParkingQty, row.hardwareNote]).toEqual([2, 3, 1, "n"]);
+    expect(Number(row.totalArea)).toBe(1234.57);
+    await updateLead(testPrisma, t.suMember, lead.id, { wantsHardware: false });
+    row = await testPrisma.lead.findUniqueOrThrow({ where: { id: lead.id } });
+    expect(row.wantsHardware).toBe(false);
+    expect([row.hwElevatorQty, row.hwDoorQty, row.hwParkingQty, row.hardwareNote]).toEqual([null, null, null, null]);
+    expect(row.apartmentCount).toBe(40);
+    const view = await getLeadForView(testPrisma, t.suMember, lead.id);
+    expect(view?.totalArea).toBe(1234.57);
+    expect(view?.stageRequiresMeeting).toBe(false);
   });
 });

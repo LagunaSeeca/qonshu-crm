@@ -4,7 +4,7 @@ import { Prisma } from "@prisma/client";
 import { ForbiddenError, NotFoundError } from "@/lib/auth/guards";
 import { BuildingClaimedError } from "@/lib/tenant/building-claim";
 import { SelfCollectingError } from "@/lib/tenant/settlements";
-import { ContactRequiredError, NextActivityRequiredError } from "@/lib/tenant/leads";
+import { ContactRequiredError, MeetingRequiredError, NextActivityRequiredError } from "@/lib/tenant/leads";
 import { EmailTakenError } from "@/lib/tenant/users";
 export { ForbiddenError, NotFoundError };
 
@@ -46,6 +46,10 @@ export function errorResponse(e: unknown): NextResponse {
   if (e instanceof ContactRequiredError)
     return NextResponse.json(
       { error: "contact_required", message: e.message, fields: e.fields }, { status: 400 },
+    );
+  if (e instanceof MeetingRequiredError)
+    return NextResponse.json(
+      { error: "meeting_required", message: e.message, fields: e.fields }, { status: 400 },
     );
   // A move into an OPEN stage with no next activity: a request the client can fix, so 400 rather
   // than the 500 an unknown error class gets. Thrown by moveLeadStage before any write.

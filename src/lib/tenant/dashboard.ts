@@ -104,6 +104,12 @@ export type DashboardStats = {
    * the counts themselves: they describe CURRENT STATE, not a window.
    */
   activity: { meetingsDone: number; openTasks: number; overdueTasks: number };
+  /**
+   * Prospects (Work > Buildings) whose dueDate falls in the period, same scope as every other
+   * prospect figure here (personalWhere). done = promoted; overdue = unpromoted and past due;
+   * waiting = unpromoted and not yet due. total = done + overdue + waiting.
+   */
+  plannedBuildings: { total: number; done: number; overdue: number; waiting: number };
   links: DashboardLinks;
   partners: DashboardPartners;
   // The settlement figures (company cash) are PRESENT ONLY when the caller can("view_settlements").
@@ -209,6 +215,9 @@ function dashboardLinks(user: SessionUser, range: { from: Date; to: Date }): Das
 // it over instead of making this function repeat the whole live fan-out (getReport does: it needs
 // the same per-account payment pages for its row detail). The partner KPIs are read off it
 // unchanged, so the figures are identical either way — this only stops the second fan-out.
+const minDate = (a: Date, b: Date) => (a < b ? a : b);
+const maxDate = (a: Date, b: Date) => (a > b ? a : b);
+
 export async function getDashboardStats(
   db: PrismaClient,
   user: SessionUser,
@@ -349,6 +358,7 @@ export async function getDashboardStats(
     leadMeetings, acctMeetings, planMeetings, visitMeetings,
     openLeadTasks, overdueLeadTasks, openAcctTasks, overdueAcctTasks,
     openPlanEntries, overduePlanEntries,
+    plannedDone, plannedOverdue, plannedWaiting,
   ] = await Promise.all([
       // ---- MEETINGS DONE: FOUR SOURCES, counted once each. See the note at `meetingsDone`. ----
       db.activity.count({ where: { companyId, lead: leadWhere, kind: "MEETING", occurredAt: inPeriod } }),
@@ -370,6 +380,10 @@ export async function getDashboardStats(
       db.accountTask.count({ where: overdueWhere.accountTask }),
       db.planEntry.count({ where: openWhere.planEntry }),
       db.planEntry.count({ where: overdueWhere.planEntry }),
+      // ---- PLANNED BUILDINGS: prospects due in the (half-open Baku) period. ----
+      db.prospect.count({ where: { AND: [personalWhere, { dueDate: inPeriod, promotedLeadId: { not: null } }] } }),
+      db.prospect.count({ where: { AND: [personalWhere, { dueDate: { gte: range.from, lt: minDate(range.to, now) }, promotedLeadId: null }] } }),
+      db.prospect.count({ where: { AND: [personalWhere, { dueDate: { gte: maxDate(range.from, now), lt: range.to }, promotedLeadId: null }] } }),
     ]);
   const usage: DashboardStatsNoMoney = {
     sales: { openLeads: openLeads.length, openLeadsByStage, wonInPeriod },
@@ -410,6 +424,10 @@ export async function getDashboardStats(
       // the counts above before changing either of these.
       openTasks: openLeadTasks + openAcctTasks + openPlanEntries,
       overdueTasks: overdueLeadTasks + overdueAcctTasks + overduePlanEntries,
+    },
+    plannedBuildings: {
+      total: plannedDone + plannedOverdue + plannedWaiting,
+      done: plannedDone, overdue: plannedOverdue, waiting: plannedWaiting,
     },
     links,
     partners: {

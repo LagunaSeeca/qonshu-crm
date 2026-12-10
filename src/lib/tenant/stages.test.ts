@@ -49,8 +49,10 @@ describe("stage seeding", () => {
   });
 
   // Pins the flag to what migration 20261202090000 backfilled for existing pipelines.
-  const FLAGGED = ["Qualified", "Proposal", "Negotiation", "Won"];
-  it("the default stages require contact details from Qualified on, and Lost never does", async () => {
+  const FLAGGED = ["Contacted", "Meeting Done", "Negotiations", "Won"];
+  it("the default pipeline is Contacted/Meeting Done/Negotiations/Won/Lost; only Meeting Done requires a meeting", async () => {
+    expect(NAMES).toEqual(["Contacted", "Meeting Done", "Negotiations", "Won", "Lost"]);
+    expect(DEFAULT_STAGES.filter((s) => s.requiresMeeting).map((s) => s.name)).toEqual(["Meeting Done"]);
     expect(DEFAULT_STAGES.filter((s) => s.requiresContact).map((s) => s.name)).toEqual(FLAGGED);
 
     // ...and the flag reaches the ROWS: the template, a team copied from it, and the no-template fallback.

@@ -67,7 +67,7 @@ describe("planLeadMeeting: a lead already holds the building", () => {
     const t = await fixture();
     const name = uniq("Linked Tower ");
     const existing = await createLead(testPrisma, t.suMember, {
-      title: name, contactName: "C", stageId: t.open.id, companyName: name,
+      title: name, contactName: "C", phone: "+994500000000", stageId: t.open.id, companyName: name,
     });
 
     const r = expectLead(await planLeadMeeting(testPrisma, t.suMember, {
@@ -84,7 +84,7 @@ describe("planLeadMeeting: a lead already holds the building", () => {
   it("links by leadId when the caller picked the lead outright", async () => {
     const t = await fixture();
     const lead = await createLead(testPrisma, t.suMember, {
-      title: "Picked", contactName: "C", stageId: t.open.id, companyName: uniq("Picked "),
+      title: "Picked", contactName: "C", phone: "+994500000000", stageId: t.open.id, companyName: uniq("Picked "),
     });
 
     const r = expectLead(
@@ -97,7 +97,7 @@ describe("planLeadMeeting: a lead already holds the building", () => {
   it("refuses a MEMBER a teammate's lead, identically to an invented id", async () => {
     const t = await fixture();
     const theirs = await createLead(testPrisma, t.suOther, {
-      title: "Theirs", contactName: "C", stageId: t.open.id, companyName: uniq("Theirs "),
+      title: "Theirs", contactName: "C", phone: "+994500000000", stageId: t.open.id, companyName: uniq("Theirs "),
     });
 
     // A MEMBER sees only its own leads (scope.ts), so a teammate's real lead id and an id that
@@ -117,7 +117,7 @@ describe("planLeadMeeting: a lead already holds the building", () => {
     const t = await fixture();
     const name = uniq("Teammate Tower ");
     const theirs = await createLead(testPrisma, t.suOther, {
-      title: name, contactName: "C", stageId: t.open.id, companyName: name,
+      title: name, contactName: "C", phone: "+994500000000", stageId: t.open.id, companyName: name,
     });
 
     const err = await planLeadMeeting(testPrisma, t.suMember, {
@@ -140,7 +140,7 @@ describe("planLeadMeeting: a lead already holds the building", () => {
     const b = await fixture(a.companyId);
     const name = uniq("Cross Tower ");
     const held = await createLead(testPrisma, a.suMember, {
-      title: name, contactName: "C", stageId: a.open.id, companyName: name,
+      title: name, contactName: "C", phone: "+994500000000", stageId: a.open.id, companyName: name,
     });
 
     // b's ADMIN: the widest role inside b, and still another team's record.

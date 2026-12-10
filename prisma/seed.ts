@@ -97,12 +97,12 @@ async function main() {
 
   // 4. Leads, split across the two members.
   const leadSpecs: { who: SessionUser; building: string; title: string; contact: string; stage: string; priority: "LOW" | "MEDIUM" | "HIGH" }[] = [
-    { who: m1Session, building: "Sabah City", title: "Sabah City elevator service", contact: "Rashad Aliyev", stage: "New", priority: "HIGH" },
-    { who: m1Session, building: "Nizami Park Residence", title: "Nizami Park contract", contact: "Leyla Mammadova", stage: "Qualified", priority: "MEDIUM" },
-    { who: m1Session, building: "Port Baku Towers", title: "Port Baku Towers deal", contact: "Elvin Hasanov", stage: "Proposal", priority: "HIGH" },
+    { who: m1Session, building: "Sabah City", title: "Sabah City elevator service", contact: "Rashad Aliyev", stage: "Contacted", priority: "HIGH" },
+    { who: m1Session, building: "Nizami Park Residence", title: "Nizami Park contract", contact: "Leyla Mammadova", stage: "Meeting Done", priority: "MEDIUM" },
+    { who: m1Session, building: "Port Baku Towers", title: "Port Baku Towers deal", contact: "Elvin Hasanov", stage: "Meeting Done", priority: "HIGH" },
     { who: m2Session, building: "Ganjlik Plaza", title: "Ganjlik Plaza onboarding", contact: "Aysel Guliyeva", stage: "Contacted", priority: "MEDIUM" },
-    { who: m2Session, building: "Dream Town", title: "Dream Town renewal", contact: "Kamran Ismayilov", stage: "Negotiation", priority: "HIGH" },
-    { who: m2Session, building: "Yasamal Heights", title: "Yasamal Heights lead", contact: "Nigar Huseynova", stage: "New", priority: "LOW" },
+    { who: m2Session, building: "Dream Town", title: "Dream Town renewal", contact: "Kamran Ismayilov", stage: "Negotiations", priority: "HIGH" },
+    { who: m2Session, building: "Yasamal Heights", title: "Yasamal Heights lead", contact: "Nigar Huseynova", stage: "Contacted", priority: "LOW" },
   ];
   let leadsCreated = 0;
   for (const s of leadSpecs) {
@@ -123,7 +123,7 @@ async function main() {
   if (!(await keyTaken(wonName))) {
     const lead = await createLead(prisma, m1Session, {
       title: "Narimanov Gardens contract", contactName: "Orkhan Safarov", companyName: wonName,
-      stageId: stageId("Negotiation"), priority: "HIGH", email: "orkhan@narimanov-gardens.example",
+      stageId: stageId("Negotiations"), priority: "HIGH", email: "orkhan@narimanov-gardens.example",
       phone: "+994 50 000 00 00",
     });
     const moved = await moveLeadStage(prisma, m1Session, lead.id, stageId("Won"));

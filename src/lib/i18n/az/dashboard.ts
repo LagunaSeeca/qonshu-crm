@@ -108,4 +108,8 @@ export const dashboard = {
   "No building activity for this period": "Bu dövrdə binalar üzrə fəaliyyət yoxdur",
   "Reports": "Hesabatlar",
   "Company-wide or per-building performance, with CSV export": "Şirkət üzrə və ya bina üzrə göstəricilər, CSV ixracı ilə",
+  "Planned buildings": "Planlaşdırılmış binalar",
+  "Done: {n}": "Tamamlanıb: {n}",
+  "Overdue: {n}": "Gecikib: {n}",
+  "Waiting: {n}": "Gözləyir: {n}",
 } as const;

@@ -6,6 +6,7 @@ import { useT } from "@/lib/i18n/client";
 import { fmtBaku } from "@/lib/baku-time";
 import { stageName } from "@/lib/i18n/server-text";
 import { LeadPeople } from "../LeadPeople";
+import { MeetingSummary, type LeadMeeting } from "../MeetingGate";
 
 export type LeadReadOnlyData = {
   title: string;
@@ -25,7 +26,7 @@ export type LeadReadOnlyData = {
 };
 
 /** A colleague's lead: everything the list shows, nothing that writes. Display only; the server refuses writes anyway. */
-export function LeadReadOnly({ lead }: { lead: LeadReadOnlyData }) {
+export function LeadReadOnly({ lead, meeting }: { lead: LeadReadOnlyData; meeting?: LeadMeeting }) {
   const t = useT();
   const rows: [string, React.ReactNode][] = [
     [t("Contact Name"), lead.contactName],
@@ -58,6 +59,16 @@ export function LeadReadOnly({ lead }: { lead: LeadReadOnlyData }) {
           </dl>
         </CardContent>
       </Card>
+      {meeting && (
+        <Card>
+          <CardHeader className="border-b border-border pb-4">
+            <CardTitle className="text-base font-semibold">{t("Meeting")}</CardTitle>
+          </CardHeader>
+          <CardContent className="pt-4">
+            <MeetingSummary meeting={meeting} />
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }

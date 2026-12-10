@@ -109,7 +109,7 @@ function QualifyButton({ row, onPromote }: { row: ProspectRow; onPromote?: (id: 
   if (row.promotedLeadId || !onPromote) return null;
   return (
     <Button type="button" variant="outline" size="sm" onClick={() => onPromote(row.id)}>
-      {t("Make qualified")}
+      {t("Move to Contacted")}
     </Button>
   );
 }

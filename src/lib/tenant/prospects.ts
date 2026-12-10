@@ -652,6 +652,8 @@ function activityFromAttempt(a: AttemptSummary): { kind: "CALL" | "EMAIL" | "NOT
 // caller is not allowed to have.
 export async function promoteProspect(
   db: PrismaClient, user: SessionUser, prospectId: string, nextActivity: NextActivityInput,
+  // Contact details supplied in the promote request; they win over the prospect's own values.
+  contact?: { contactName?: string | null; phone?: string | null },
 ): Promise<{ leadId: string }> {
   return db.$transaction(async (tx) => {
     const prospect = await tx.prospect.findFirst({
@@ -669,9 +671,11 @@ export async function promoteProspect(
     // instead of watching createLeadInTx refuse the same thing one layer down. Checked before the
     // claim guard so a request we are about to refuse does not serialise everyone else behind the
     // advisory lock.
+    const contactName = isBlank(contact?.contactName) ? prospect.contactName : contact!.contactName!.trim();
+    const phone = isBlank(contact?.phone) ? prospect.phone : contact!.phone!.trim();
     const missing: ContactField[] = [];
-    if (isBlank(prospect.contactName)) missing.push("contactName");
-    if (isBlank(prospect.phone)) missing.push("phone");
+    if (isBlank(contactName)) missing.push("contactName");
+    if (isBlank(phone)) missing.push("phone");
     // The SAME class leads.ts throws, imported rather than re-declared, so the client's per-field
     // form handling and the 400 mapping work identically for both paths.
     if (missing.length > 0) throw new ContactRequiredError(missing, "Promoting a building to the CRM");
@@ -680,10 +684,9 @@ export async function promoteProspect(
     // `requiresContact`: by the time a building has a name and a phone it is past the cold column,
     // and `requiresContact` is the flag the lead service already uses to mean "qualified" without
     // depending on a stage NAME (stages are per team and renameable).
+    // New pipeline: the team's FIRST OPEN stage by order (Contacted), whatever it is named.
     const stage = await tx.stage.findFirst({
-      where: {
-        companyId: prospect.companyId, teamId: prospect.teamId, type: "OPEN", requiresContact: true,
-      },
+      where: { companyId: prospect.companyId, teamId: prospect.teamId, type: "OPEN" },
       orderBy: { order: "asc" },
     });
     if (!stage) throw new NoQualifyingStageError();
@@ -694,8 +697,8 @@ export async function promoteProspect(
     const lead = await createLeadInTx(tx as Tx, user, {
       title: prospect.buildingName,
       companyName: prospect.buildingName,
-      contactName: prospect.contactName,
-      phone: prospect.phone,
+      contactName,
+      phone,
       email: prospect.email ?? undefined,
       stageId: stage.id,
       // The lead inherits the PROSPECT'S owner and team, not the actor's: a team admin promoting a

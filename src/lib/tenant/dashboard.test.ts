@@ -76,6 +76,44 @@ describe("dashboard stats", () => {
   });
   afterAll(() => testPrisma.$disconnect());
 
+  it("plannedBuildings: done / overdue / waiting by dueDate within the period, scoped to the viewer", async () => {
+    const { team, admin, user } = await adminSetup();
+    const member = await makeUser("MEMBER", team);
+    const day = 864e5;
+    const r = { from: new Date(Date.now() - 10 * day), to: new Date(Date.now() + 10 * day) };
+    const mkP = (ownerId: string, dueDate: Date | null, promoted = false) => {
+      const name = `P-${uniq()}`;
+      return testPrisma.prospect.create({
+        data: {
+          companyId: team.companyId, teamId: team.id, ownerId, area: "Bayil", areaKey: "bayil",
+          buildingName: name, buildingKey: buildingKey(name), dueDate,
+        },
+      }).then(async (p) => {
+        if (promoted) {
+          const { open } = await makeStages(team);
+          const lead = await makeLead(team, admin, open.id, name);
+          await testPrisma.prospect.update({ where: { id: p.id }, data: { promotedLeadId: lead.id, promotedAt: new Date() } });
+        }
+        return p;
+      });
+    };
+    await mkP(admin.id, new Date(Date.now() - 2 * day), true);          // done
+    await mkP(admin.id, new Date(Date.now() - 3 * day));                // overdue
+    await mkP(admin.id, new Date(Date.now() - 4 * day));                // overdue
+    await mkP(admin.id, new Date(Date.now() + 2 * day));                // waiting
+    await mkP(admin.id, new Date(Date.now() - 30 * day));               // outside period
+    await mkP(admin.id, new Date(Date.now() + 30 * day));               // outside period
+    await mkP(admin.id, null);                                          // no due date
+    await mkP(member.id, new Date(Date.now() + 3 * day));               // a colleague's: not in admin's own scope
+
+    const s = await getDashboardStats(testPrisma, user, r);
+    expect(s.plannedBuildings.done).toBe(1);
+    expect(s.plannedBuildings.overdue).toBe(2);
+    expect(s.plannedBuildings.total).toBe(s.plannedBuildings.done + s.plannedBuildings.overdue + s.plannedBuildings.waiting);
+    const m = await getDashboardStats(testPrisma, su(member), r);
+    expect(m.plannedBuildings).toEqual({ total: 1, done: 0, overdue: 0, waiting: 1 });
+  });
+
   it("counts open leads and meetings; isolates tenants", async () => {
     const { team, admin, user } = await adminSetup();
     const { open } = await makeStages(team);
@@ -672,7 +710,7 @@ describe("dashboard stats", () => {
       // promoteProspect lands the lead in the team's lowest-order OPEN stage flagged
       // `requiresContact`, so the fixture has to provide one.
       await testPrisma.stage.create({
-        data: { companyId: c, teamId: team.id, name: "Qualified", order: 0, type: "OPEN", requiresContact: true },
+        data: { companyId: c, teamId: team.id, name: "Contacted", order: 0, type: "OPEN", requiresContact: true },
       });
       const name = `P-${uniq()}`;
       const prospect = await testPrisma.prospect.create({

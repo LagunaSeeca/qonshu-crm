@@ -22,14 +22,14 @@ export type StageScope = { companyId: string; teamId: string | null };
 // Qualified and every later OPEN stage, plus WON, never LOST. EVERY writer that seeds from this list or
 // copies a template (here and in team-template.ts) must carry the flag, or a new team silently gets
 // the contact rule switched off and promoteProspect finds no qualified stage to land in.
-export const DEFAULT_STAGES: { name: string; type: StageType; probability: number; requiresContact: boolean }[] = [
-  { name: "New", type: "OPEN", probability: 10, requiresContact: false },
-  { name: "Contacted", type: "OPEN", probability: 25, requiresContact: false },
-  { name: "Qualified", type: "OPEN", probability: 50, requiresContact: true },
-  { name: "Proposal", type: "OPEN", probability: 70, requiresContact: true },
-  { name: "Negotiation", type: "OPEN", probability: 90, requiresContact: true },
-  { name: "Won", type: "WON", probability: 100, requiresContact: true },
-  { name: "Lost", type: "LOST", probability: 0, requiresContact: false },
+export const DEFAULT_STAGES: {
+  name: string; type: StageType; probability: number; requiresContact: boolean; requiresMeeting: boolean;
+}[] = [
+  { name: "Contacted", type: "OPEN", probability: 25, requiresContact: true, requiresMeeting: false },
+  { name: "Meeting Done", type: "OPEN", probability: 50, requiresContact: true, requiresMeeting: true },
+  { name: "Negotiations", type: "OPEN", probability: 80, requiresContact: true, requiresMeeting: false },
+  { name: "Won", type: "WON", probability: 100, requiresContact: true, requiresMeeting: false },
+  { name: "Lost", type: "LOST", probability: 0, requiresContact: false, requiresMeeting: false },
 ];
 
 // Seeds the company's ORG DEFAULT TEMPLATE (teamId null), not any team's pipeline. Signature
@@ -43,7 +43,7 @@ export async function seedDefaultStages(db: PrismaClient, companyId: string): Pr
   await db.stage.createMany({
     data: DEFAULT_STAGES.map((s, i) => ({
       companyId, teamId: null, name: s.name, type: s.type, probability: s.probability,
-      requiresContact: s.requiresContact, order: i,
+      requiresContact: s.requiresContact, requiresMeeting: s.requiresMeeting, order: i,
     })),
   });
 }
@@ -64,12 +64,13 @@ export async function seedTeamStages(db: PrismaClient, companyId: string, teamId
         // created afterwards — the one case where a template that LOOKS right produces pipelines
         // that are not.
         requiresContact: s.requiresContact,
+        requiresMeeting: s.requiresMeeting,
       }))
     : DEFAULT_STAGES;
   await db.stage.createMany({
     data: source.map((s, i) => ({
       companyId, teamId, name: s.name, type: s.type, probability: s.probability,
-      requiresContact: s.requiresContact, order: i,
+      requiresContact: s.requiresContact, requiresMeeting: s.requiresMeeting, order: i,
     })),
   });
 }
@@ -146,7 +147,7 @@ export async function resolveStageScope(
 // client-side shortcut, never the enforcement.
 export type StageNameView = {
   id: string; name: string; type: StageType; order: number; teamId: string; teamName: string;
-  requiresContact: boolean;
+  requiresContact: boolean; requiresMeeting: boolean;
 };
 
 export async function listStageNamesForView(
@@ -159,12 +160,12 @@ export async function listStageNamesForView(
     where: { companyId, teamId: { not: null } },
     orderBy: [{ order: "asc" }, { name: "asc" }],
     select: {
-      id: true, name: true, type: true, order: true, teamId: true, requiresContact: true,
+      id: true, name: true, type: true, order: true, teamId: true, requiresContact: true, requiresMeeting: true,
       team: { select: { name: true } },
     },
   });
   return rows.map((s) => ({
-    id: s.id, name: s.name, type: s.type, order: s.order, requiresContact: s.requiresContact,
+    id: s.id, name: s.name, type: s.type, order: s.order, requiresContact: s.requiresContact, requiresMeeting: s.requiresMeeting,
     // teamId is non-null by the WHERE above; the assertion is what keeps the view type flat.
     teamId: s.teamId as string,
     teamName: s.team?.name ?? "—",
@@ -184,7 +185,7 @@ export function listStages(db: PrismaClient, scope: StageScope): Promise<Stage[]
 // says, and a team the backfill could not recognise stays unguarded until an admin ticks it.
 export async function createStage(
   db: PrismaClient, scope: StageScope,
-  args: { name: string; type?: StageType; probability?: number; requiresContact?: boolean },
+  args: { name: string; type?: StageType; probability?: number; requiresContact?: boolean; requiresMeeting?: boolean },
 ): Promise<Stage> {
   const max = await db.stage.aggregate({
     where: { companyId: scope.companyId, teamId: scope.teamId },
@@ -195,6 +196,7 @@ export async function createStage(
       companyId: scope.companyId, teamId: scope.teamId, name: args.name,
       type: args.type ?? "OPEN", probability: args.probability ?? 0,
       requiresContact: args.requiresContact ?? false,
+      requiresMeeting: args.requiresMeeting ?? false,
       order: (max._max.order ?? -1) + 1,
     },
   });
@@ -202,7 +204,7 @@ export async function createStage(
 
 export async function updateStage(
   db: PrismaClient, scope: StageScope, id: string,
-  data: { name?: string; type?: StageType; probability?: number; requiresContact?: boolean },
+  data: { name?: string; type?: StageType; probability?: number; requiresContact?: boolean; requiresMeeting?: boolean },
 ): Promise<Stage> {
   const found = await findInScope(db, scope, id);
   if (!found) throw new NotFoundError("stage not in scope");

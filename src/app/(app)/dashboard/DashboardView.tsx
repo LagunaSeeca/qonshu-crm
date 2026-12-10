@@ -17,6 +17,7 @@ import {
   Landmark,
   Download,
   ReceiptText,
+  ClipboardList,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -51,7 +52,11 @@ type SalesStats = { openLeads: number; wonInPeriod: number; openLeadsByStage?: O
 
 // Money-free payload (view_usage_analytics without view_money_analytics): no `finance` key and no
 // money figures on `partners`. Absent keys, never zeroes.
+/** Building plans in the selected period. Optional until the backend sends it. */
+type PlannedBuildings = { total: number; done: number; overdue: number; waiting: number };
+
 export type DashboardStatsNoMoney = {
+  plannedBuildings?: PlannedBuildings;
   sales: SalesStats;
   activity: { meetingsDone: number; openTasks: number; overdueTasks: number };
   links: DashboardLinks;
@@ -59,6 +64,7 @@ export type DashboardStatsNoMoney = {
 };
 
 export type DashboardStats = {
+  plannedBuildings?: PlannedBuildings;
   sales: SalesStats;
   activity: { meetingsDone: number; openTasks: number; overdueTasks: number };
   links: DashboardLinks;
@@ -135,6 +141,28 @@ const TILE_LINK =
 
 // The headline keeps its own link and each stage gets one, so this tile cannot be a KpiCard: that
 // wraps the whole card in a single anchor and anchors do not nest.
+// Total big, with the done / overdue / waiting split underneath. Overdue is red and always carries
+// its word, so colour is never the only signal.
+function PlannedBuildingsCard({ data }: { data: PlannedBuildings }) {
+  const t = useT();
+  return (
+    <Card size="sm">
+      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+        <CardTitle className="text-xs font-medium text-muted-foreground">{t("Planned buildings")}</CardTitle>
+        <ClipboardList className="size-4 text-muted-foreground" />
+      </CardHeader>
+      <CardContent>
+        <div className="text-xl font-bold tabular-nums">{t.num(data.total)}</div>
+        <p className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-muted-foreground tabular-nums">
+          <span>{t("Done: {n}", { n: t.num(data.done) })}</span>
+          <span className="text-red-600 dark:text-red-400">{t("Overdue: {n}", { n: t.num(data.overdue) })}</span>
+          <span>{t("Waiting: {n}", { n: t.num(data.waiting) })}</span>
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
 function OpenLeadsCard({ total, href, stages }: { total: number; href: string; stages?: OpenLeadsStage[] }) {
   const t = useT();
   const value = t.num(total);
@@ -250,6 +278,7 @@ export function DashboardView({ initialStats, initialPeriod, upcoming }: Props) 
         </KpiGroup>
 
         <KpiGroup title={t("Activity")}>
+          {stats.plannedBuildings && <PlannedBuildingsCard data={stats.plannedBuildings} />}
           <KpiCard label={t("Meetings done")} value={t.num(stats.activity.meetingsDone)} icon={CalendarCheck} href={stats.links.tasks} />
           <KpiCard label={t("Open tasks")} value={t.num(stats.activity.openTasks)} icon={ListTodo} href={stats.links.tasks} />
           <KpiCard

@@ -112,10 +112,10 @@ describe("the org template is read ONCE, at team-creation time", () => {
 
     // Edit the org template AFTER the team exists: rename a stage, drop one, add a field.
     await testPrisma.stage.updateMany({
-      where: { companyId: co.id, teamId: null, name: "Qualified" },
+      where: { companyId: co.id, teamId: null, name: "Meeting Done" },
       data: { name: "Site Visit" },
     });
-    await testPrisma.stage.deleteMany({ where: { companyId: co.id, teamId: null, name: "Proposal" } });
+    await testPrisma.stage.deleteMany({ where: { companyId: co.id, teamId: null, name: "Negotiations" } });
     await testPrisma.accountFieldDef.create({
       data: { companyId: co.id, teamId: null, label: "Floors", type: "NUMBER", order: 99 },
     });
@@ -129,7 +129,7 @@ describe("the org template is read ONCE, at team-creation time", () => {
     const { team: second } = await createTeamWithAdmin(testPrisma, sa, adminArgs("Second"));
     const secondStages = await testPrisma.stage.findMany({ where: { teamId: second.id }, orderBy: { order: "asc" } });
     expect(secondStages.map((s) => s.name)).toContain("Site Visit");
-    expect(secondStages.map((s) => s.name)).not.toContain("Proposal");
+    expect(secondStages.map((s) => s.name)).not.toContain("Negotiations");
     const secondDefs = await testPrisma.accountFieldDef.findMany({ where: { teamId: second.id } });
     expect(secondDefs.map((d) => d.label)).toContain("Floors");
   });
@@ -140,10 +140,10 @@ describe("the org template is read ONCE, at team-creation time", () => {
     const { team: mine } = await createTeamWithAdmin(testPrisma, sa, adminArgs("Mine"));
     const { team: theirs } = await createTeamWithAdmin(testPrisma, sa, adminArgs("Theirs"));
 
-    await testPrisma.stage.updateMany({ where: { teamId: mine.id, name: "New" }, data: { name: "Walk-in" } });
+    await testPrisma.stage.updateMany({ where: { teamId: mine.id, name: "Contacted" }, data: { name: "Walk-in" } });
 
     const template = await testPrisma.stage.findMany({ where: { companyId: co.id, teamId: null } });
-    expect(template.map((s) => s.name)).toContain("New");
+    expect(template.map((s) => s.name)).toContain("Contacted");
     expect(template.map((s) => s.name)).not.toContain("Walk-in");
     const sibling = await testPrisma.stage.findMany({ where: { teamId: theirs.id } });
     expect(sibling.map((s) => s.name)).not.toContain("Walk-in");

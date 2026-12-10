@@ -340,7 +340,7 @@ describe("trials from leads", () => {
   it("startTrialFromLead creates a DEMO account and leaves the lead where it is", async () => {
     const { user, team, open } = await setup("lc-trial");
     const lead = await createLead(testPrisma, user, {
-      title: "Deal", contactName: "Jane", companyName: "Trial Tower", email: "j@t.co", stageId: open.id,
+      title: "Deal", contactName: "Jane", companyName: "Trial Tower", email: "j@t.co", phone: "555", stageId: open.id,
     });
 
     const { account, created } = await startTrialFromLead(testPrisma, user, lead.id, {

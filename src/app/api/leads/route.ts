@@ -4,6 +4,7 @@ import { prisma } from "@/db/client";
 import { getSessionUser } from "@/lib/auth/session";
 import { assertRole } from "@/lib/auth/guards";
 import { listLeads, createLead } from "@/lib/tenant/leads";
+import { serializeLead } from "@/lib/tenant/lead-details";
 import { errorResponse, UnauthorizedError } from "@/lib/http";
 
 export async function GET(req: NextRequest) {
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
       q: sp.get("q") ?? undefined, sort: (sp.get("sort") as "createdAt" | null) ?? undefined,
       skip: sp.get("skip") ? Number(sp.get("skip")) : undefined, take: sp.get("take") ? Number(sp.get("take")) : undefined,
     });
-    return NextResponse.json(leads);
+    return NextResponse.json(leads.map(serializeLead));
   } catch (e) { return errorResponse(e); }
 }
 
@@ -54,6 +55,6 @@ export async function POST(req: NextRequest) {
     assertRole(user, ["SUPER_ADMIN", "COMPANY_ADMIN", "MEMBER"]);
     const d = Create.parse(await req.json());
     const lead = await createLead(prisma, user, { ...d, email: d.email || undefined, expectedCloseDate: d.expectedCloseDate ? new Date(d.expectedCloseDate) : null });
-    return NextResponse.json(lead, { status: 201 });
+    return NextResponse.json(serializeLead(lead), { status: 201 });
   } catch (e) { return errorResponse(e); }
 }

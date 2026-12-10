@@ -191,6 +191,9 @@ model Stage {
   // stage and not a check on the name "Qualified", because stages are per-team and renameable.
   // Enforced by the lead service, not by the database.
   requiresContact Boolean   @default(false)
+  // A lead entering this stage must have meetingAt + a non-empty meetingNote. Same pattern as
+  // requiresContact: a flag, enforced by the lead service on stage ENTRY only.
+  requiresMeeting Boolean   @default(false)
   createdAt       DateTime  @default(now())
   leads           Lead[]
 
@@ -225,6 +228,16 @@ model Lead {
   owner             User             @relation("LeadOwner", fields: [ownerId], references: [id])
   expectedCloseDate DateTime?
   lostReason        String?
+  // Meeting + building facts + hardware interest (new sales pipeline).
+  meetingAt         DateTime?
+  meetingNote       String?
+  apartmentCount    Int?
+  totalArea         Decimal?  @db.Decimal(10, 2)
+  wantsHardware     Boolean   @default(false)
+  hwElevatorQty     Int?
+  hwDoorQty         Int?
+  hwParkingQty      Int?
+  hardwareNote      String?
   // When this lead was WON, set once at the moment of the transition. Replaces the old
   // `updatedAt`-based "won in period" metric, which re-counted an old won lead into the current
   // period every time anyone edited it. Null for a lead that has never been won.

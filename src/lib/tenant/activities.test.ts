@@ -13,7 +13,7 @@ async function lead() {
   const stage = (await listStages(testPrisma, { companyId: c.id, teamId: team.id }))[0];
   const u = await makeUser("MEMBER", team);
   const user: SessionUser = su(u);
-  const l = await createLead(testPrisma, user, { title: "D", contactName: "C", stageId: stage.id, companyName: "Bldg" });
+  const l = await createLead(testPrisma, user, { title: "D", contactName: "C", phone: "+994500000000", stageId: stage.id, companyName: "Bldg" });
   return { user, l };
 }
 

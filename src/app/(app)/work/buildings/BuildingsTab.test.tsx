@@ -52,7 +52,7 @@ describe("BuildingsTab", () => {
     unmount();
     view([promoted], "Bayil", true);
     expect(screen.getAllByRole("link", { name: "Open lead" })[0]).toHaveAttribute("href", "/crm/lead9");
-    expect(screen.queryByText("Make qualified")).toBeNull();
+    expect(screen.queryByText("Move to Contacted")).toBeNull();
   });
 
   it("search with no matches offers to clear it", () => {
@@ -146,11 +146,11 @@ describe("BuildingsTab", () => {
     expect(screen.queryByText("Alpha")).toBeNull();
   });
 
-  it("Make qualified on a row opens the dialog, and the POST failure stays inline", async () => {
+  it("Move to Contacted on a row opens the dialog, and the POST failure stays inline", async () => {
     const fetchMock = vi.fn(async () => ({ ok: false, status: 400, json: async () => ({ message: "Contact name is needed." }) }) as Response);
     vi.stubGlobal("fetch", fetchMock);
     view([row({ contactName: "Aziz" })]);
-    fireEvent.click(screen.getAllByRole("button", { name: "Make qualified" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Move to Contacted" })[0]);
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 });

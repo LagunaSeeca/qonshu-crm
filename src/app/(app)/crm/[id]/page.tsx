@@ -11,6 +11,25 @@ import { listAttachments } from "@/lib/tenant/attachments";
 import { loadOwnerOptions, loadTeams } from "../../_lib/pickers";
 import { LeadDetail } from "./LeadDetail";
 import { LeadReadOnly } from "./LeadReadOnly";
+import type { LeadMeeting } from "../MeetingGate";
+
+// Meeting columns arrive with the backend change; read loosely so this compiles either way.
+function meetingOf(row: object): LeadMeeting {
+  const r = row as Record<string, unknown>;
+  const n = (k: string) => (typeof r[k] === "number" ? (r[k] as number) : r[k] != null ? Number(r[k]) : null);
+  const d = r.meetingAt;
+  return {
+    meetingAt: d instanceof Date ? d.toISOString() : typeof d === "string" ? d : null,
+    meetingNote: (r.meetingNote as string | null | undefined) ?? null,
+    apartmentCount: n("apartmentCount"),
+    totalArea: n("totalArea"),
+    wantsHardware: (r.wantsHardware as boolean | null | undefined) ?? null,
+    hwElevatorQty: n("hwElevatorQty"),
+    hwDoorQty: n("hwDoorQty"),
+    hwParkingQty: n("hwParkingQty"),
+    hardwareNote: (r.hardwareNote as string | null | undefined) ?? null,
+  };
+}
 
 export default async function LeadDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await getSessionUser();
@@ -22,7 +41,7 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
   // scope gets the editable page; a colleague's lead is a plain read-only card (no child records).
   const view = await getLeadForView(prisma, user, id);
   if (!view) notFound();
-  if (!view.canEdit) return <LeadReadOnly lead={view} />;
+  if (!view.canEdit) return <LeadReadOnly lead={view} meeting={meetingOf(view)} />;
 
   const lead = await getLead(prisma, user, id);
   if (!lead) notFound();
@@ -64,7 +83,8 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
         ownerId: lead.ownerId,
         teamId: lead.teamId,
       }}
-      stages={stages.map((s) => ({ id: s.id, name: s.name, type: s.type, requiresContact: s.requiresContact }))}
+      meeting={meetingOf(lead)}
+      stages={stages.map((s) => ({ id: s.id, name: s.name, type: s.type, requiresContact: s.requiresContact, requiresMeeting: (s as { requiresMeeting?: boolean }).requiresMeeting }))}
       activities={activities.map((a) => ({
         id: a.id,
         kind: a.kind,

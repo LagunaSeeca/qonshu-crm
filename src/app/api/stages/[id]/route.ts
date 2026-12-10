@@ -13,7 +13,7 @@ import { errorResponse, UnauthorizedError } from "@/lib/http";
 // Ticking `requiresContact` on a column that already holds leads is deliberately NOT retroactive:
 // it writes the flag and nothing else, so the leads already sitting there keep working and are
 // only stopped the next time one of them moves into a flagged stage (the UI badges them meanwhile).
-const Patch = z.object({ name: z.string().min(1).optional(), type: z.enum(["OPEN","WON","LOST"]).optional(), probability: z.number().int().min(0).max(100).optional(), requiresContact: z.boolean().optional() });
+const Patch = z.object({ name: z.string().min(1).optional(), type: z.enum(["OPEN","WON","LOST"]).optional(), probability: z.number().int().min(0).max(100).optional(), requiresContact: z.boolean().optional(), requiresMeeting: z.boolean().optional() });
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const user = await getSessionUser(); if (!user) throw new UnauthorizedError();

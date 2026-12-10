@@ -148,9 +148,9 @@ export function PromoteDialog({
             messages above never appear. */}
         <form onSubmit={handleSubmit} noValidate className="grid gap-4">
           <DialogHeader>
-            <DialogTitle>{t("Make qualified")}</DialogTitle>
+            <DialogTitle>{t("Move to Contacted")}</DialogTitle>
             <DialogDescription>
-              {t("{name} leaves the register and enters the pipeline.", { name: row.buildingName })}
+              {t("{name} will appear in the CRM at the Contacted stage. Contact name and phone are required.", { name: row.buildingName })}
             </DialogDescription>
           </DialogHeader>
 
@@ -177,7 +177,7 @@ export function PromoteDialog({
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <Label htmlFor="promote-contact">{t("Contact name")}</Label>
+              <Label htmlFor="promote-contact">{t("Contact name")} <span className="text-destructive">*</span></Label>
               <Input
                 id="promote-contact"
                 value={contactName}
@@ -193,7 +193,7 @@ export function PromoteDialog({
               )}
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="promote-phone">{t("Phone")}</Label>
+              <Label htmlFor="promote-phone">{t("Phone")} <span className="text-destructive">*</span></Label>
               <Input
                 id="promote-phone"
                 type="tel"
@@ -265,7 +265,7 @@ export function PromoteDialog({
             <Button type="button" variant="outline" disabled={submitting} onClick={onCancel}>
               {t("Cancel")}
             </Button>
-            <Button type="submit">{submitting ? t("Saving…") : t("Make qualified")}</Button>
+            <Button type="submit">{submitting ? t("Saving…") : t("Move to Contacted")}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

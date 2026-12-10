@@ -440,7 +440,7 @@ describe("team isolation", () => {
     it("a member creating records always owns them: a forged ownerId has no effect", async () => {
       const w = await world();
       const lead = await createLead(testPrisma, w.S.m1, {
-        title: "t", contactName: "c", stageId: w.open.A.id, companyName: "Forged Owner Tower", ownerId: w.U.m3.id,
+        title: "t", contactName: "c", phone: "+994500000000", stageId: w.open.A.id, companyName: "Forged Owner Tower", ownerId: w.U.m3.id,
       });
       expect(lead.ownerId).toBe(w.U.m1.id);
       expect(lead.teamId).toBe(w.teamA.id);
@@ -1071,7 +1071,7 @@ describe("team isolation", () => {
           ["listLeads", () => listLeads(testPrisma, p)],
           ["listLeadCards", () => listLeadCards(testPrisma, p)],
           ["getLead", () => getLead(testPrisma, p, lead.id)],
-          ["createLead", () => createLead(testPrisma, p, { title: "t", contactName: "c", stageId: w.open.A.id, companyName: "Partner Made" })],
+          ["createLead", () => createLead(testPrisma, p, { title: "t", contactName: "c", phone: "+994500000000", stageId: w.open.A.id, companyName: "Partner Made" })],
           ["updateLead", () => updateLead(testPrisma, p, lead.id, { title: "x" })],
           ["deleteLead", () => deleteLead(testPrisma, p, lead.id)],
           ["moveLeadStage", () => moveLeadStage(testPrisma, p, lead.id, stageOf(w.stages.A, "Won").id)],
@@ -1471,7 +1471,7 @@ describe("team isolation", () => {
       it("by-id stage edits with your own scope cannot touch another team's stage", async () => {
         const w = await world();
         const scopeA = await resolveStageScope(testPrisma, w.S.adminA);
-        const foreign = stageOf(w.stages.B, "Qualified");
+        const foreign = stageOf(w.stages.B, "Meeting Done");
         const before = await testPrisma.stage.findMany({ where: { teamId: w.teamB.id }, orderBy: { order: "asc" } });
 
         expect(await outcome(() => updateStage(testPrisma, scopeA, foreign.id, { name: "HACKED" }))).toBe("NotFound");
@@ -1483,8 +1483,8 @@ describe("team isolation", () => {
         // and listing is per team
         expect(sortIds(await listStages(testPrisma, scopeA))).toEqual(sortIds(w.stages.A));
         // own-team edit works, and stays in team A
-        await updateStage(testPrisma, scopeA, stageOf(w.stages.A, "Qualified").id, { name: "Qualified A" });
-        expect((await testPrisma.stage.findUniqueOrThrow({ where: { id: foreign.id } })).name).toBe("Qualified");
+        await updateStage(testPrisma, scopeA, stageOf(w.stages.A, "Meeting Done").id, { name: "Meeting Done A" });
+        expect((await testPrisma.stage.findUniqueOrThrow({ where: { id: foreign.id } })).name).toBe("Meeting Done");
       });
 
       it("a team's stage edits are invisible to the other team", async () => {
@@ -1502,7 +1502,7 @@ describe("team isolation", () => {
           companyId: w.companyId, teamId: null, name: "Template Open", type: "OPEN", order: 0,
         } });
         const mk = (actor: ActorKey, stageId: string, name: string) =>
-          createLead(testPrisma, w.S[actor], { title: "t", contactName: "c", stageId, companyName: name });
+          createLead(testPrisma, w.S[actor], { title: "t", contactName: "c", phone: "+994500000000", stageId, companyName: name });
         expect(await outcome(() => mk("m1", bStage.id, "Stage Probe 1"))).toBe("NotFound");
         expect(await outcome(() => mk("adminA", bStage.id, "Stage Probe 2"))).toBe("NotFound");
         expect(await outcome(() => mk("m1", template.id, "Stage Probe 3"))).toBe("NotFound");
@@ -1643,7 +1643,7 @@ describe("team isolation", () => {
       // Make team B's pipeline differ from A's: a renamed stage, a renamed WON stage, and an OPEN
       // stage that is NAMED "Won" — the trap a name-only match would fall into.
       const scopeB = await resolveStageScope(testPrisma, w.S.adminB);
-      await updateStage(testPrisma, scopeB, stageOf(w.stages.B, "Proposal").id, { name: "Offer" });
+      await updateStage(testPrisma, scopeB, stageOf(w.stages.B, "Negotiations").id, { name: "Offer" });
       await updateStage(testPrisma, scopeB, stageOf(w.stages.B, "Won").id, { name: "Closed Deal" });
       const trap = await createStage(testPrisma, scopeB, { name: "Won", type: "OPEN" });
       const B = await listStages(testPrisma, scopeB);
@@ -1660,8 +1660,8 @@ describe("team isolation", () => {
       const byType = await extra("Xfer By Type");
       const wonLead = await extra("Xfer Won");
       const lostLead = await extra("Xfer Lost");
-      await place(byName, "Qualified");
-      await place(byType, "Proposal");
+      await place(byName, "Meeting Done");
+      await place(byType, "Negotiations");
       await place(wonLead, "Won", { wonAt: WON_AT });
       await place(lostLead, "Lost");
 
@@ -1681,8 +1681,8 @@ describe("team isolation", () => {
         expect(l.ownerId).toBe(w.U.m3.id);
         expect(l.teamId).toBe(w.teamB.id);
       }
-      expect(moved["Xfer By Name"].stageId).toBe(stageOf(B, "Qualified").id); // same name
-      expect(moved["Xfer By Type"].stageId).toBe(stageOf(B, "New").id); // "Proposal" is "Offer" in B -> first OPEN
+      expect(moved["Xfer By Name"].stageId).toBe(stageOf(B, "Meeting Done").id); // same name
+      expect(moved["Xfer By Type"].stageId).toBe(stageOf(B, "Contacted").id); // "Negotiations" is "Offer" in B -> first OPEN
       expect(moved["Xfer Won"].stageId).toBe(stageOf(B, "Closed Deal").id); // WON -> WON
       expect(moved["Xfer Won"].stageId).not.toBe(trap.id); // NOT the OPEN stage named "Won"
       expect(moved["Xfer Lost"].stageId).toBe(stageOf(B, "Lost").id);

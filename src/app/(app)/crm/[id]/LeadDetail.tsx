@@ -50,11 +50,14 @@ import {
   type ContactField,
   type ContactPayload,
 } from "../ContactGate";
+import { MeetingDialog, MeetingSummary, stageDemandsMeeting, type LeadMeeting, type MeetingPayload } from "../MeetingGate";
 
 type Stage = {
   id: string; name: string; type: string;
   /** This stage will not hold a lead with no contact name or phone. See ContactGate. */
   requiresContact?: boolean;
+  /** This stage ("Meeting Done") needs a meeting date + note. See MeetingGate. */
+  requiresMeeting?: boolean;
 };
 /** Everything a move can carry beyond the stage id. An empty object is a complete answer ("skip"). */
 type MovePayload = { activity?: NextActivityPayload; note?: string; wonDetails?: WonDetailsPayload };
@@ -80,6 +83,8 @@ type Lead = {
 
 type Props = {
   lead: Lead;
+  /** The lead's meeting fields. Absent until the backend sends them. */
+  meeting?: LeadMeeting;
   stages: Stage[];
   activities: Activity[];
   tasks: Task[];
@@ -157,7 +162,7 @@ export function moveResultToast(
   };
 }
 
-export function LeadDetail({ lead, stages, activities, tasks, attachments, members, owners = [], assignees = [], assigneeCandidates, teams = [], isAdmin = false, groupOwners = false }: Props) {
+export function LeadDetail({ lead, meeting = {}, stages, activities, tasks, attachments, members, owners = [], assignees = [], assigneeCandidates, teams = [], isAdmin = false, groupOwners = false }: Props) {
   const t = useT();
   const router = useRouter();
   const PRIORITY_LABELS: Record<string, string> = Object.fromEntries(Object.entries(PRIORITY_KEYS).map(([k, v]) => [k, t(v)]));
@@ -220,6 +225,9 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
   // Contact details saved from the gate in THIS session, before router.refresh() brings the
   // server's copy back; without it the gate would re-open on the move it just unblocked.
   const [savedContact, setSavedContact] = useState<{ contactName: string; phone: string } | null>(null);
+  // Meeting dialog: opened by a move into a requiresMeeting stage (`stage` set) or by "Edit meeting".
+  const [meetingAsk, setMeetingAsk] = useState<{ stage: Stage | null; error?: string | null } | null>(null);
+  const [savingMeeting, setSavingMeeting] = useState(false);
   const [moving, setMoving] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
 
@@ -271,7 +279,8 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
   /** Once the contact question is settled: the Won questions, or straight to the note dialog. */
   function continueMove(target: Stage) {
     setMoveError(null);
-    if (target.type === "WON") setWonAsk(target);
+    if (stageDemandsMeeting(target)) setMeetingAsk({ stage: target });
+    else if (target.type === "WON") setWonAsk(target);
     else setPendingStage({ stage: target });
   }
 
@@ -374,6 +383,33 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
       return;
     }
     continueMove(stage);
+  }
+
+  async function handleConfirmMeeting(payload: MeetingPayload) {
+    if (!meetingAsk) return;
+    const { stage } = meetingAsk;
+    setSavingMeeting(true);
+    const res = await fetch(`/api/leads/${lead.id}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...(stage ? { stageId: stage.id } : {}), ...payload }),
+    });
+    setSavingMeeting(false);
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      setMeetingAsk({ stage, error: serverText(t, body?.message, t("Couldn't save the meeting. Please try again.")) });
+      return;
+    }
+    setMeetingAsk(null);
+    toast.success(t("Meeting saved."));
+    router.refresh();
+  }
+
+  function handleCancelMeeting() {
+    if (savingMeeting) return;
+    // A cancelled MOVE snaps the stage select back; cancelling a plain edit changes nothing.
+    if (meetingAsk?.stage) setStageId(lead.stageId);
+    setMeetingAsk(null);
   }
 
   function handleCancelMove() {
@@ -638,6 +674,18 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
           </CardContent>
         </Card>
 
+        <Card>
+          <CardHeader className="border-b border-border pb-4 flex-row items-center justify-between gap-2">
+            <CardTitle className="text-base font-semibold">{t("Meeting")}</CardTitle>
+            <Button type="button" variant="outline" size="sm" onClick={() => setMeetingAsk({ stage: null })}>
+              {meeting.meetingAt || meeting.meetingNote ? t("Edit meeting") : t("Add meeting")}
+            </Button>
+          </CardHeader>
+          <CardContent className="pt-4">
+            <MeetingSummary meeting={meeting} />
+          </CardContent>
+        </Card>
+
         <LeadAssignees
           leadId={lead.id}
           ownerName={members.find((m) => m.id === lead.ownerId)?.name ?? owners.find((o) => o.id === lead.ownerId)?.name ?? "—"}
@@ -895,6 +943,18 @@ export function LeadDetail({ lead, stages, activities, tasks, attachments, membe
           errorFields={contactGate.fields}
           onCancel={handleCancelMove}
           onConfirm={handleConfirmContact}
+        />
+      )}
+
+      {meetingAsk && !contactGate && (
+        <MeetingDialog
+          open
+          stageName={meetingAsk.stage ? stageName(t, meetingAsk.stage.name) : null}
+          initial={meeting}
+          submitting={savingMeeting}
+          error={meetingAsk.error}
+          onCancel={handleCancelMeeting}
+          onConfirm={handleConfirmMeeting}
         />
       )}
 

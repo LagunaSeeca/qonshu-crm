@@ -277,7 +277,7 @@ export function BuildingsTab({
     });
     setPromoting(false);
     if (!res.ok || typeof res.body?.leadId !== "string") {
-      setPromoteError(failureMessage(t, res, "Couldn't make this building qualified. Please try again."));
+      setPromoteError(failureMessage(t, res, "Couldn't move this building to Contacted. Please try again."));
       if (res.body?.error === "contact_required" && Array.isArray(res.body.fields)) {
         const fields: PromoteFieldErrors = {};
         for (const f of res.body.fields as string[]) {

@@ -45,11 +45,14 @@ import {
   type ContactPayload,
 } from "./ContactGate";
 import { WonDetailsDialog, type WonDetailsPayload } from "./WonDetailsDialog";
+import { MeetingDialog, stageDemandsMeeting, type MeetingPayload } from "./MeetingGate";
 
 type Stage = {
   id: string; name: string; probability: number; type: string;
   /** This stage will not hold a lead with no contact name or phone. See ContactGate. */
   requiresContact?: boolean;
+  /** This stage ("Meeting Done") needs a meeting date + note. See MeetingGate. */
+  requiresMeeting?: boolean;
 };
 type Lead = {
   id: string;
@@ -65,6 +68,8 @@ type Lead = {
   assignees?: { id: string; name: string }[];
   lastActivityAt?: string | null;
   nextDate?: string | null;
+  /** Newest NOTE, truncated server-side. Absent when the lead has none. */
+  lastNote?: string;
   // WHOSE lead this is. The CRM read is company-wide now, so a board carries other people's
   // buildings and every card has to say who is in charge.
   teamName?: string;
@@ -194,6 +199,11 @@ function LeadCardBody({ lead, ghost, missing }: CardBodyProps) {
             <span className="text-[11px] text-muted-foreground max-w-[55%] text-right"><LeadPeople ownerName={lead.ownerName} assignees={lead.assignees} /></span>
           )}
         </div>
+        {lead.lastNote && (
+          <p className="mt-2 text-xs text-muted-foreground line-clamp-2 break-words" title={lead.lastNote}>
+            {lead.lastNote}
+          </p>
+        )}
         {/* Footer: what already happened, and what happens next. The next step is always
             rendered — "No next step" is information too, and the row would otherwise vanish
             exactly on the leads that need attention. */}
@@ -434,6 +444,10 @@ export function Board({
     fields?: ContactField[];
   } | null>(null);
   const [savingContact, setSavingContact] = React.useState(false);
+  // A drop into a requiresMeeting stage, waiting on the meeting answers. One PATCH carries the
+  // stageId and the meeting fields together, so nothing is written until it is confirmed.
+  const [meetingAsk, setMeetingAsk] = React.useState<{ leadId: string; stage: Stage; error?: string | null } | null>(null);
+  const [savingMeeting, setSavingMeeting] = React.useState(false);
 
   // Posts the move and reports the outcome. `nextActivity` rides along in the SAME request as the
   // stage change: the server writes both in one transaction, so there is no window in which the
@@ -488,7 +502,8 @@ export function Board({
   async function continueMove(leadId: string, stage: Stage, payload?: MovePayload) {
     if (!payload) {
       setMoveError(null);
-      if (stage.type === "WON") setWonAsk({ leadId, stage });
+      if (stageDemandsMeeting(stage)) setMeetingAsk({ leadId, stage });
+      else if (stage.type === "WON") setWonAsk({ leadId, stage });
       else setPendingMove({ leadId, stage });
       return;
     }
@@ -550,6 +565,26 @@ export function Board({
     await continueMove(leadId, stage, payload);
   }
 
+  async function handleConfirmMeeting(meeting: MeetingPayload) {
+    if (!meetingAsk) return;
+    const { leadId, stage } = meetingAsk;
+    setSavingMeeting(true);
+    const res = await fetch(`/api/leads/${leadId}`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ stageId: stage.id, ...meeting }),
+    });
+    setSavingMeeting(false);
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      // Inline, typed values kept. The lead has NOT moved.
+      setMeetingAsk({ ...meetingAsk, error: serverText(t, body?.message, t("Couldn't save the meeting. Please try again.")) });
+      return;
+    }
+    setMeetingAsk(null);
+    router.refresh();
+  }
+
   // Sends the move once every question is answered. A failure leaves the dialog open with its
   // values and the ghost card in place — the lead has NOT moved.
   async function submitPendingMove(payload: MovePayload) {
@@ -592,7 +627,7 @@ export function Board({
   // Where the board thinks each lead sits right now. Exactly one lead can be overridden, and only
   // while one of its dialogs is open; both states are cleared on cancel, so this collapses back by
   // itself.
-  const preview = pendingMove ?? wonAsk ?? contactGate;
+  const preview = pendingMove ?? wonAsk ?? contactGate ?? meetingAsk;
   const displayedLeads = preview
     ? filteredLeads.map((l) => (l.id === preview.leadId ? { ...l, stageId: preview.stage.id } : l))
     : filteredLeads;
@@ -699,6 +734,17 @@ export function Board({
 
       {/* Mounted only while a move is pending, which is also what keeps the dialog's clock reads
           (today, the default date) out of the server render. */}
+      {meetingAsk && !contactGate && (
+        <MeetingDialog
+          open
+          stageName={stageName(t, meetingAsk.stage.name)}
+          submitting={savingMeeting}
+          error={meetingAsk.error}
+          onCancel={() => { if (!savingMeeting) setMeetingAsk(null); }}
+          onConfirm={handleConfirmMeeting}
+        />
+      )}
+
       {wonAsk && !contactGate && (
         <WonDetailsDialog
           open

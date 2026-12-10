@@ -83,4 +83,6 @@ export const data = {
   "WON": "Qazanılıb",
   "LOST": "İtirilib",
   "STAGE_CHANGE": "Mərhələ dəyişikliyi",
+  "Meeting Done": "Görüş keçirilib",
+  "Negotiations": "Danışıqlar",
 } as const;

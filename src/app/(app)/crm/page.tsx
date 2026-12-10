@@ -36,7 +36,7 @@ export default async function CrmBoardPage({ searchParams }: { searchParams: Pro
         action={isSuper && teamId ? <TeamSwitcher teams={teams} value={teamId} /> : undefined}
       />
       <Board
-        stages={stages.map((s) => ({ id: s.id, name: s.name, probability: s.probability, type: s.type, requiresContact: s.requiresContact }))}
+        stages={stages.map((s) => ({ id: s.id, name: s.name, probability: s.probability, type: s.type, requiresContact: s.requiresContact, requiresMeeting: (s as { requiresMeeting?: boolean }).requiresMeeting }))}
         leads={leads}
         isAdmin={isAdmin(user)}
         stagesHref={teamId ? `/crm/stages?teamId=${encodeURIComponent(teamId)}` : "/crm/stages"}

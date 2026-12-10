@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/db/client";
 import { getSessionUser } from "@/lib/auth/session";
 import { moveLeadStage } from "@/lib/tenant/leads";
+import { LeadDetailsSchema, parseLeadDetails, serializeLead } from "@/lib/tenant/lead-details";
 import { errorResponse, UnauthorizedError } from "@/lib/http";
 
 // `nextActivity` is fully optional now (owner decision); the service writes it only for a move
@@ -16,7 +17,7 @@ const NextActivity = z.object({
   path: ["dueAt"], message: "dueAt must be after startAt",
 });
 
-const Body = z.object({
+const Body = LeadDetailsSchema.extend({
   toStageId: z.string().min(1),
   lostReason: z.string().optional(),
   nextActivity: NextActivity.optional(),
@@ -31,7 +32,8 @@ const Body = z.object({
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const user = await getSessionUser(); if (!user) throw new UnauthorizedError();
-    const { toStageId, lostReason, nextActivity, note, wonDetails } = Body.parse(await req.json());
+    const body = Body.parse(await req.json());
+    const { toStageId, lostReason, nextActivity, note, wonDetails } = body;
     // Body is `{ lead, autoConverted }`, not the bare lead: a move into Won also tries to create
     // the account, and that side effect is swallowed on failure (the stage move must stand alone).
     // `autoConverted` is how the client tells "Won, account ready" from "Won, no account" — the
@@ -40,8 +42,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       nextActivity && {
         kind: nextActivity.kind, title: nextActivity.title, dueAt: new Date(nextActivity.dueAt),
         startAt: nextActivity.startAt ? new Date(nextActivity.startAt) : null,
-      }, { note, wonDetails });
-    return NextResponse.json(result);
+      }, { note, wonDetails, details: parseLeadDetails(body) });
+    return NextResponse.json({ ...result, lead: serializeLead(result.lead) });
   } catch (e) {
     return errorResponse(e);
   }

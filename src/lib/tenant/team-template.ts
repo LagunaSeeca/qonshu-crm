@@ -48,6 +48,7 @@ export async function seedOrgTemplate(db: TemplateDb, companyId: string): Promis
         type: s.type,
         probability: s.probability,
         requiresContact: s.requiresContact,
+        requiresMeeting: s.requiresMeeting,
         order: i,
       })),
     });
@@ -104,7 +105,7 @@ export async function cloneTemplateToTeam(
     const template = await db.stage.findMany({
       where: { companyId, teamId: null },
       orderBy: { order: "asc" },
-      select: { name: true, type: true, probability: true, requiresContact: true },
+      select: { name: true, type: true, probability: true, requiresContact: true, requiresMeeting: true },
     });
     if (template.length > 0) {
       // `order` is re-derived from the template's sort position rather than copied, so a template
@@ -117,6 +118,7 @@ export async function cloneTemplateToTeam(
           type: s.type,
           probability: s.probability,
           requiresContact: s.requiresContact,
+          requiresMeeting: s.requiresMeeting,
           order: i,
         })),
       });
