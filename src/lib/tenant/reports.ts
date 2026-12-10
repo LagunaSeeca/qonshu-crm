@@ -217,6 +217,8 @@ export async function getReport(
       // period while a SettlementPeriod's `to` is INCLUSIVE (settlements.ts:59-61). The raw value
       // made `isoDate` name the day AFTER the period, so the report's Collected column covered one
       // extra day of card payments. Same seam the dashboard uses — see inclusiveEnd's doc comment.
+      // `collectingOnly` is not passed, for the dashboard's reason: it would strip SELF buildings'
+      // Collected from the rows below, and the totals do not depend on it.
       ? listCompanySettlements(db, user, inclusiveEnd(opts.range))
       : null,
   ]);

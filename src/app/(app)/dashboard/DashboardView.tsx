@@ -43,17 +43,21 @@ type PartnersMoney = { uniquePayingUsers: number; paymentsAmount: number };
 // the number shown; never build these client-side.
 type DashboardLinks = { openLeads: string; won: string; tasks: string };
 
+/** One board stage's share of `openLeads`. `href` is server-built, role scoping included. */
+type OpenLeadsStage = { stageId: string; name: string; count: number; href: string };
+type SalesStats = { openLeads: number; wonInPeriod: number; openLeadsByStage?: OpenLeadsStage[] };
+
 // Money-free payload (view_usage_analytics without view_money_analytics): no `finance` key and no
 // money figures on `partners`. Absent keys, never zeroes.
 export type DashboardStatsNoMoney = {
-  sales: { openLeads: number; wonInPeriod: number };
+  sales: SalesStats;
   activity: { meetingsDone: number; openTasks: number; overdueTasks: number };
   links: DashboardLinks;
   partners: PartnersUsage;
 };
 
 export type DashboardStats = {
-  sales: { openLeads: number; wonInPeriod: number };
+  sales: SalesStats;
   activity: { meetingsDone: number; openTasks: number; overdueTasks: number };
   links: DashboardLinks;
   partners: PartnersUsage & PartnersMoney;
@@ -121,6 +125,40 @@ function KpiCard({
     <Link href={href} className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       {card}
     </Link>
+  );
+}
+
+const TILE_LINK =
+  "rounded hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+
+// The headline keeps its own link and each stage gets one, so this tile cannot be a KpiCard: that
+// wraps the whole card in a single anchor and anchors do not nest.
+function OpenLeadsCard({ total, href, stages }: { total: number; href: string; stages?: OpenLeadsStage[] }) {
+  const value = total.toLocaleString();
+  if (!stages?.length) return <KpiCard label="Open leads" value={value} icon={Users} href={href} />;
+  return (
+    <Card size="sm" className="col-span-2">
+      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+        <CardTitle className="text-xs font-medium text-muted-foreground">Open leads</CardTitle>
+        <Users className="size-4 text-muted-foreground" />
+      </CardHeader>
+      <CardContent>
+        <Link href={href} aria-label={`Open leads: ${value}`} className={cn(TILE_LINK, "text-xl font-bold tabular-nums")}>
+          {value}
+        </Link>
+        <ul aria-label="Open leads by stage" className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
+          {stages.map((s) => (
+            <li key={s.stageId}>
+              <Link href={s.href} className={cn(TILE_LINK, "flex items-baseline justify-between gap-2 text-xs")}>
+                {/* Tenant-editable and unbounded in length. */}
+                <span className="min-w-0 truncate text-muted-foreground" title={s.name}>{s.name}</span>{" "}
+                <span className="font-medium tabular-nums">{s.count.toLocaleString()}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -203,7 +241,7 @@ export function DashboardView({ initialStats, initialPeriod, upcoming }: Props) 
 
       <div className={cn("space-y-6", loading && "opacity-60 pointer-events-none transition-opacity")} aria-busy={loading}>
         <KpiGroup title="Sales">
-          <KpiCard label="Open leads" value={stats.sales.openLeads.toLocaleString()} icon={Users} href={stats.links.openLeads} />
+          <OpenLeadsCard total={stats.sales.openLeads} href={stats.links.openLeads} stages={stats.sales.openLeadsByStage} />
           <KpiCard label="Won this period" value={stats.sales.wonInPeriod.toLocaleString()} icon={Trophy} href={stats.links.won} />
         </KpiGroup>
 

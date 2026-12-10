@@ -48,6 +48,25 @@ describe("stage seeding", () => {
     expect((await listStages(testPrisma, { companyId: team.companyId, teamId: team.id })).map((s) => s.name)).toEqual(NAMES);
   });
 
+  // Pins the flag to what migration 20261202090000 backfilled for existing pipelines.
+  const FLAGGED = ["Qualified", "Proposal", "Negotiation", "Won"];
+  it("the default stages require contact details from Qualified on, and Lost never does", async () => {
+    expect(DEFAULT_STAGES.filter((s) => s.requiresContact).map((s) => s.name)).toEqual(FLAGGED);
+
+    // ...and the flag reaches the ROWS: the template, a team copied from it, and the no-template fallback.
+    const flagged = async (companyId: string, teamId: string | null) =>
+      (await listStages(testPrisma, { companyId, teamId })).filter((s) => s.requiresContact).map((s) => s.name);
+    const c = await makeCompany();
+    await seedDefaultStages(testPrisma, c.id);
+    expect(await flagged(c.id, null)).toEqual(FLAGGED);
+    const team = await makeTeam({ companyId: c.id });
+    await seedTeamStages(testPrisma, c.id, team.id);
+    expect(await flagged(c.id, team.id)).toEqual(FLAGGED);
+    const bare = await makeTeam();
+    await seedTeamStages(testPrisma, bare.companyId, bare.id);
+    expect(await flagged(bare.companyId, bare.id)).toEqual(FLAGGED);
+  });
+
   it("keeps each team's pipeline separate", async () => {
     const c = await makeCompany();
     const a = await makeTeam({ companyId: c.id });

@@ -40,7 +40,7 @@ describe("moveLeadStage", () => {
   it("writes a STAGE_CHANGE activity and sets lostReason on LOST", async () => {
     const t = await fixture();
     const lead = await createLead(testPrisma, t.suMember, {
-      title: "D", contactName: "C", stageId: t.open.id, companyName: uniq("Building "),
+      title: "D", contactName: "C", phone: "+994500000000", stageId: t.open.id, companyName: uniq("Building "),
     });
 
     const moved = await moveLeadStage(testPrisma, t.suMember, lead.id, t.lost.id, "budget");
@@ -60,7 +60,7 @@ describe("moveLeadStage", () => {
     const a = await fixture();
     const b = await fixture(a.companyId);
     const lead = await createLead(testPrisma, a.suMember, {
-      title: "D", contactName: "C", stageId: a.open.id, companyName: uniq("Building "),
+      title: "D", contactName: "C", phone: "+994500000000", stageId: a.open.id, companyName: uniq("Building "),
     });
     // Stages belong to a team now, so a sibling team's stage id is not somewhere this lead can
     // go, even inside the same company.
@@ -71,7 +71,7 @@ describe("moveLeadStage", () => {
     it("is stamped on entering WON and nulled on leaving it", async () => {
       const t = await fixture();
       const lead = await createLead(testPrisma, t.suMember, {
-        title: "D", contactName: "C", stageId: t.open.id, companyName: uniq("Building "),
+        title: "D", contactName: "C", phone: "+994500000000", stageId: t.open.id, companyName: uniq("Building "),
       });
       expect(lead.wonAt).toBeNull();
 
@@ -91,7 +91,7 @@ describe("moveLeadStage", () => {
         data: { companyId: t.companyId, teamId: t.team.id, name: "Won (Upsell)", type: "WON", order: 98 },
       });
       const lead = await createLead(testPrisma, t.suMember, {
-        title: "D", contactName: "C", stageId: t.open.id, companyName: uniq("Building "),
+        title: "D", contactName: "C", phone: "+994500000000", stageId: t.open.id, companyName: uniq("Building "),
       });
 
       const first = await moveLeadStage(testPrisma, t.suMember, lead.id, t.won.id);
@@ -106,7 +106,7 @@ describe("moveLeadStage", () => {
     it("reports autoConverted on a clean Won move", async () => {
       const t = await fixture();
       const lead = await createLead(testPrisma, t.suMember, {
-        title: "D", contactName: "C", stageId: t.open.id, companyName: "Clean Tower",
+        title: "D", contactName: "C", phone: "+994500000000", stageId: t.open.id, companyName: "Clean Tower",
       });
       const moved = await moveLeadStage(testPrisma, t.suMember, lead.id, t.won.id);
       expect(moved.autoConverted).toBe(true);
@@ -117,7 +117,7 @@ describe("moveLeadStage", () => {
     it("reports reason 'building_claimed' when an account already holds the building", async () => {
       const t = await fixture();
       const lead = await createLead(testPrisma, t.suMember, {
-        title: "D", contactName: "C", stageId: t.open.id, companyName: "Shared Tower",
+        title: "D", contactName: "C", phone: "+994500000000", stageId: t.open.id, companyName: "Shared Tower",
       });
       // Raw, because createAccount would itself be blocked by this lead's claim. A lead and an
       // account living in two tables with two separate unique indexes is exactly the state the
@@ -153,7 +153,7 @@ describe("moveLeadStage: a building already on trial", () => {
   it("activates the DEMO account instead of creating a second one, and seeds the checklist once", async () => {
     const t = await fixture();
     const lead = await createLead(testPrisma, t.suMember, {
-      title: "D", contactName: "C", stageId: t.open.id, companyName: uniq("Trial Tower "),
+      title: "D", contactName: "C", phone: "+994500000000", stageId: t.open.id, companyName: uniq("Trial Tower "),
     });
     const { account } = await startTrialFromLead(testPrisma, t.suMember, lead.id, {
       trialEndsAt: new Date(Date.UTC(2030, 0, 1)),
@@ -175,7 +175,7 @@ describe("moveLeadStage: a building already on trial", () => {
   it("leaves the DEMO account alone on a LOST move", async () => {
     const t = await fixture();
     const lead = await createLead(testPrisma, t.suMember, {
-      title: "D", contactName: "C", stageId: t.open.id, companyName: uniq("Trial Tower "),
+      title: "D", contactName: "C", phone: "+994500000000", stageId: t.open.id, companyName: uniq("Trial Tower "),
     });
     const { account } = await startTrialFromLead(testPrisma, t.suMember, lead.id, {
       trialEndsAt: new Date(Date.UTC(2030, 0, 1)),
@@ -201,7 +201,7 @@ describe("moveLeadStage: the next activity", () => {
 
   async function openLead(t: Awaited<ReturnType<typeof fixture>>) {
     return createLead(testPrisma, t.suMember, {
-      title: "D", contactName: "C", stageId: t.open.id, companyName: uniq("Building "),
+      title: "D", contactName: "C", phone: "+994500000000", stageId: t.open.id, companyName: uniq("Building "),
     });
   }
 
@@ -454,7 +454,7 @@ describe("moveLeadStage: the next activity", () => {
     const a = await fixture();
     const b = await fixture(a.companyId);
     const lead = await createLead(testPrisma, a.suMember, {
-      title: "D", contactName: "C", stageId: a.open.id, companyName: uniq("Building "),
+      title: "D", contactName: "C", phone: "+994500000000", stageId: a.open.id, companyName: uniq("Building "),
     });
 
     // Another team's admin naming a real lead id gets the unchanged 404 — the missing activity

@@ -2,26 +2,6 @@ import type { Lead, PrismaClient, Task, TaskKind } from "@prisma/client";
 import { ForbiddenError, NotFoundError, type SessionUser } from "@/lib/auth/guards";
 import { leadScopeWhere } from "./scope";
 import { getLead } from "./leads";
-import { BAKU_UTC_OFFSET_HOURS } from "@/lib/period-presets";
-
-const BAKU_OFFSET_MS = BAKU_UTC_OFFSET_HOURS * 3600000;
-
-// THE INSTANT BAKU'S CURRENT CALENDAR DAY BEGAN.
-//
-// Used to bound the un-tick/re-tick guard below (and its mirror in account-tasks.ts) to TODAY. The
-// offset is imported from period-presets.ts, which owns it and documents why a fixed +4 is safe
-// (Azerbaijan abolished DST in 2016). `src/lib/baku-time.ts` is the client-side counterpart and
-// re-exports the same constant; this module cannot import it because that file is a UI-layer module
-// and the dependency would point the wrong way.
-//
-// Shifting into Baku wall clock and reading getUTC* is the same trick period-presets.ts uses, and
-// is why this is correct between 20:00Z and midnight Z, when Baku is already on the next day.
-export function startOfBakuDay(now: Date = new Date()): Date {
-  const local = new Date(now.getTime() + BAKU_OFFSET_MS);
-  return new Date(
-    Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()) - BAKU_OFFSET_MS,
-  );
-}
 
 // Who may be handed a task on this lead: the people who can actually OPEN it.
 //
@@ -99,56 +79,37 @@ export async function toggleTask(db: PrismaClient, user: SessionUser, taskId: st
   // and ticked them all off would read zero meetings held. `kind` and `leadId` are both on the row,
   // so this needs no extra lookup, and the Activity is written in the SAME transaction as the
   // `done` flip -- there is no window in which the task is done and the meeting unlogged.
-  if (!(done && found.kind === "MEETING")) {
-    return db.task.update({ where: { id: taskId }, data: { done } });
+  //
+  // THE ACTIVITY IS LINKED TO THE TASK (`sourceTaskId`, unique), and that link is the whole
+  // mechanism: at most one Activity per task however often it is ticked, two meetings with the same
+  // title never confused for one, and un-ticking removes exactly the row ticking wrote. A meeting
+  // somebody logged by hand has no link and is never touched.
+  if (!done) {
+    return db.$transaction(async (tx) => {
+      const task = await tx.task.update({ where: { id: taskId }, data: { done: false } });
+      // Not conditional on `kind`: the task may have been re-typed since it was ticked.
+      await tx.activity.deleteMany({ where: { sourceTaskId: taskId } });
+      return task;
+    });
   }
+  if (found.kind !== "MEETING") return db.task.update({ where: { id: taskId }, data: { done: true } });
   return db.$transaction(async (tx) => {
     // A conditional update IS the false -> true transition, atomically: two concurrent ticks of the
-    // same task cannot both match `done: false`, so only one of them writes an Activity.
+    // same task cannot both match `done: false`, so only one of them logs the meeting.
     const flipped = await tx.task.updateMany({ where: { id: taskId, done: false }, data: { done: true } });
     if (flipped.count === 1) {
-      // UN-TICKING DELIBERATELY LEAVES THE ACTIVITY ALONE: an Activity is the permanent record that
-      // the meeting HAPPENED, and this module does not rewrite history (same rule as the authorship
-      // note in work.ts). Un-tick then re-tick must therefore not log it twice, which the transition
-      // guard above cannot catch on its own -- hence this existence check, inside the same
-      // transaction, on exactly the tuple the create below writes.
-      //
-      // BOUNDED TO TODAY, AND THAT BOUND IS THE WHOLE FIX. Unbounded, the tuple
-      // (companyId, leadId, kind, body) matched FOREVER -- and the planner's dialogs pre-fill the
-      // same default title ("Follow-up meeting" / "Meeting") for every meeting on every lead, so
-      // the collision was the NORMAL case, not an edge case: the second real meeting on a lead,
-      // months later, matched the first one's Activity and was silently never logged. meetingsDone
-      // undercounted from the second meeting on each lead onward, unrecoverably.
-      //
-      // A SAME-DAY WINDOW IS ALL THE GUARD EVER NEEDED: it exists only to make tick -> un-tick ->
-      // re-tick idempotent, which is a thing a person does within seconds. The boundary is the
-      // BAKU calendar day (startOfBakuDay above), matching how the rest of the app cuts periods --
-      // a 02:00 Baku tick belongs to the new day, not the previous UTC one. The accepted residue:
-      // un-ticking at 23:55 Baku and re-ticking after midnight logs a second Activity. That is one
-      // extra row on a deliberate mis-click across a day boundary, against a metric that was
-      // previously losing every repeat meeting on every lead.
-      //
-      // FOLLOW-UP (schema, not mine to make): a `sourceTaskId` column on Activity would turn this
-      // title match into an exact link and remove the window entirely. Reported as a handoff.
-      const already = await tx.activity.findFirst({
-        where: {
-          companyId: lead.companyId, leadId: found.leadId, kind: "MEETING", body: found.title,
-          occurredAt: { gte: startOfBakuDay() },
+      // THE COMPLETION MOMENT, not `startAt`: `occurredAt` is what the dashboard's period filter
+      // reads, and a meeting ticked off today is work done today even if it had been planned for
+      // some other date.
+      const occurredAt = new Date();
+      await tx.activity.upsert({
+        where: { sourceTaskId: taskId },
+        create: {
+          companyId: lead.companyId, leadId: found.leadId, authorId: user.id, kind: "MEETING",
+          body: found.title, occurredAt, sourceTaskId: taskId,
         },
-        select: { id: true },
+        update: { occurredAt },
       });
-      if (!already) {
-        await tx.activity.create({
-          data: {
-            companyId: lead.companyId, leadId: found.leadId, authorId: user.id, kind: "MEETING",
-            body: found.title,
-            // THE COMPLETION MOMENT, not `startAt`: `occurredAt` is what the dashboard's period
-            // filter reads, and a meeting ticked off today is work done today even if it had been
-            // planned (or re-planned) for some other date.
-            occurredAt: new Date(),
-          },
-        });
-      }
     }
     // Re-read rather than trusting `flipped`: updateMany returns a count, and this function's
     // contract is the row.

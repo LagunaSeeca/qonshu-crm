@@ -86,6 +86,8 @@ describe("cloneTemplateToTeam", () => {
     expect(stages.map((s) => s.order)).toEqual(DEFAULT_STAGES.map((_, i) => i));
     expect(stages.map((s) => s.type)).toEqual(DEFAULT_STAGES.map((s) => s.type));
     expect(stages.map((s) => s.probability)).toEqual(DEFAULT_STAGES.map((s) => s.probability));
+    // The path createTeamWithAdmin takes: a dropped flag here switches the contact rule off.
+    expect(stages.map((s) => s.requiresContact)).toEqual(DEFAULT_STAGES.map((s) => s.requiresContact));
     expect(stages.every((s) => s.companyId === team.companyId)).toBe(true);
 
     const defs = await teamDefs(team.id);

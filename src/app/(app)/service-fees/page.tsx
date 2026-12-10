@@ -73,11 +73,16 @@ export default async function ServiceFeesPage({ searchParams }: { searchParams: 
   // with no fees and no rate is precisely the thing worth seeing. Totals are unaffected.
   const rows = data ? (status ? data.rows.filter((r) => r.billed > 0) : data.rows) : [];
 
+  // Fees are monthly records dated the 1st, so "Today" or "This week" usually holds none of them.
+  // Without saying so, the page reads as "nothing is owed", a false statement about money.
+  const hasMonthStart =
+    !period || new Date(Date.UTC(period.to.getUTCFullYear(), period.to.getUTCMonth(), 1)) >= period.from;
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Service fees"
-        subtitle="What accounts pay us monthly for using our app — separate from resident payments and settlements"
+        subtitle="What buildings pay us monthly for using our app — separate from resident payments and settlements"
       />
 
       <Suspense fallback={null}>
@@ -88,6 +93,15 @@ export default async function ServiceFeesPage({ searchParams }: { searchParams: 
           statusOptions={STATUS_OPTIONS}
         />
       </Suspense>
+
+      {!hasMonthStart && (
+        <div role="status" className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3">
+          <p className="text-sm font-medium text-foreground">No monthly fees fall in this period</p>
+          <p className="text-xs text-muted-foreground mt-1">
+            Service fees are dated the 1st of their month, and this period does not include one. Choose This month or This year to see what is billed and unpaid.
+          </p>
+        </div>
+      )}
 
       {!data ? (
         <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3">

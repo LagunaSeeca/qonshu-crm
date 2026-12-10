@@ -5,7 +5,8 @@ import { testPrisma, resetDb } from "@/test/db";
 import { buildingKey, makeTeam, makeTeamWithUsers, makeUser, su, uniq } from "@/test/fixtures";
 import { BuildingClaimedError } from "./building-claim";
 import { listStages, seedTeamStages } from "./stages";
-import { addTask } from "./tasks";
+import { addTask, listTasks } from "./tasks";
+import { listActivities } from "./activities";
 import { createLead, getLead, listLeadCards, listLeads, moveLeadStage, updateLead, type CreateLeadInput } from "./leads";
 import { createAccount, updateAccount } from "./accounts";
 
@@ -25,7 +26,7 @@ type Fixture = Awaited<ReturnType<typeof teamFixture>>;
 // companyName is REQUIRED now — it is the building name, and the building name is the claim.
 // Unique per call by default so a test that does not care about the claim never trips over it.
 function input(t: Fixture, over: Partial<CreateLeadInput> = {}): CreateLeadInput {
-  return { title: "L", contactName: "C", stageId: t.open.id, companyName: uniq("Building "), ...over };
+  return { title: "L", contactName: "C", phone: "+994500000000", stageId: t.open.id, companyName: uniq("Building "), ...over };
 }
 
 // A SUPER_ADMIN acting INSIDE a company. Its own session has companyId null and so fails closed
@@ -602,7 +603,7 @@ describe("listLeadCards filters and lastNote", () => {
     expect((await ids({ wonFrom: from, wonTo: to })).includes(neverWon.id)).toBe(false);
   });
 
-  it("lastNote is sent only for rows in the viewer's write scope, newest first; omitted otherwise", async () => {
+  it("lastNote is the newest NOTE for every row in the list, a colleague's included; omitted when there is none", async () => {
     const t = await teamFixture();
     const mine = await createLead(testPrisma, t.suMember, input(t));
     const noNote = await createLead(testPrisma, t.suMember, input(t));
@@ -616,6 +617,35 @@ describe("listLeadCards filters and lastNote", () => {
     const by = (id: string) => cards.find((c) => c.id === id)!;
     expect(by(mine.id).lastNote).toBe("newest");
     expect("lastNote" in by(noNote.id)).toBe(false);
-    expect("lastNote" in by(colleagues.id)).toBe(false);
+    expect(by(colleagues.id).lastNote).toBe("secret");
+    expect(by(colleagues.id).canEdit).toBe(false);
+  });
+
+  // The note is the WHOLE exception to "child records do not cross the write scope".
+  it("a MEMBER sees a colleague's latest note and nothing else that hangs off that lead", async () => {
+    const t = await teamFixture();
+    const theirs = await createLead(testPrisma, t.suAdmin, input(t));
+    const base = { companyId: t.companyId, leadId: theirs.id, authorId: t.admin.id };
+    await testPrisma.activity.create({ data: { ...base, kind: "NOTE", body: "older NOTE", occurredAt: new Date("2026-07-01T00:00:00Z") } });
+    await testPrisma.activity.create({ data: { ...base, kind: "NOTE", body: "visible note", outcome: "SECRET outcome", occurredAt: new Date("2026-07-02T00:00:00Z") } });
+    // Newer than the note, so a lookup that lost its `kind` filter would pick one of these instead.
+    for (const kind of ["CALL", "MEETING", "EMAIL", "STAGE_CHANGE"] as const) {
+      await testPrisma.activity.create({ data: { ...base, kind, body: `SECRET ${kind}`, occurredAt: new Date("2026-07-03T00:00:00Z") } });
+    }
+    await testPrisma.task.create({ data: { companyId: t.companyId, leadId: theirs.id, title: "SECRET task", notes: "SECRET task note", dueDate: new Date("2029-01-01T00:00:00Z") } });
+
+    const card = (await listLeadCards(testPrisma, t.suMember)).find((c) => c.id === theirs.id)!;
+    expect(card.canEdit).toBe(false);
+    expect(card.lastNote).toBe("visible note");
+    expect(JSON.stringify(card)).not.toMatch(/SECRET|older NOTE/);
+    // The exact key set: a money figure or a child list added to a colleague's card fails here.
+    expect(Object.keys(card).sort()).toEqual([
+      "canEdit", "contactName", "id", "lastActivityAt", "lastNote", "missingContact", "nextActivityAt",
+      "nextActivityKind", "nextDate", "overdueTasks", "ownerName", "phone", "priority", "stageId",
+      "stageRequiresContact", "teamId", "teamName", "title",
+    ]);
+    // The records themselves stay behind the write scope.
+    expect(await listTasks(testPrisma, t.suMember, theirs.id)).toEqual([]);
+    expect(await listActivities(testPrisma, t.suMember, theirs.id)).toEqual([]);
   });
 });

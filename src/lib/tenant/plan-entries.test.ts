@@ -179,6 +179,26 @@ describe("plan entries: the owner's own entry", () => {
     expect(await testPrisma.planEntry.count({ where: { id: mine.id } })).toBe(0);
   });
 
+  it("stamps completedAt on the tick, keeps it on a redundant one, clears it on un-tick", async () => {
+    const t = await fixture();
+    const e = await createPlanEntry(testPrisma, t.suMember, { title: "Meeting", kind: "MEETING", dueDate: AT_NOON });
+    expect(e.completedAt).toBeNull();
+    // Both writers of `done`: the toggle and the PATCH path.
+    const writers = [
+      (done: boolean) => togglePlanEntry(testPrisma, t.suMember, e.id, done),
+      (done: boolean) => updatePlanEntry(testPrisma, t.suMember, e.id, { done }),
+    ];
+    for (const write of writers) {
+      const before = Date.now();
+      const ticked = await write(true);
+      expect(ticked.completedAt!.getTime()).toBeGreaterThanOrEqual(before);
+      expect((await write(true)).completedAt).toEqual(ticked.completedAt);
+      // An edit that does not name `done` leaves the moment alone.
+      expect((await updatePlanEntry(testPrisma, t.suMember, e.id, { title: "x" })).completedAt).toEqual(ticked.completedAt);
+      expect((await write(false)).completedAt).toBeNull();
+    }
+  });
+
   it("is overdue only by computation, never by a stored flag", async () => {
     const t = await fixture();
     const past = await createPlanEntry(testPrisma, t.suMember, {

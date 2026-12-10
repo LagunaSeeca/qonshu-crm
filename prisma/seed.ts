@@ -110,6 +110,8 @@ async function main() {
     await createLead(prisma, s.who, {
       title: s.title, contactName: s.contact, companyName: s.building, stageId: stageId(s.stage),
       priority: s.priority, email: `${normalizeBuildingName(s.building).replace(/\W+/g, ".")}@example.com`,
+      // Qualified and later stages refuse a lead with no phone (Stage.requiresContact).
+      phone: "+994 50 000 00 00",
     });
     leadsCreated++;
   }
@@ -122,6 +124,7 @@ async function main() {
     const lead = await createLead(prisma, m1Session, {
       title: "Narimanov Gardens contract", contactName: "Orkhan Safarov", companyName: wonName,
       stageId: stageId("Negotiation"), priority: "HIGH", email: "orkhan@narimanov-gardens.example",
+      phone: "+994 50 000 00 00",
     });
     const moved = await moveLeadStage(prisma, m1Session, lead.id, stageId("Won"));
     if (!moved.autoConverted) throw new Error(`won lead did not auto-convert: ${moved.reason}`);

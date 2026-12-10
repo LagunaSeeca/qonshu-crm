@@ -183,9 +183,9 @@ export function ServiceFeesView({
       {sorted.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-center rounded-lg border border-dashed border-border">
           <Building2 className="size-8 mb-2 opacity-40 text-muted-foreground" />
-          <p className="text-muted-foreground text-sm">{filtered ? "No buildings match these filters" : "No accounts yet"}</p>
+          <p className="text-muted-foreground text-sm">{filtered ? "No buildings match these filters" : "No buildings yet"}</p>
           <p className="text-xs text-muted-foreground mt-1">
-            {filtered ? "Try a different status, building or period" : "Service fee balances will appear once accounts are billed"}
+            {filtered ? "Try a different status, building or period" : "Service fee balances will appear once buildings are billed"}
           </p>
         </div>
       ) : (
@@ -193,7 +193,7 @@ export function ServiceFeesView({
           <Table>
             <TableHeader>
               <TableRow className="bg-muted/40 hover:bg-muted/40">
-                {sortHead("name", "Account")}
+                {sortHead("name", "Building")}
                 {sortHead("rate", "Monthly rate", true)}
                 {sortHead("billed", "Billed", true)}
                 {sortHead("paid", "Paid", true)}

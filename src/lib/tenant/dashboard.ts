@@ -84,8 +84,21 @@ export type DashboardLinks = {
   tasks: string;
 };
 
+/** One OPEN stage of the caller's pipeline and how many of their leads sit in it. */
+export type OpenLeadsStage = { stageId: string; name: string; count: number; href: string };
+
 export type DashboardStats = {
-  sales: { openLeads: number; wonInPeriod: number };
+  sales: {
+    openLeads: number;
+    /**
+     * `openLeads` broken down by stage: EVERY OPEN-type stage in view, zero counts included, in board
+     * order, and the counts always sum to `openLeads`. Names are the tenant's own and are never
+     * interpreted here. A SUPER_ADMIN looking at more than one team gets each team's stages in turn,
+     * labelled "Team · Stage" as /crm/list labels them, because teams share stage names but not rows.
+     */
+    openLeadsByStage: OpenLeadsStage[];
+    wonInPeriod: number;
+  };
   /**
    * `meetingsDone` is PERIOD-SCOPED. `openTasks` and `overdueTasks` ARE NOT -- see the comment at
    * the counts themselves: they describe CURRENT STATE, not a window.
@@ -234,7 +247,12 @@ export async function getDashboardStats(
     // and hydrating every column of every lead on each dashboard/report render is a large
     // per-request allocation for three values.
     db.lead.findMany({ where: leadWhere, select: { id: true, stageId: true, wonAt: true } }),
-    db.stage.findMany({ where: stageWhere }),
+    db.stage.findMany({
+      where: stageWhere,
+      // The board's order (listStageNamesForView), which the per-stage breakdown keeps.
+      orderBy: [{ order: "asc" }, { name: "asc" }],
+      select: { id: true, name: true, type: true, teamId: true, team: { select: { name: true } } },
+    }),
     listAccounts(db, user),
     opts?.analytics ?? getCompanyAnalytics(db, user, range),
     // THE RANGE IS PASSED, not defaulted. Called without a period, listCompanySettlements falls
@@ -249,11 +267,29 @@ export async function getDashboardStats(
     // last calendar DAY sent to the partner API). Handing the raw `to` over asked the upstream for
     // one extra day: July's Collected swallowed 1 August's card payments, inflating Owed and
     // double-counting the same money in August. inclusiveEnd is the seam — see its doc comment.
+    //
+    // `collectingOnly` IS DELIBERATELY NOT PASSED. The totals already cover collecting buildings only,
+    // so they match the Settlements page as they are; the option would merely drop SELF buildings
+    // from the query and turn `selfCollected` below into a false 0.
     withSettlements ? listCompanySettlements(db, user, inclusiveEnd(range)) : null,
     withMoney ? listCompanyServiceFees(db, user) : null,
   ]);
   const stageById = new Map(stages.map((s) => [s.id, s]));
   const openLeads = leads.filter((l) => stageById.get(l.stageId)?.type === "OPEN");
+  const links = dashboardLinks(user, range);
+  // Each href is the tile's own link plus the stage, so role scoping cannot differ between them.
+  const multiTeam = new Set(stages.map((s) => s.teamId)).size > 1;
+  if (multiTeam) {
+    stages.sort((a, b) => (a.team?.name ?? "").localeCompare(b.team?.name ?? "") || (a.teamId! < b.teamId! ? -1 : a.teamId! > b.teamId! ? 1 : 0));
+  }
+  const openLeadsByStage: OpenLeadsStage[] = stages
+    .filter((s) => s.type === "OPEN")
+    .map((s) => ({
+      stageId: s.id,
+      name: multiTeam ? `${s.team?.name ?? "—"} · ${s.name}` : s.name,
+      count: openLeads.filter((l) => l.stageId === s.id).length,
+      href: `${links.openLeads}&stageId=${encodeURIComponent(s.id)}`,
+    }));
   // Counted on wonAt (set once at the WON transition), NOT updatedAt, which any edit bumps.
   // HALF-OPEN `[from, to)`. `range.to` is the EXCLUSIVE end of the period (the next Baku midnight)
   // since resolvePeriod moved to Baku calendar bounds, so `<=` would count a lead won at exactly
@@ -308,12 +344,10 @@ export async function getDashboardStats(
       // ---- MEETINGS DONE: FOUR SOURCES, counted once each. See the note at `meetingsDone`. ----
       db.activity.count({ where: { companyId, lead: leadWhere, kind: "MEETING", occurredAt: inPeriod } }),
       db.accountActivity.count({ where: { companyId, account: accountWhere, kind: "MEETING", occurredAt: inPeriod } }),
-      // PlanEntry has NO `completedAt` column: `dueDate` STANDS IN for when the meeting happened.
-      // That is an approximation and worth knowing about -- a planner row ticked late is counted in
-      // the period it was DUE, not the period it was actually held. It is the best available signal
-      // short of a migration, and it keeps the figure period-scoped like the other three.
-      // `dueDate: { gte, lt }` also excludes nulls, so a ticked undated plan counts in no period.
-      db.planEntry.count({ where: { AND: [leadWhere, { kind: "MEETING", done: true, dueDate: inPeriod }] } }),
+      // Counted on `completedAt`, the moment it was ticked, like `occurredAt` on the other three --
+      // NOT on `dueDate`: a meeting planned for Monday and done on Friday belongs to Friday. Rows
+      // ticked before the column existed were backfilled with their dueDate.
+      db.planEntry.count({ where: { AND: [leadWhere, { kind: "MEETING", done: true, completedAt: inPeriod }] } }),
       // BUILDING-REGISTER VISITS. ProspectAttempt has no visibility columns of its own -- the
       // parent Prospect is the authorization (prospects.ts listAttempts) -- so it is scoped THROUGH
       // THE RELATION. Prospect carries companyId/teamId/ownerId with the same meaning as Lead,
@@ -329,7 +363,7 @@ export async function getDashboardStats(
       db.planEntry.count({ where: overdueWhere.planEntry }),
     ]);
   const usage: DashboardStatsNoMoney = {
-    sales: { openLeads: openLeads.length, wonInPeriod },
+    sales: { openLeads: openLeads.length, openLeadsByStage, wonInPeriod },
     activity: {
       // ===================== MEETINGS DONE: FOUR SOURCES, SUMMED =================================
       //
@@ -368,7 +402,7 @@ export async function getDashboardStats(
       openTasks: openLeadTasks + openAcctTasks + openPlanEntries,
       overdueTasks: overdueLeadTasks + overdueAcctTasks + overduePlanEntries,
     },
-    links: dashboardLinks(user, range),
+    links,
     partners: {
       // LIVE buildings, not every row. `allAccounts` keeps the old figure as a secondary hint.
       accounts: accounts.filter((a) => a.status === "ACTIVE" || a.status === "AT_RISK").length,

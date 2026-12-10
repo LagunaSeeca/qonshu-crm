@@ -56,9 +56,9 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
         <form method="GET" className="flex items-center gap-2 flex-1">
           <Input
             name="q"
-            aria-label="Search accounts"
+            aria-label="Search buildings"
             defaultValue={sp.q ?? ""}
-            placeholder="Search accounts..."
+            placeholder="Search buildings..."
             className="h-8 text-sm max-w-xs"
           />
           <button

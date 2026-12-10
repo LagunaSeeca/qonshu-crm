@@ -167,7 +167,7 @@ async function world() {
   for (const [k, name] of leadSpec) {
     const stage = k === "m3" ? open.B : open.A;
     leads[k].push(await createLead(testPrisma, S[k], {
-      title: `Lead ${name}`, contactName: `Contact ${name}`, stageId: stage.id, companyName: name,
+      title: `Lead ${name}`, contactName: `Contact ${name}`, phone: "+994500000000", stageId: stage.id, companyName: name,
     }));
   }
   const accounts = {} as Record<OwnerKey, Account>;
@@ -1244,7 +1244,7 @@ describe("team isolation", () => {
   describe("7. building claims", () => {
     const newLead = (w: World, actorKey: ActorKey, name: string, team: "A" | "B" = "A") =>
       createLead(testPrisma, w.S[actorKey], {
-        title: `t ${name}`, contactName: "c", stageId: w.open[team].id, companyName: name,
+        title: `t ${name}`, contactName: "c", phone: "+994500000000", stageId: w.open[team].id, companyName: name,
         ...(actorKey === "sa" ? { ownerId: w.U[team === "A" ? "m1" : "m3"].id } : {}),
       });
 
@@ -1319,7 +1319,7 @@ describe("team isolation", () => {
       } });
       const lead = await testPrisma.lead.create({ data: {
         companyId: w.companyId, teamId: w.teamA.id, ownerId: w.U.m1.id, stageId: w.open.A.id,
-        title: "Contested", contactName: "c", companyName: "Contested Tower", buildingKey: key,
+        title: "Contested", contactName: "c", phone: "+994500000000", companyName: "Contested Tower", buildingKey: key,
       } });
       const r = await moveLeadStage(testPrisma, w.S.m1, lead.id, stageOf(w.stages.A, "Won").id);
       expect(r.autoConverted).toBe(false);

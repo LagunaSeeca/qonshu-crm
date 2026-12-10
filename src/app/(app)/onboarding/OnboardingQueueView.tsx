@@ -102,7 +102,7 @@ export function OnboardingQueueView({
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
                   <TableHead className="font-semibold text-foreground">Building</TableHead>
                   <TableHead className="font-semibold text-foreground">Team</TableHead>
-                  <TableHead className="font-semibold text-foreground">Account manager</TableHead>
+                  <TableHead className="font-semibold text-foreground">Building manager</TableHead>
                   <TableHead className="font-semibold text-foreground w-48">Progress</TableHead>
                   <TableHead className="font-semibold text-foreground">Next step</TableHead>
                   <TableHead className="text-right font-semibold text-foreground">Overdue</TableHead>

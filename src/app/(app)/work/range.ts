@@ -7,17 +7,23 @@
 
 import { bakuStart } from "@/lib/period-presets";
 import { bakuToday } from "@/lib/baku-time";
+import { resolvePeriod } from "@/lib/reports/period";
 
-export type Range = "all" | "today" | "week" | "month";
+export type Range = "all" | "today" | "week" | "month" | "year" | "custom";
+/** `?from=&to=` for `range=custom`: Baku calendar dates, `to` INCLUSIVE as the user typed it. */
+export type CustomDates = { from: string; to: string };
 
-export const RANGES: readonly Range[] = ["all", "today", "week", "month"];
+/** The one-click ranges, in display order. "custom" is not one: it comes from the date inputs. */
+export const PRESET_RANGES = ["all", "today", "week", "month", "year"] as const satisfies readonly Range[];
 export const DEFAULT_RANGE: Range = "all";
 
-export const RANGE_LABELS: Record<Range, string> = {
+// Same words as PeriodControl's PERIODS, so the app has one vocabulary for periods.
+export const RANGE_LABELS: Record<(typeof PRESET_RANGES)[number], string> = {
   all: "All",
   today: "Today",
   week: "This week",
   month: "This month",
+  year: "This year",
 };
 
 /** Phrase for "Nothing <phrase>" in empty states. */
@@ -26,12 +32,32 @@ export const RANGE_PHRASES: Record<Range, string> = {
   today: "today",
   week: "this week",
   month: "this month",
+  year: "this year",
+  custom: "in these dates",
 };
 
-/** Search params -> Range. An unknown or repeated value falls back to "all". */
-export function parseRange(sp: Record<string, string | string[] | undefined>): Range {
+type SearchParams = Record<string, string | string[] | undefined>;
+
+/**
+ * Search params -> Range. An unknown or repeated value falls back to "all", and so does "custom"
+ * without a usable pair of dates: showing too much is visible, showing too little is not.
+ */
+export function parseRange(sp: SearchParams): Range {
   const v = sp.range;
-  return typeof v === "string" && (RANGES as readonly string[]).includes(v) ? (v as Range) : DEFAULT_RANGE;
+  if (v === "custom") return parseCustomDates(sp) ? "custom" : DEFAULT_RANGE;
+  return typeof v === "string" && (PRESET_RANGES as readonly string[]).includes(v) ? (v as Range) : DEFAULT_RANGE;
+}
+
+/** The dates behind `?range=custom`, or undefined for any other range and for a bad pair. */
+export function parseCustomDates(sp: SearchParams): CustomDates | undefined {
+  const { range, from, to } = sp;
+  if (range !== "custom" || typeof from !== "string" || typeof to !== "string") return undefined;
+  try {
+    resolvePeriod({ type: "CUSTOM", from, to });
+    return { from, to };
+  } catch {
+    return undefined; // malformed, impossible or inverted dates
+  }
 }
 
 export type Who = "me" | "team";
@@ -43,11 +69,16 @@ export function parseWho(v: string | string[] | undefined): Who {
 
 /**
  * The `/work` URL for a range + audience. Defaults are omitted so a clean URL means the default
- * view, and the two params compose: changing the range keeps `who`, and vice versa.
+ * view, and the two params compose: changing the range keeps `who`, and vice versa. `custom` is
+ * needed (and used) only for the custom range.
  */
-export function rangeHref(range: Range, who: Who = "me"): string {
+export function rangeHref(range: Range, who: Who = "me", custom?: CustomDates): string {
   const sp = new URLSearchParams();
   if (range !== DEFAULT_RANGE) sp.set("range", range);
+  if (range === "custom" && custom) {
+    sp.set("from", custom.from);
+    sp.set("to", custom.to);
+  }
   if (who === "team") sp.set("who", "team");
   const qs = sp.toString();
   return qs ? `/work?${qs}` : "/work";
@@ -56,8 +87,14 @@ export function rangeHref(range: Range, who: Who = "me"): string {
 const DAY_MS = 86400000;
 
 /** Half-open window [start, end) in absolute instants; null for "all" (no bound). */
-export function rangeBounds(range: Range, nowIso: string): { start: Date; end: Date } | null {
+export function rangeBounds(range: Range, nowIso: string, custom?: CustomDates): { start: Date; end: Date } | null {
   if (range === "all") return null;
+  if (range === "custom") {
+    if (!custom) return null;
+    // resolvePeriod's `to` is already the first instant AFTER the last day, i.e. half-open.
+    const { from, to } = resolvePeriod({ type: "CUSTOM", ...custom });
+    return { start: from, end: to };
+  }
   const [y, m, d] = bakuToday(new Date(nowIso)).split("-").map(Number);
   const m0 = m - 1;
   if (range === "today") {
@@ -65,6 +102,7 @@ export function rangeBounds(range: Range, nowIso: string): { start: Date; end: D
     return { start, end: new Date(start.getTime() + DAY_MS) };
   }
   if (range === "month") return { start: bakuStart(y, m0, 1), end: bakuStart(y, m0 + 1, 1) };
+  if (range === "year") return { start: bakuStart(y, 0, 1), end: bakuStart(y + 1, 0, 1) };
   // Week: Monday 00:00 Baku through the next Monday, the same week start fiscal-quarter's weeksIn
   // uses (Baku Monday). Day-of-week of the Baku calendar day, taken from a UTC date so no zone leaks in.
   const dow = new Date(Date.UTC(y, m0, d)).getUTCDay(); // 0 = Sunday
@@ -97,8 +135,8 @@ export function effectiveDate(row: RangeRow): Date | null {
 }
 
 /** Is the row's effective date inside the range? An undated row is inside only for "all". */
-export function inRange(row: RangeRow, range: Range, nowIso: string): boolean {
-  const bounds = rangeBounds(range, nowIso);
+export function inRange(row: RangeRow, range: Range, nowIso: string, custom?: CustomDates): boolean {
+  const bounds = rangeBounds(range, nowIso, custom);
   if (!bounds) return true;
   const t = effectiveDate(row)?.getTime();
   return t !== undefined && t >= bounds.start.getTime() && t < bounds.end.getTime();
@@ -115,14 +153,14 @@ export function isRowOverdue(row: RangeRow, nowIso: string): boolean {
  * missed commitment is the most important thing on this page, and narrowing to "Today" must never
  * hide something that was due last week.
  */
-export function filterOpenWork<T extends RangeRow>(rows: T[], range: Range, nowIso: string): T[] {
-  return rows.filter((r) => isRowOverdue(r, nowIso) || inRange(r, range, nowIso));
+export function filterOpenWork<T extends RangeRow>(rows: T[], range: Range, nowIso: string, custom?: CustomDates): T[] {
+  return rows.filter((r) => isRowOverdue(r, nowIso) || inRange(r, range, nowIso, custom));
 }
 
 /**
  * Filter logged meetings. These are history, not obligations, so there is no overdue exemption:
  * they are plainly placed by when they happened.
  */
-export function filterMeetings<T extends RangeRow>(rows: T[], range: Range, nowIso: string): T[] {
-  return rows.filter((r) => inRange(r, range, nowIso));
+export function filterMeetings<T extends RangeRow>(rows: T[], range: Range, nowIso: string, custom?: CustomDates): T[] {
+  return rows.filter((r) => inRange(r, range, nowIso, custom));
 }

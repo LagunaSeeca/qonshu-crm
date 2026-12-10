@@ -114,15 +114,15 @@ const METHOD_ORDER = ["CARD", "MANUAL", "CASH"];
 const STATUS_CONTENT: Record<Exclude<AnalyticsStatus, "ok">, { title: string; body: string }> = {
   "not-configured": {
     title: "Analytics not connected",
-    body: "Link this account to the analytics provider by setting its partner name and API key in Account Details.",
+    body: "Link this building to the analytics provider by setting its partner name and API key in Building details.",
   },
   "invalid-key": {
     title: "API key rejected",
-    body: "The analytics provider rejected this account's API key. Update the key in Account Details and try again.",
+    body: "The analytics provider rejected this building's API key. Update the key in Building details and try again.",
   },
   "unknown-partner": {
     title: "Partner not recognized",
-    body: "The analytics provider doesn't recognize this account's partner name. Check the partner name in Account Details.",
+    body: "The analytics provider doesn't recognize this building's partner name. Check the partner name in Building details.",
   },
   unavailable: {
     title: "Analytics unavailable",

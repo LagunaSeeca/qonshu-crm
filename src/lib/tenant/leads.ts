@@ -271,9 +271,10 @@ export type LeadCard = {
   // and will be stopped the next time it moves", which is precisely what the owner needs to know.
   stageRequiresContact: boolean;
   missingContact: boolean;
-  // Newest NOTE on the lead, truncated. PRESENT ONLY when `canEdit` is true: notes are child
-  // records, which scope.ts makes unreachable on a colleague's lead, so for those rows the key is
-  // OMITTED (never an empty string) and the UI shows "—". Also omitted when the lead has no note.
+  // Newest NOTE on the lead, truncated. Sent for EVERY row in the list, a colleague's included (the
+  // owner asked for the column, and a note is not analytics). This one preview is the whole
+  // exception: the rest of the notes and every other activity kind stay behind leadScopeWhere.
+  // OMITTED (never an empty string) when the lead has no note.
   lastNote?: string;
 };
 
@@ -346,14 +347,16 @@ export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: 
     },
   });
 
-  // NOTES ONLY FOR ROWS IN THE VIEWER'S WRITE SCOPE (leadInWriteScope), the same test as `canEdit`.
-  // The ids handed to this query are already filtered, so a colleague's note is never even read.
+  // THE LATEST NOTE FOLLOWS THE READ SCOPE: the ids are exactly the rows this list already returned
+  // under leadReadScopeWhere. WHAT IS WIDENED IS ONLY THIS: the text of the newest NOTE-kind
+  // activity. `kind: "NOTE"` and the two-column select are what keep calls, meetings, outcomes and
+  // authors on a colleague's lead out of the payload, so do not loosen either.
   // distinct+desc order = the newest NOTE per lead in one query.
-  const writableIds = leads.filter((l) => leadInWriteScope(user, l)).map((l) => l.id);
+  const leadIds = leads.map((l) => l.id);
   const lastNotes = new Map<string, string>();
-  if (writableIds.length > 0) {
+  if (leadIds.length > 0) {
     const notes = await db.activity.findMany({
-      where: { leadId: { in: writableIds }, kind: "NOTE" },
+      where: { leadId: { in: leadIds }, kind: "NOTE" },
       orderBy: { occurredAt: "desc" }, distinct: ["leadId"],
       select: { leadId: true, body: true },
     });

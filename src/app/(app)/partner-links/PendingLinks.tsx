@@ -31,13 +31,13 @@ export type PendingLink = {
 const ERROR_MESSAGES: Record<string, string> = {
   self_approval: "You proposed this link, so a colleague or the owner has to confirm it.",
   no_pending_link: "That link was already decided — refreshing.",
-  partner_already_claimed: "Another account already holds that complex.",
+  partner_already_claimed: "Another building already holds that complex.",
   unknown_partner:
     "No single live complex matches that name any more. Reject it and assign the right one.",
   partner_api_unavailable: "The partner API is unreachable, so the name can't be verified.",
   forbidden: "Only a team admin or the owner can decide partner links.",
   // A cross-team account is a 404, exactly like any other out-of-scope access.
-  not_found: "That account is not in your team.",
+  not_found: "That building is not in your team.",
 };
 
 export function PendingLinks({ links, showTeam }: { links: PendingLink[]; showTeam: boolean }) {
@@ -79,7 +79,7 @@ export function PendingLinks({ links, showTeam }: { links: PendingLink[]; showTe
       <CardHeader className="pb-4">
         <CardTitle>Awaiting your confirmation</CardTitle>
         <CardDescription>
-          Naming a building reserves it, but reads nothing. Confirming is what lets the account
+          Naming a building reserves it, but reads nothing. Confirming is what lets its team
           see that complex&apos;s payments, debt and unit owners — so only confirm buildings
           Qonshu actually has a contract with. You cannot confirm a link you proposed yourself.
         </CardDescription>

@@ -80,15 +80,15 @@ const STATUS_CONTENT: Record<
 > = {
   not_configured: {
     title: "Objects not connected",
-    body: "Link this account to the partner provider by setting its partner name and Partner API key in Account Details, then this complex's structure will appear here.",
+    body: "Link this building to the partner provider by setting its partner name and Partner API key in Building details, then this complex's structure will appear here.",
   },
   invalid_api_key: {
     title: "API key rejected",
-    body: "The partner provider rejected this account's Partner API key. Update the key in Account Details and try again.",
+    body: "The partner provider rejected this building's Partner API key. Update the key in Building details and try again.",
   },
   unknown_partner: {
     title: "Partner not recognized",
-    body: "The partner provider doesn't recognize this account's partner name. Check the partner name in Account Details.",
+    body: "The partner provider doesn't recognize this building's partner name. Check the partner name in Building details.",
   },
   partner_api_unavailable: {
     title: "Partner service unavailable",
@@ -96,8 +96,8 @@ const STATUS_CONTENT: Record<
     retry: true,
   },
   not_found: {
-    title: "Account not found",
-    body: "This account could not be found or is outside your access.",
+    title: "Building not found",
+    body: "This building could not be found or is outside your access.",
   },
   error: {
     title: "Couldn't load objects",

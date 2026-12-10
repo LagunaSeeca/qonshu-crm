@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { signOut } from "next-auth/react";
 import { Sun, Moon, LogOut, ChevronDown, KeyRound, Menu } from "lucide-react";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { useT } from "@/lib/i18n/client";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -34,11 +36,12 @@ function getInitials(name?: string): string {
 }
 
 export function Topbar({
-  title = "Dashboard",
+  title,
   userName,
   userEmail,
   onMenuClick,
 }: TopbarProps) {
+  const t = useT();
   const { theme, setTheme } = useTheme();
   const router = useRouter();
 
@@ -60,7 +63,7 @@ export function Topbar({
           variant="ghost"
           size="icon"
           onClick={onMenuClick}
-          aria-label="Open navigation menu"
+          aria-label={t("Open navigation menu")}
           className="h-8 w-8 -ml-1 shrink-0 text-muted-foreground hover:text-foreground lg:hidden"
         >
           <Menu size={18} aria-hidden="true" />
@@ -69,17 +72,19 @@ export function Topbar({
 
       {/* Page title */}
       <h1 className="text-base font-semibold text-foreground flex-1 min-w-0 truncate">
-        {title}
+        {title ?? t("Dashboard")}
       </h1>
 
       {/* Right side controls */}
       <div className="flex items-center gap-2 shrink-0">
+        <LanguageSwitcher />
+
         {/* Theme toggle */}
         <Button
           variant="ghost"
           size="icon"
           onClick={toggleTheme}
-          aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+          aria-label={theme === "dark" ? t("Switch to light mode") : t("Switch to dark mode")}
           className="h-8 w-8 text-muted-foreground hover:text-foreground"
         >
           {theme === "dark" ? (
@@ -93,7 +98,7 @@ export function Topbar({
         <DropdownMenu>
           <DropdownMenuTrigger
             className="flex items-center gap-2 h-8 px-2 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent/10 transition-colors duration-150 outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
-            aria-label="User menu"
+            aria-label={t("User menu")}
           >
             <Avatar className="h-6 w-6">
               <AvatarFallback className="text-[10px] font-semibold bg-accent text-accent-foreground">
@@ -126,7 +131,7 @@ export function Topbar({
               className="cursor-pointer gap-2"
             >
               <KeyRound size={14} aria-hidden="true" />
-              Change password
+              {t("Change password")}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
@@ -134,7 +139,7 @@ export function Topbar({
               className="text-destructive focus:text-destructive cursor-pointer gap-2"
             >
               <LogOut size={14} aria-hidden="true" />
-              Sign out
+              {t("Sign out")}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

@@ -52,8 +52,8 @@ export function AccountTable({ rows }: { rows: AccountRow[] }) {
     return (
       <div className="flex flex-col items-center justify-center py-16 text-center rounded-lg border border-dashed border-border">
         <Building2 className="size-8 mb-2 opacity-40 text-muted-foreground" />
-        <p className="text-muted-foreground text-sm">No accounts yet</p>
-        <p className="text-xs text-muted-foreground mt-1">Create your first account to get started</p>
+        <p className="text-muted-foreground text-sm">No buildings yet</p>
+        <p className="text-xs text-muted-foreground mt-1">Create your first building to get started</p>
       </div>
     );
   }
@@ -66,7 +66,7 @@ export function AccountTable({ rows }: { rows: AccountRow[] }) {
             <TableHead className="font-semibold text-foreground">Name</TableHead>
             <TableHead className="font-semibold text-foreground">Status</TableHead>
             <TableHead className="font-semibold text-foreground">Industry</TableHead>
-            <TableHead className="font-semibold text-foreground">Account Manager</TableHead>
+            <TableHead className="font-semibold text-foreground">Building manager</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>

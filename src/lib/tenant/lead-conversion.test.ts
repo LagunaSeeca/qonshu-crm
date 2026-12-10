@@ -79,7 +79,7 @@ describe("auto-convert on WON", () => {
 
   it("does NOT create a second account when the lead moves out of Won and back in", async () => {
     const { user, open, won } = await setup("lc-back");
-    const lead = await createLead(testPrisma, user, { title: "Deal", contactName: "C", companyName: "RoundTrip", stageId: open.id });
+    const lead = await createLead(testPrisma, user, { title: "Deal", contactName: "C", phone: "+994500000000", companyName: "RoundTrip", stageId: open.id });
     await moveLeadStage(testPrisma, user, lead.id, won.id);
     const first = await testPrisma.account.findFirstOrThrow({ where: { sourceLeadId: lead.id } });
 
@@ -93,7 +93,7 @@ describe("auto-convert on WON", () => {
 
   it("does not convert on a move to a non-WON stage", async () => {
     const { user, open, lost } = await setup("lc-lost");
-    const lead = await createLead(testPrisma, user, { title: "Deal", contactName: "C", companyName: "Lost Co", stageId: open.id });
+    const lead = await createLead(testPrisma, user, { title: "Deal", contactName: "C", phone: "+994500000000", companyName: "Lost Co", stageId: open.id });
     const moved = await moveLeadStage(testPrisma, user, lead.id, lost.id);
     expect(moved.lead.wonAt).toBeNull();
     expect(await testPrisma.account.count({ where: { sourceLeadId: lead.id } })).toBe(0);
@@ -101,7 +101,7 @@ describe("auto-convert on WON", () => {
 
   it("manual convert after auto-convert is idempotent — same account, created=false", async () => {
     const { user, open, won } = await setup("lc-manual");
-    const lead = await createLead(testPrisma, user, { title: "Deal", contactName: "C", companyName: "Manual Co", stageId: open.id });
+    const lead = await createLead(testPrisma, user, { title: "Deal", contactName: "C", phone: "+994500000000", companyName: "Manual Co", stageId: open.id });
     await moveLeadStage(testPrisma, user, lead.id, won.id);
     const auto = await testPrisma.account.findFirstOrThrow({ where: { sourceLeadId: lead.id } });
 
@@ -123,7 +123,7 @@ describe("auto-convert on WON", () => {
   // stands, autoConverted is false, the caller is told why, and the STAGE_CHANGE row is written.
   it("keeps the stage move even when account creation fails (building claimed by another team)", async () => {
     const { user, open, won, c } = await setup("lc-fail");
-    const lead = await createLead(testPrisma, user, { title: "Deal", contactName: "C", companyName: "Broken Co", stageId: open.id });
+    const lead = await createLead(testPrisma, user, { title: "Deal", contactName: "C", phone: "+994500000000", companyName: "Broken Co", stageId: open.id });
     const rival = await makeTeam({ companyId: c.id, name: "rival" });
     const rivalUser = await makeUser("MEMBER", rival);
     await testPrisma.account.create({
@@ -170,7 +170,7 @@ describe("the PENDING partner link a conversion stakes", () => {
   // Drives the lead -> account conversion path and hands back the account it produced.
   async function convertLeadNamed(slug: string, companyName: string) {
     const { user, open, won } = await setup(slug);
-    const lead = await createLead(testPrisma, user, { title: "Deal", contactName: "C", companyName, stageId: open.id });
+    const lead = await createLead(testPrisma, user, { title: "Deal", contactName: "C", phone: "+994500000000", companyName, stageId: open.id });
     await moveLeadStage(testPrisma, user, lead.id, won.id);
     return testPrisma.account.findFirstOrThrow({ where: { sourceLeadId: lead.id } });
   }
@@ -222,7 +222,7 @@ describe("the PENDING partner link a conversion stakes", () => {
 
   it("writes a durable PartnerLinkAudit row naming the proposed complex", async () => {
     const { user, open, won } = await setup("al-audit");
-    const lead = await createLead(testPrisma, user, { title: "Deal", contactName: "C", companyName: "Komplex B", stageId: open.id });
+    const lead = await createLead(testPrisma, user, { title: "Deal", contactName: "C", phone: "+994500000000", companyName: "Komplex B", stageId: open.id });
     await moveLeadStage(testPrisma, user, lead.id, won.id);
     const acc = await testPrisma.account.findFirstOrThrow({ where: { sourceLeadId: lead.id } });
 
@@ -248,7 +248,7 @@ describe("the PENDING partner link a conversion stakes", () => {
     });
     // The link IS the claim (findPartnerKeyHolder): the building is refused at lead creation.
     await expect(
-      createLead(testPrisma, user, { title: "Deal", contactName: "C", companyName: "Komplex B", stageId: open.id }),
+      createLead(testPrisma, user, { title: "Deal", contactName: "C", phone: "+994500000000", companyName: "Komplex B", stageId: open.id }),
     ).rejects.toThrow(BuildingClaimedError);
     expect(await testPrisma.account.count({ where: { externalPartnerKey: "Komplex B" } })).toBe(1);
   });
@@ -269,7 +269,7 @@ describe("the PENDING partner link a conversion stakes", () => {
     });
 
     const mine = await setup("al-taken-mine");
-    const lead = await createLead(testPrisma, mine.user, { title: "Deal", contactName: "C", companyName: "Komplex B", stageId: mine.open.id });
+    const lead = await createLead(testPrisma, mine.user, { title: "Deal", contactName: "C", phone: "+994500000000", companyName: "Komplex B", stageId: mine.open.id });
     const moved = await moveLeadStage(testPrisma, mine.user, lead.id, mine.won.id);
     expect(moved.autoConverted).toBe(true);
     const acc = await testPrisma.account.findFirstOrThrow({ where: { sourceLeadId: lead.id } });
@@ -325,7 +325,7 @@ describe("trials from leads", () => {
   it("a Won conversion seeds the whole template, in order, positions 1..N", async () => {
     const { user, open, won } = await setup("lc-seed");
     const lead = await createLead(testPrisma, user, {
-      title: "Deal", contactName: "C", companyName: "Seeded Tower", stageId: open.id,
+      title: "Deal", contactName: "C", phone: "+994500000000", companyName: "Seeded Tower", stageId: open.id,
     });
 
     await moveLeadStage(testPrisma, user, lead.id, won.id);
@@ -369,7 +369,7 @@ describe("trials from leads", () => {
   it("startTrialFromLead twice returns the same account and creates no duplicate", async () => {
     const { user, open } = await setup("lc-trial-twice");
     const lead = await createLead(testPrisma, user, {
-      title: "Deal", contactName: "C", companyName: "Once Tower", stageId: open.id,
+      title: "Deal", contactName: "C", phone: "+994500000000", companyName: "Once Tower", stageId: open.id,
     });
 
     const first = await startTrialFromLead(testPrisma, user, lead.id, { trialEndsAt: endsAt });
@@ -387,11 +387,11 @@ describe("trials from leads", () => {
   it("startTrialFromLead is refused on a WON or LOST lead, and creates nothing", async () => {
     const { user, open, won, lost } = await setup("lc-trial-won");
     const wonLead = await createLead(testPrisma, user, {
-      title: "Deal", contactName: "C", companyName: "Won Tower", stageId: open.id,
+      title: "Deal", contactName: "C", phone: "+994500000000", companyName: "Won Tower", stageId: open.id,
     });
     await moveLeadStage(testPrisma, user, wonLead.id, won.id);
     const lostLead = await createLead(testPrisma, user, {
-      title: "Deal", contactName: "C", companyName: "Lost Tower", stageId: open.id,
+      title: "Deal", contactName: "C", phone: "+994500000000", companyName: "Lost Tower", stageId: open.id,
     });
     await moveLeadStage(testPrisma, user, lostLead.id, lost.id);
 
@@ -410,7 +410,7 @@ describe("trials from leads", () => {
   it("promotes a DEMO account to ACTIVE when its lead moves to Won, and seeds EXACTLY once", async () => {
     const { user, open, won } = await setup("lc-promote");
     const lead = await createLead(testPrisma, user, {
-      title: "Deal", contactName: "C", companyName: "Promoted Tower", stageId: open.id,
+      title: "Deal", contactName: "C", phone: "+994500000000", companyName: "Promoted Tower", stageId: open.id,
     });
     const { account } = await startTrialFromLead(testPrisma, user, lead.id, { trialEndsAt: endsAt });
 
@@ -439,7 +439,7 @@ describe("trials from leads", () => {
   it("the manual convert promotes a DEMO account WITHOUT moving its lead to Won", async () => {
     const { user, open } = await setup("lc-manual-promote");
     const lead = await createLead(testPrisma, user, {
-      title: "Deal", contactName: "C", companyName: "Signed Tower", stageId: open.id,
+      title: "Deal", contactName: "C", phone: "+994500000000", companyName: "Signed Tower", stageId: open.id,
     });
     const { account } = await startTrialFromLead(testPrisma, user, lead.id, { trialEndsAt: endsAt });
 
@@ -460,7 +460,7 @@ describe("trials from leads", () => {
   it("a trial whose lead is marked LOST stays in DEMO, and a convert on it changes nothing", async () => {
     const { user, open, lost } = await setup("lc-trial-lost");
     const lead = await createLead(testPrisma, user, {
-      title: "Deal", contactName: "C", companyName: "Lost Trial Tower", stageId: open.id,
+      title: "Deal", contactName: "C", phone: "+994500000000", companyName: "Lost Trial Tower", stageId: open.id,
     });
     const { account } = await startTrialFromLead(testPrisma, user, lead.id, { trialEndsAt: endsAt });
 

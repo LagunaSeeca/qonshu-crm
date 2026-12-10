@@ -40,6 +40,16 @@ import { BAKU_UTC_OFFSET_HOURS } from "@/lib/period-presets";
 // nothing but would silently widen `collected` to cover money Qonshu never touched; their card
 // base is reported separately as `totals.selfCollected` so the service-fee base stays visible.
 //
+// WHAT THE HEADER TOTALS MEAN. `collected` / `transferred` / `remaining` / `owed` cover exactly the
+// buildings Qonshu collects card money for NOW (isCollecting): the cash we hold and still owe. A
+// building that is SELF, or answered "no online payments", is in none of them, even when its row is
+// listed because a transfer was recorded in the period ("No longer collecting"). The consequence is
+// deliberate: the Transferred total can be lower than the sum of the listed rows.
+//
+// The rule applies WHETHER OR NOT `collectingOnly` is passed, because that option only chooses which
+// ROWS are listed. That is what makes the Settlements page, the dashboard and the reports agree for
+// the same period and scope.
+//
 // GATING LIVES HERE, IN THE SERVICE, NOT ONLY IN THE ROUTE HANDLERS. Server components call
 // these functions directly and hand the result to client components as props, so a gate that
 // sits only in `/api/...` still ships the numbers to the browser on the page render. Reads
@@ -374,7 +384,7 @@ export type CompanySettlementRow = {
   accountId: string;
   accountName: string;
   status: SettlementStatus;
-  /** Who holds this building's money. A SELF row is in `rows` but in none of the four totals. */
+  /** Who holds this building's money. A row that is not isCollecting is in none of the four totals. */
   collectionMode: CollectionMode;
   /** Present ONLY when `status === "ok"` — see AccountSettlement.collected for why. */
   collected?: number;
@@ -401,12 +411,13 @@ export type CompanySettlements = {
      * presenting itself as authoritative. `remaining`/`owed` are summed over the SAME rows, so
      * `collected - <those rows' transfers> = remaining` still holds for that subset.
      *
-     * SELF rows are excluded here and from the other three — Qonshu never held their money, so
-     * including it would overstate the company's position. Their card base is `selfCollected`.
+     * Only rows Qonshu collects for NOW (isCollecting) count here and in the other three. SELF
+     * buildings and ones marked as not taking online payments are excluded: we hold none of their
+     * money, so including them would misstate the position. SELF card base is `selfCollected`.
      */
     collected: number;
     /**
-     * Summed over EVERY row, including the degraded ones: transfers are our own DB records and are
+     * Summed over every COLLECTING row, including the degraded ones: transfers are our own DB records and are
      * always known, so narrowing them would be its own fabrication. NOTE the consequence: when
      * `partial` is true this covers more accounts than `collected` does, so
      * `collected - transferred !== remaining`. Do not present the three as one balance sheet
@@ -431,7 +442,8 @@ export type CompanySettlements = {
     partial: boolean;
     /**
      * The accounts whose Collected never arrived, SELF ones included (a SELF row that failed
-     * understates `selfCollected` in the same way). Their `status` says why. Distinct from "left
+     * understates `selfCollected` in the same way). A QONSHU building marked as not taking online
+     * payments is NOT listed: it feeds no total, so its missing figure leaves nothing incomplete. Their `status` says why. Distinct from "left
      * out of the totals": a SELF row that DID answer is excluded from `collected`/`remaining`/
      * `owed` by design and is not listed here.
      */
@@ -458,7 +470,11 @@ export type SettlementFilters = {
   /**
    * Only buildings Qonshu collects card money for (COLLECTING_ACCOUNT_WHERE), PLUS any other
    * building with a TRANSFER entry in the period, flagged `historical` on its row. Used by the
-   * Settlements page; the dashboard and reports leave it off.
+   * Settlements page. It narrows ROWS, never the four totals, which are the same either way.
+   *
+   * The dashboard and reports leave it off ON PURPOSE: it drops SELF buildings from the query, so
+   * `selfCollected` (which both of them show) would read 0 and a SELF building's report row would
+   * lose its Collected.
    */
   collectingOnly?: boolean;
 };
@@ -578,8 +594,12 @@ export async function listCompanySettlements(
   // and then read `r.remaining` off the result: a SELF row HAS a `collected` but no `remaining`, so
   // that predicate admits it and the sum goes to NaN — one self-collecting building would wipe out
   // every company total on the page. Collected-ness and owed-ness are now two separate questions.
-  const qonshuRows = visible.filter((r) => r.collectionMode === "QONSHU");
-  const complete = qonshuRows.filter((r): r is CompanySettlementRow & { remaining: number; collected: number } =>
+  //
+  // AND IT IS isCollecting, NOT `collectionMode === "QONSHU"`. QONSHU is the column DEFAULT, so a
+  // building that answered "no online payments" is still QONSHU and used to land in every total.
+  const collectingIds = new Set(accounts.filter(isCollecting).map((a) => a.id));
+  const collectingRows = visible.filter((r) => collectingIds.has(r.accountId));
+  const complete = collectingRows.filter((r): r is CompanySettlementRow & { remaining: number; collected: number } =>
     r.collected !== undefined,
   );
   const selfCollectedRows = visible.filter(
@@ -594,15 +614,20 @@ export async function listCompanySettlements(
   // "covers only the accounts that responded", then clicking "Owed" silently removed those 3 from
   // the totals AND removed the warning — presenting a knowingly incomplete cash position as the
   // company's complete one. The accounts stay counted as degraded whether or not they are shown.
-  const degradedAccountIds = rows.filter((r) => r.collected === undefined).map((r) => r.accountId);
+  // Only rows that feed a total can leave one incomplete: the collecting ones, and SELF ones
+  // (`selfCollected`). A "no online payments" building usually has no partner link at all, and
+  // counting it would keep the "Partial data" warning up permanently over complete totals.
+  const degradedAccountIds = rows
+    .filter((r) => r.collected === undefined && (collectingIds.has(r.accountId) || r.collectionMode === "SELF"))
+    .map((r) => r.accountId);
   const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
   const remaining = sum(complete.map((r) => r.remaining));
   const totals = {
     collected: sum(complete.map((r) => r.collected)),
-    // Every QONSHU row, not just the complete ones — see CompanySettlements.totals.transferred.
-    // SELF rows are left out even though their transfers are equally well known: a transfer that
-    // cannot be set against any Collected is not part of this balance.
-    transferred: sum(qonshuRows.map((r) => r.transferred)),
+    // Every collecting row, not just the complete ones — see CompanySettlements.totals.transferred.
+    // Non-collecting rows are left out even though their transfers are equally well known: a
+    // transfer that cannot be set against any Collected is not part of this balance.
+    transferred: sum(collectingRows.map((r) => r.transferred)),
     remaining,
     owed: remaining,
     selfCollected: sum(selfCollectedRows.map((r) => r.collected)),

@@ -144,6 +144,8 @@ export function leadScopeWhere(user: SessionUser): LeadScope {
 //   CHILD RECORDS      notes, the activity log, tasks and attachments all read through
 //                      leadScopeWhere, so they are not merely hidden in the UI — they are
 //                      unreachable. getLeadForView does not fetch them at all.
+//                      ONE EXCEPTION, by owner decision: listLeadCards sends the truncated text of
+//                      each lead's LATEST NOTE for every row in this scope (the "Last note" column).
 //   PLANNERS/DASHBOARD PlanEntry, My Work and the dashboard keep leadScopeWhere. See the warning
 //                      block above.
 //

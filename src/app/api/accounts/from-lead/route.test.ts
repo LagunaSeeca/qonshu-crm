@@ -43,7 +43,7 @@ describe("POST /api/accounts/from-lead", () => {
     const member = await makeUser("MEMBER", team);
     const memberUser: SessionUser = su(member);
     const lead = await createLead(testPrisma, memberUser, {
-      title: "Deal", contactName: "C", companyName: "WonCo", stageId: won.id,
+      title: "Deal", contactName: "C", phone: "+994500000000", companyName: "WonCo", stageId: won.id,
     });
     return { c, team, lead, memberUser };
   }

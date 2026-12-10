@@ -159,7 +159,7 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
         }),
       });
       if (!res.ok) {
-        if (res.status === 409) toast.error("A fee already exists for that account and month.");
+        if (res.status === 409) toast.error("A fee already exists for that building and month.");
         else toast.error("Failed to add fee. Please try again.");
         return;
       }

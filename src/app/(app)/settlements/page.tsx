@@ -123,8 +123,8 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
           <p className="text-sm font-medium text-foreground">Partial data</p>
           <p className="text-xs text-muted-foreground mt-1">
             Collected could not be retrieved for {totals.degradedAccountIds.length}{" "}
-            {totals.degradedAccountIds.length === 1 ? "account" : "accounts"}, shown as “—” below.
-            The Collected and Owed totals cover only the accounts that responded.
+            {totals.degradedAccountIds.length === 1 ? "building" : "buildings"}, shown as “—” below.
+            The Collected and Owed totals cover only the buildings that responded.
           </p>
         </div>
       )}
@@ -165,10 +165,10 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
         <div className="flex flex-col items-center justify-center py-16 text-center rounded-lg border border-dashed border-border">
           <Landmark className="size-8 mb-2 opacity-40 text-muted-foreground" />
           <p className="text-muted-foreground text-sm">
-            {q || building || status ? "No buildings match these filters" : "No accounts yet"}
+            {q || building || status ? "No buildings match these filters" : "No buildings yet"}
           </p>
           <p className="text-xs text-muted-foreground mt-1">
-            {q || building || status ? "Try clearing the search or status filter" : "Settlement balances will appear once accounts have entries"}
+            {q || building || status ? "Try clearing the search or status filter" : "Settlement balances will appear once buildings have entries"}
           </p>
         </div>
       ) : (

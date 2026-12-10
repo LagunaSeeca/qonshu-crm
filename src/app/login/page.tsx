@@ -2,6 +2,8 @@
 import { useState } from "react";
 import { signIn } from "next-auth/react";
 import { toast } from "sonner";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { useT } from "@/lib/i18n/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Loader2 } from "lucide-react";
 
 export default function Login() {
+  const t = useT();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
@@ -18,7 +21,7 @@ export default function Login() {
     setLoading(true);
     const r = await signIn("credentials", { email, password, redirect: false });
     if (r?.error) {
-      toast.error("Invalid credentials");
+      toast.error(t("Invalid credentials"));
       setLoading(false);
     } else {
       // Hard navigation (not router.push): each role's landing is resolved by a server-side
@@ -42,6 +45,10 @@ export default function Login() {
         }}
       />
 
+      <div className="absolute top-4 right-4">
+        <LanguageSwitcher />
+      </div>
+
       <div className="w-full max-w-sm flex flex-col items-center gap-6">
         {/* Wordmark */}
         <div className="flex flex-col items-center gap-1 select-none">
@@ -53,15 +60,15 @@ export default function Login() {
 
         <Card className="w-full shadow-sm">
           <CardHeader className="space-y-1 pb-4">
-            <CardTitle className="text-2xl font-bold">Sign in</CardTitle>
+            <CardTitle className="text-2xl font-bold">{t("Sign in")}</CardTitle>
             <p className="text-sm text-muted-foreground">
-              Enter your credentials to access your workspace
+              {t("Enter your credentials to access your workspace")}
             </p>
           </CardHeader>
           <CardContent>
             <form onSubmit={submit} className="flex flex-col gap-4">
               <div className="space-y-1.5">
-                <Label htmlFor="email">Email</Label>
+                <Label htmlFor="email">{t("Email")}</Label>
                 <Input
                   id="email"
                   type="email"
@@ -73,7 +80,7 @@ export default function Login() {
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="password">Password</Label>
+                <Label htmlFor="password">{t("Password")}</Label>
                 <Input
                   id="password"
                   type="password"
@@ -86,7 +93,7 @@ export default function Login() {
               </div>
               <Button type="submit" className="w-full mt-1" disabled={loading}>
                 {loading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                {loading ? "Signing in…" : "Sign in"}
+                {loading ? t("Signing in…") : t("Sign in")}
               </Button>
             </form>
           </CardContent>

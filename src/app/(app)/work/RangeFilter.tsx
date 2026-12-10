@@ -1,50 +1,32 @@
 import Link from "next/link";
-import { CalendarCheck } from "lucide-react";
+import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { RANGE_LABELS, RANGE_PHRASES, rangeHref, type Range, type Who } from "./range";
+import { CustomRange } from "./CustomRange";
+import { PRESET_RANGES, RANGE_LABELS, RANGE_PHRASES, rangeHref, type CustomDates, type Range, type Who } from "./range";
 
 // LINKS, NOT CLIENT STATE, like WorkTabs: `?range=` is the source of truth and the server renders
 // the filtered cards, so a reload or a shared URL restores the same view.
 //
-// ONE "Today" CONTROL, NOT TWO. "Today" is the standalone quick button (solid when active, with an
-// icon); the segmented group beside it holds the wider windows (All / This week / This month).
-// Wraps on a narrow screen instead of overflowing.
+// Looks and reads like PeriodControl (same labels, same buttons, same From/To pair) with "All" in
+// front: this page's default is everything upcoming, which is not a reporting period.
 const FOCUS = "focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
-export function RangeFilter({ range, who = "me" }: { range: Range; who?: Who }) {
-  const segment = (r: Range) => (
-    <Link
-      key={r}
-      href={rangeHref(r, who)}
-      aria-current={range === r ? "true" : undefined}
-      className={cn(
-        "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",
-        FOCUS,
-        range === r ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-      )}
-    >
-      {RANGE_LABELS[r]}
-    </Link>
-  );
+export function RangeFilter({ range, who = "me", custom }: { range: Range; who?: Who; custom?: CustomDates }) {
   return (
-    <div role="group" aria-label="Time range" className="flex flex-wrap items-center gap-2">
-      <Link
-        href={rangeHref("today", who)}
-        aria-current={range === "today" ? "true" : undefined}
-        className={cn(
-          "inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors",
-          FOCUS,
-          range === "today"
-            ? "border-foreground bg-foreground text-background"
-            : "border-border bg-background text-foreground hover:bg-muted",
-        )}
-      >
-        <CalendarCheck className="size-4" aria-hidden />
-        Today
-      </Link>
-      <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5">
-        {(["all", "week", "month"] as const).map(segment)}
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <div role="group" aria-label="Time range" className="flex flex-wrap items-center gap-1">
+        {PRESET_RANGES.map((r) => (
+          <Link
+            key={r}
+            href={rangeHref(r, who)}
+            aria-current={range === r ? "true" : undefined}
+            className={buttonVariants({ size: "sm", variant: range === r ? "default" : "outline" })}
+          >
+            {RANGE_LABELS[r]}
+          </Link>
+        ))}
       </div>
+      <CustomRange range={range} who={who} custom={custom} />
     </div>
   );
 }
@@ -87,11 +69,11 @@ export function countLabel(shown: number, total: number, range: Range): string {
  * My work / Team audience toggle, shown to admins only (the page decides who gets it). Links, not
  * state, like the range filter: it keeps `?range=` and the tab, and the server re-checks the role.
  */
-export function WhoToggle({ who, range }: { who: Who; range: Range }) {
+export function WhoToggle({ who, range, custom }: { who: Who; range: Range; custom?: CustomDates }) {
   const seg = (w: Who, label: string) => (
     <Link
       key={w}
-      href={rangeHref(range, w)}
+      href={rangeHref(range, w, custom)}
       aria-current={who === w ? "true" : undefined}
       className={cn(
         "rounded-md px-3 py-1.5 text-sm font-medium transition-colors",

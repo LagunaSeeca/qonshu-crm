@@ -182,6 +182,6 @@ describe("moveResultToast", () => {
     const outcome = moveResultToast({ type: "WON" }, false);
     expect(outcome).not.toBeNull();
     expect(outcome!.variant).toBe("warning");
-    expect(outcome!.message.toLowerCase()).toContain("convert to account");
+    expect(outcome!.message.toLowerCase()).toContain("convert to building");
   });
 });

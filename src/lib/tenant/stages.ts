@@ -18,14 +18,18 @@ export class LastStageError extends Error {}
 // value and is reachable only through resolveStageScope's SUPER_ADMIN branch.
 export type StageScope = { companyId: string; teamId: string | null };
 
-export const DEFAULT_STAGES: { name: string; type: StageType; probability: number }[] = [
-  { name: "New", type: "OPEN", probability: 10 },
-  { name: "Contacted", type: "OPEN", probability: 25 },
-  { name: "Qualified", type: "OPEN", probability: 50 },
-  { name: "Proposal", type: "OPEN", probability: 70 },
-  { name: "Negotiation", type: "OPEN", probability: 90 },
-  { name: "Won", type: "WON", probability: 100 },
-  { name: "Lost", type: "LOST", probability: 0 },
+// `requiresContact` mirrors the backfill in 20261202090000_building_prospects_stage_requires_contact:
+// Qualified and every later OPEN stage, plus WON, never LOST. EVERY writer that seeds from this list or
+// copies a template (here and in team-template.ts) must carry the flag, or a new team silently gets
+// the contact rule switched off and promoteProspect finds no qualified stage to land in.
+export const DEFAULT_STAGES: { name: string; type: StageType; probability: number; requiresContact: boolean }[] = [
+  { name: "New", type: "OPEN", probability: 10, requiresContact: false },
+  { name: "Contacted", type: "OPEN", probability: 25, requiresContact: false },
+  { name: "Qualified", type: "OPEN", probability: 50, requiresContact: true },
+  { name: "Proposal", type: "OPEN", probability: 70, requiresContact: true },
+  { name: "Negotiation", type: "OPEN", probability: 90, requiresContact: true },
+  { name: "Won", type: "WON", probability: 100, requiresContact: true },
+  { name: "Lost", type: "LOST", probability: 0, requiresContact: false },
 ];
 
 // Seeds the company's ORG DEFAULT TEMPLATE (teamId null), not any team's pipeline. Signature
@@ -38,7 +42,8 @@ export async function seedDefaultStages(db: PrismaClient, companyId: string): Pr
   if (existing > 0) return;
   await db.stage.createMany({
     data: DEFAULT_STAGES.map((s, i) => ({
-      companyId, teamId: null, name: s.name, type: s.type, probability: s.probability, order: i,
+      companyId, teamId: null, name: s.name, type: s.type, probability: s.probability,
+      requiresContact: s.requiresContact, order: i,
     })),
   });
 }
@@ -60,7 +65,7 @@ export async function seedTeamStages(db: PrismaClient, companyId: string, teamId
         // that are not.
         requiresContact: s.requiresContact,
       }))
-    : DEFAULT_STAGES.map((s) => ({ ...s, requiresContact: false }));
+    : DEFAULT_STAGES;
   await db.stage.createMany({
     data: source.map((s, i) => ({
       companyId, teamId, name: s.name, type: s.type, probability: s.probability,

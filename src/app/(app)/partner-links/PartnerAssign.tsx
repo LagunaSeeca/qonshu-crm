@@ -35,15 +35,15 @@ type PartnerListState =
   | { status: "error" };
 
 const ERROR_MESSAGES: Record<string, string> = {
-  partner_already_claimed: "That partner is already linked to another account.",
+  partner_already_claimed: "That partner is already linked to another building.",
   partner_name_held:
-    "Another lead or account already claims that building. Reassign that record first.",
+    "Another lead or building already claims that name. Reassign that record first.",
   building_claimed:
-    "Another lead or account already claims that building. Reassign that record first.",
+    "Another lead or building already claims that name. Reassign that record first.",
   unknown_partner: "That partner is no longer in the live list — refresh and try again.",
   partner_api_unavailable: "The partner API is unreachable, so the name can't be verified.",
   forbidden: "Only the owner can change partner links.",
-  not_found: "That account no longer exists.",
+  not_found: "That building no longer exists.",
 };
 
 export function PartnerAssign({ accounts }: { accounts: AccountOption[] }) {
@@ -127,15 +127,15 @@ export function PartnerAssign({ accounts }: { accounts: AccountOption[] }) {
       <CardHeader className="pb-4">
         <CardTitle>Partner link</CardTitle>
         <CardDescription>
-          The external partner namespace is shared across every team, so linking an account to
+          The external partner namespace is shared across every team, so linking a building to
           a partner is an owner-only action. Team admins and members see the link read-only.
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <div className="space-y-1.5">
-          <Label htmlFor="pa-account">Account</Label>
+          <Label htmlFor="pa-account">Building</Label>
           {accounts.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No accounts yet.</p>
+            <p className="text-sm text-muted-foreground">No buildings yet.</p>
           ) : (
             <Select
               items={accountItems}
@@ -146,7 +146,7 @@ export function PartnerAssign({ accounts }: { accounts: AccountOption[] }) {
               }}
             >
               <SelectTrigger id="pa-account" className="w-full">
-                <SelectValue placeholder="Select an account" />
+                <SelectValue placeholder="Select a building" />
               </SelectTrigger>
               <SelectContent>
                 {accounts.map((a) => (
@@ -189,7 +189,7 @@ export function PartnerAssign({ accounts }: { accounts: AccountOption[] }) {
             </p>
           ) : list.partners.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              Every live partner is already linked to an account.
+              Every live partner is already linked to a building.
             </p>
           ) : (
             <Select

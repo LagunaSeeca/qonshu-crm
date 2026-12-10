@@ -414,7 +414,7 @@ export function UserAdmin({ initial, accounts = [], isSuper = false, teams = [] 
               <div className="space-y-1.5">
                 <Label htmlFor="new-user-account">Building <span aria-hidden="true">*</span></Label>
                 {accounts.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">No buildings to assign yet — create an account first.</p>
+                  <p className="text-sm text-muted-foreground">No buildings to assign yet — create a building first.</p>
                 ) : (
                   <Select
                     items={Object.fromEntries(accounts.map((a) => [a.id, a.name]))}
@@ -422,7 +422,7 @@ export function UserAdmin({ initial, accounts = [], isSuper = false, teams = [] 
                     onValueChange={(v) => setAccountId(v ?? "")}
                   >
                     <SelectTrigger id="new-user-account">
-                      <SelectValue placeholder="Select an account" />
+                      <SelectValue placeholder="Select a building" />
                     </SelectTrigger>
                     <SelectContent>
                       {accounts.map((a) => (

@@ -255,6 +255,12 @@ model Activity {
   occurredAt DateTime     @default(now())
   createdAt  DateTime     @default(now())
 
+  // The MEETING-kind Task whose tick wrote this row; NULL for anything logged by hand. Unique, so a
+  // task can log its meeting once, and un-ticking removes exactly this row. SET NULL: deleting the
+  // task keeps the record that the meeting happened.
+  sourceTaskId String? @unique
+  sourceTask   Task?   @relation(fields: [sourceTaskId], references: [id], onDelete: SetNull)
+
   @@index([companyId, leadId])
 }
 
@@ -284,6 +290,9 @@ model Task {
   done       Boolean   @default(false)
   assigneeId String?
   createdAt  DateTime  @default(now())
+
+  // The Activity that ticking this (MEETING-kind) row done wrote, if any.
+  loggedActivity Activity?
 
   @@index([companyId, leadId])
   @@index([companyId, assigneeId])
@@ -477,6 +486,12 @@ model AccountActivity {
   occurredAt DateTime            @default(now())
   createdAt  DateTime            @default(now())
 
+  // The MEETING-kind AccountTask whose tick wrote this row; NULL for anything logged by hand. Unique, so a
+  // task can log its meeting once, and un-ticking removes exactly this row. SET NULL: deleting the
+  // task keeps the record that the meeting happened.
+  sourceTaskId String?      @unique
+  sourceTask   AccountTask? @relation(fields: [sourceTaskId], references: [id], onDelete: SetNull)
+
   @@index([companyId, accountId])
 }
 
@@ -497,6 +512,9 @@ model AccountTask {
   done       Boolean   @default(false)
   assigneeId String?
   createdAt  DateTime  @default(now())
+
+  // The AccountActivity that ticking this (MEETING-kind) row done wrote, if any.
+  loggedActivity AccountActivity?
 
   @@index([companyId, accountId])
   @@index([companyId, done, dueDate])
@@ -788,27 +806,32 @@ model OnboardingStep {
 // what makes the row visible at all; a dangling owner would be a row in nobody's scope. assigneeId
 // is a bare id with no relation, the same convention as Task.assigneeId and OnboardingStep.
 model PlanEntry {
-  id         String    @id @default(cuid())
-  companyId  String
-  company    Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  teamId     String
-  team       Team      @relation(fields: [teamId], references: [id], onDelete: Restrict)
-  ownerId    String
-  owner      User      @relation("PlanEntryOwner", fields: [ownerId], references: [id], onDelete: Restrict)
-  title      String
-  kind       TaskKind  @default(TASK)
-  startAt    DateTime?
-  dueDate    DateTime?
-  notes      String?
-  done       Boolean   @default(false)
-  assigneeId String?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  id          String    @id @default(cuid())
+  companyId   String
+  company     Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  teamId      String
+  team        Team      @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  ownerId     String
+  owner       User      @relation("PlanEntryOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  title       String
+  kind        TaskKind  @default(TASK)
+  startAt     DateTime?
+  dueDate     DateTime?
+  notes       String?
+  done        Boolean   @default(false)
+  // When it was ticked done; NULL while open. The dashboard counts a planner meeting by this, not by
+  // `dueDate`. Written only together with `done` (plan-entries.ts completion).
+  completedAt DateTime?
+  assigneeId  String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   @@index([companyId, teamId])
   @@index([companyId, ownerId])
   @@index([companyId, assigneeId])
   @@index([companyId, done, dueDate])
+  // The dashboard's meetingsDone count.
+  @@index([companyId, completedAt])
 }
 
 // ---------------------------------------------------------------------------

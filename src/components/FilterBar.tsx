@@ -1,20 +1,46 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { PERIOD_PRESETS, isPeriodPreset, type PeriodPreset } from "@/lib/period-presets";
+import { PeriodControl, useDateRangeDraft } from "@/components/PeriodControl";
+import { bakuToday } from "@/lib/baku-time";
+import { isPeriodPreset, resolvePeriodPreset, type PeriodPreset } from "@/lib/period-presets";
+import { inclusiveEndDate, resolvePeriod, type PeriodKey } from "@/lib/reports/period";
 
 export type FilterOption = { value: string; label: string };
 
-const PERIOD_LABELS: Record<PeriodPreset, string> = {
-  "this-month": "This month",
-  "last-month": "Last month",
-  "this-year": "This year",
-  custom: "Custom range",
-};
 const ALL_BUILDINGS = "__all__";
+
+type UrlPeriod = { period: string | null; from: string | null; to: string | null };
+
+// CALENDAR DATES ONLY. These pages resolve their period with resolvePeriodPreset, whose `to` is
+// INCLUSIVE, while resolvePeriod's is the first instant AFTER the period. The two never meet here:
+// a period is named by its first and last Baku DAY, and the page's own resolver turns those days
+// into instants. Never pass an instant from resolvePeriod through to a settlements query.
+function daysOf(type: "TODAY" | "WEEK"): { from: string; to: string } {
+  const p = resolvePeriod({ type });
+  return { from: bakuToday(p.from), to: inclusiveEndDate(p.to) };
+}
+
+/** Which button the URL's period lights up, plus the dates to show when it is none of them. */
+function readPeriod({ period, from, to }: UrlPeriod, defaultPreset: PeriodPreset): { key: PeriodKey; from: string; to: string } {
+  // The page's resolver lets explicit dates win over any preset, so they win here too.
+  if (from || to || period === "custom") {
+    for (const key of ["TODAY", "WEEK"] as const) {
+      const days = daysOf(key);
+      if (days.from === from && days.to === to) return { key, from: "", to: "" };
+    }
+    return { key: "CUSTOM", from: from ?? "", to: to ?? "" };
+  }
+  const preset = isPeriodPreset(period) ? period : defaultPreset;
+  if (preset === "this-month") return { key: "MONTH", from: "", to: "" };
+  if (preset === "this-year") return { key: "YEAR", from: "", to: "" };
+  // "last-month" has no button, but old links still carry it: show it as the dates it means.
+  const p = resolvePeriodPreset({ preset });
+  return { key: "CUSTOM", from: bakuToday(p.from), to: bakuToday(p.to) };
+}
 
 // URL-driven filter bar. State lives in search params (?period, ?from, ?to, ?q, ?building, ?status)
 // so views are shareable and server-renderable; the page reads the same params in its server
@@ -45,6 +71,7 @@ export function FilterBar({
   const params = useSearchParams();
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [q, setQ] = useState(params.get("q") ?? "");
+  const [pending, startTransition] = useTransition();
 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
 
@@ -54,15 +81,28 @@ export function FilterBar({
       if (v) next.set(k, v); else next.delete(k);
     }
     const qs = next.toString();
-    router.replace(qs ? `${pathname}?${qs}` : pathname);
+    startTransition(() => router.replace(qs ? `${pathname}?${qs}` : pathname));
   }
 
-  const rawPeriod = params.get("period");
-  const period: PeriodPreset = isPeriodPreset(rawPeriod) ? rawPeriod : defaultPreset;
-  const from = params.get("from") ?? "";
-  const to = params.get("to") ?? "";
+  const urlPeriod: UrlPeriod = { period: params.get("period"), from: params.get("from"), to: params.get("to") };
+  const applied = readPeriod(urlPeriod, defaultPreset);
+  const dates = useDateRangeDraft(
+    applied,
+    [urlPeriod.period, urlPeriod.from, urlPeriod.to].join("|"),
+    (range) => update({ period: "custom", ...range }),
+  );
 
-  const periodItems: Record<string, string> = PERIOD_LABELS;
+  function selectPeriod(key: Exclude<PeriodKey, "CUSTOM">) {
+    dates.reset();
+    if (key === "TODAY" || key === "WEEK") {
+      update({ period: "custom", ...daysOf(key) });
+      return;
+    }
+    const preset: PeriodPreset = key === "MONTH" ? "this-month" : "this-year";
+    // Dropping the explicit dates matters: they would otherwise override the preset.
+    update({ period: preset === defaultPreset ? null : preset, from: null, to: null });
+  }
+
   const buildingItems: Record<string, string> = {
     [ALL_BUILDINGS]: "All buildings",
     ...Object.fromEntries((buildingOptions ?? []).map((o) => [o.value, o.label])),
@@ -73,47 +113,16 @@ export function FilterBar({
   return (
     <div className={className ?? "flex flex-wrap items-center gap-2"}>
       {showPeriod && (
-        <>
-          <Select
-            items={periodItems}
-            value={period}
-            onValueChange={(v) => {
-              if (!isPeriodPreset(v)) return;
-              // Leaving "custom" drops the explicit dates, which would otherwise override the preset.
-              update({ period: v === defaultPreset ? null : v, ...(v === "custom" ? {} : { from: null, to: null }) });
-            }}
-          >
-            <SelectTrigger size="sm" className="w-36" aria-label="Period">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {PERIOD_PRESETS.map((p) => (
-                <SelectItem key={p} value={p}>{PERIOD_LABELS[p]}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {period === "custom" && (
-            <>
-              <Input
-                type="date"
-                aria-label="From date"
-                value={from}
-                max={to || undefined}
-                onChange={(e) => update({ from: e.target.value || null })}
-                className="h-8 w-36 text-sm"
-              />
-              <span className="text-sm text-muted-foreground" aria-hidden>to</span>
-              <Input
-                type="date"
-                aria-label="To date"
-                value={to}
-                min={from || undefined}
-                onChange={(e) => update({ to: e.target.value || null })}
-                className="h-8 w-36 text-sm"
-              />
-            </>
-          )}
-        </>
+        <PeriodControl
+          idPrefix="filter"
+          period={dates.editing ? "CUSTOM" : applied.key}
+          from={dates.from}
+          to={dates.to}
+          loading={pending}
+          error={dates.error}
+          onPreset={selectPeriod}
+          onDate={dates.onDate}
+        />
       )}
       {showSearch && (
         <Input

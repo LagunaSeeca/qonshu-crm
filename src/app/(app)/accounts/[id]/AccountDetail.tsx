@@ -229,7 +229,7 @@ export function AccountDetail({
       toast.error(res.status === 409 && body?.message ? body.message : "Failed to save. Please try again.");
       return;
     }
-    toast.success("Account saved.");
+    toast.success("Building saved.");
     router.refresh();
   }
 
@@ -423,7 +423,7 @@ export function AccountDetail({
         <div className="space-y-6">
         <Card>
           <CardHeader className="border-b border-border pb-4">
-            <CardTitle className="text-base font-semibold">Account Details</CardTitle>
+            <CardTitle className="text-base font-semibold">Building details</CardTitle>
           </CardHeader>
           <CardContent className="pt-4">
             <form onSubmit={handleSave} className="space-y-4">
@@ -466,7 +466,7 @@ export function AccountDetail({
                 </div>
                 <p className="text-xs text-muted-foreground">
                   Confirmed by the owner — this link decides which partner&apos;s app users,
-                  payments &amp; debt sync into this account.
+                  payments &amp; debt sync into this building.
                 </p>
               </div>
 
@@ -493,7 +493,7 @@ export function AccountDetail({
               </div>
 
               <div className="space-y-1.5">
-                <Label>Account Manager</Label>
+                <Label>Building manager</Label>
                 {isAdmin ? (
                   <Select items={managerItems} value={accountManagerId} onValueChange={(val) => { if (val) setAccountManagerId(val); }}>
                     <SelectTrigger className="w-full">

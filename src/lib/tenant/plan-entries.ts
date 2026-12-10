@@ -145,14 +145,23 @@ export async function listPlanEntries(db: PrismaClient, user: SessionUser, opts?
   });
 }
 
+// `completedAt` IS WRITTEN WITH `done`, ALWAYS, by both functions that can write `done`. It is the
+// moment of the false -> true transition, which is what the dashboard counts a planner meeting by.
+// Re-sending `done: true` for an entry already done keeps the original moment, so a redundant tick
+// cannot move a meeting into a later period; un-ticking clears it.
+function completion(wasDone: boolean, done: boolean): { done: boolean; completedAt?: Date | null } {
+  if (!done) return { done, completedAt: null };
+  return wasDone ? { done } : { done, completedAt: new Date() };
+}
+
 export async function togglePlanEntry(
   db: PrismaClient, user: SessionUser, id: string, done: boolean,
 ): Promise<PlanEntry> {
-  const found = await db.planEntry.findFirst({ where: scoped(user, { id }), select: { id: true } });
+  const found = await db.planEntry.findFirst({ where: scoped(user, { id }), select: { done: true } });
   // One message for both arms — "no such entry" and "not yours" must be the same answer, or the
   // difference between them is an id-probing oracle.
   if (!found) throw new NotFoundError("plan entry not in scope");
-  return db.planEntry.update({ where: { id }, data: { done } });
+  return db.planEntry.update({ where: { id }, data: completion(found.done, done) });
 }
 
 export type UpdatePlanEntryInput = Partial<{
@@ -173,7 +182,7 @@ export async function updatePlanEntry(
 ): Promise<PlanEntry> {
   const found = await db.planEntry.findFirst({
     where: scoped(user, { id }),
-    select: { companyId: true, teamId: true, ownerId: true },
+    select: { companyId: true, teamId: true, ownerId: true, done: true },
   });
   if (!found) throw new NotFoundError("plan entry not in scope");
   // Non-null: clearing the assignee is always allowed, so only a named one is checked.
@@ -185,7 +194,7 @@ export async function updatePlanEntry(
   if (data.startAt !== undefined) update.startAt = data.startAt;
   if (data.dueDate !== undefined) update.dueDate = data.dueDate;
   if (data.notes !== undefined) update.notes = data.notes;
-  if (data.done !== undefined) update.done = data.done;
+  if (data.done !== undefined) Object.assign(update, completion(found.done, data.done));
   if (data.assigneeId !== undefined) update.assigneeId = data.assigneeId;
   return db.planEntry.update({ where: { id }, data: update });
 }

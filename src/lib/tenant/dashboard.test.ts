@@ -3,9 +3,12 @@ import { testPrisma, resetDb } from "@/test/db";
 import { withMoney } from "@/test/narrow-money";
 import { getDashboardStats, hasFinance } from "./dashboard";
 import { getOpenWork } from "./work";
+import { togglePlanEntry } from "./plan-entries";
+import { getReport } from "./reports";
+import { listCompanySettlements } from "./settlements";
 import { promoteProspect } from "./prospects";
 import { listLeadCards } from "./leads";
-import { resolveWonWindow } from "@/lib/reports/period";
+import { inclusiveEnd, resolveWonWindow } from "@/lib/reports/period";
 import { fetchPartnerStats } from "@/lib/partner-api/client";
 import { makePartnerStats } from "@/test/partner-stats-fixture";
 import { makeTeam, makeUser, su, uniq, buildingKey, confirmedPartnerLink } from "@/test/fixtures";
@@ -114,9 +117,8 @@ describe("dashboard stats", () => {
     await testPrisma.planEntry.create({ data: { ...base, title: "done plan", done: true, dueDate: new Date("2026-07-03T00:00:00Z") } });
     // A MEETING-kind entry that is ticked done writes NO Activity (it has no parent to hang one
     // off) — which is exactly why it has to be counted HERE, from the entry itself, or a
-    // free-standing planner meeting is invisible to the figure. `dueDate` stands in for when it
-    // happened (there is no completedAt), and this one is inside the period.
-    await testPrisma.planEntry.create({ data: { ...base, title: "done meeting plan", kind: "MEETING", done: true, dueDate: new Date("2026-07-04T00:00:00Z") } });
+    // free-standing planner meeting is invisible to the figure. It was completed inside the period.
+    await testPrisma.planEntry.create({ data: { ...base, title: "done meeting plan", kind: "MEETING", done: true, completedAt: new Date("2026-07-04T00:00:00Z") } });
 
     const s1 = await getDashboardStats(testPrisma, user, range);
     expect(s1.activity.openTasks).toBe(3);      // 1 lead task + 2 open plan entries
@@ -143,6 +145,94 @@ describe("dashboard stats", () => {
     // The team admin sees the team: both. (admin is unused otherwise; the helper creates it.)
     expect(admin.teamId).toBe(team.id);
     expect((await getDashboardStats(testPrisma, user, range)).activity.openTasks).toBe(2);
+  });
+
+  describe("openLeadsByStage", () => {
+    const mkStage = (team: Team, name: string, order: number, type: "OPEN" | "WON" | "LOST" = "OPEN") =>
+      testPrisma.stage.create({ data: { companyId: team.companyId, teamId: team.id, name, order, type } });
+    const stageIdOf = (href: string) => new URL(href, "http://x").searchParams.get("stageId")!;
+
+    it("lists every OPEN stage in board order, empty ones included, under the tenant's own names", async () => {
+      const { team, admin, user } = await adminSetup();
+      const member = await makeUser("MEMBER", team);
+      // Created out of order, so insertion order cannot pass for board order.
+      const won = await mkStage(team, "Signed", 3, "WON");
+      const last = await mkStage(team, "Haggling", 2);
+      const first = await mkStage(team, "Fresh", 0);
+      const empty = await mkStage(team, "Rang them", 1);
+      await mkStage(team, "Gone", 4, "LOST");
+      // Never in a tile: the org template, and a sibling team's pipeline.
+      await testPrisma.stage.create({ data: { companyId: team.companyId, teamId: null, name: "Template", order: 0, type: "OPEN" } });
+      await mkStage(await makeTeam({ companyId: team.companyId }), "Sibling", 0);
+      await makeLead(team, admin, first.id, "a1");
+      await makeLead(team, member, first.id, "m1");
+      await makeLead(team, admin, last.id, "a2");
+      await makeLead(team, admin, won.id, "w", { wonAt: new Date("2026-07-05T00:00:00Z") });
+
+      const a = await getDashboardStats(testPrisma, user, range);
+      expect(a.sales.openLeadsByStage).toEqual([
+        { stageId: first.id, name: "Fresh", count: 2, href: `${a.links.openLeads}&stageId=${first.id}` },
+        { stageId: empty.id, name: "Rang them", count: 0, href: `${a.links.openLeads}&stageId=${empty.id}` },
+        { stageId: last.id, name: "Haggling", count: 1, href: `${a.links.openLeads}&stageId=${last.id}` },
+      ]);
+      expect(a.sales.openLeads).toBe(3);
+
+      // A MEMBER: same stages, own leads only, and the link keeps `mine=1`.
+      const m = await getDashboardStats(testPrisma, su(member), range);
+      expect(m.sales.openLeadsByStage.map((s) => s.count)).toEqual([1, 0, 0]);
+      expect(m.sales.openLeadsByStage[0].href).toBe(`/crm/list?status=open&mine=1&stageId=${first.id}`);
+      const opened = await listLeadCards(testPrisma, su(member), { status: "open", mine: true, stageId: stageIdOf(m.sales.openLeadsByStage[0].href) });
+      expect(opened).toHaveLength(1);
+    });
+
+    it("a SUPER ADMIN over several teams gets each team's stages, labelled by team, summing to the total", async () => {
+      const { team, admin } = await adminSetup();
+      const sib = await makeTeam({ companyId: team.companyId });
+      const sibAdmin = await makeUser("COMPANY_ADMIN", sib);
+      const a = await mkStage(team, "New", 0);
+      const b = await mkStage(sib, "New", 0);
+      await makeLead(team, admin, a.id, "1");
+      await makeLead(sib, sibAdmin, b.id, "2");
+      await makeLead(sib, sibAdmin, b.id, "3");
+      const s = await getDashboardStats(testPrisma, { ...su(await makeUser("SUPER_ADMIN")), companyId: team.companyId }, range);
+      const by = new Map(s.sales.openLeadsByStage.map((x) => [x.stageId, x]));
+      expect(by.get(a.id)).toMatchObject({ name: `${team.name} · New`, count: 1 });
+      expect(by.get(b.id)).toMatchObject({ name: `${sib.name} · New`, count: 2 });
+      expect(s.sales.openLeadsByStage.reduce((n, x) => n + x.count, 0)).toBe(s.sales.openLeads);
+    });
+  });
+
+  // The same period must read the same on all three surfaces, with each kind of building present.
+  it("Collected/Transferred/Owed agree across the dashboard, the report and the Settlements page", async () => {
+    const { team, admin, user, mk } = await adminSetup();
+    const mkWith = async (name: string, key: string, data: object, transfer: number) => {
+      const a = await mk(name, key);
+      await testPrisma.account.update({ where: { id: a.id }, data });
+      await testPrisma.settlementEntry.create({
+        data: { companyId: team.companyId, accountId: a.id, type: "TRANSFER", amount: transfer, method: "CASH", occurredAt: new Date("2026-07-10T00:00:00Z"), createdById: admin.id },
+      });
+      return a;
+    };
+    await mkWith("Collecting", "k-yes", {}, 40);
+    await mkWith("Offline", "k-off", { takesOnlinePayments: false }, 30);
+    await mk("Self", "k-self").then((a) => testPrisma.account.update({ where: { id: a.id }, data: { collectionMode: "SELF" } }));
+    const self = await testPrisma.account.findFirstOrThrow({ where: { name: "Self" } });
+    const card: Record<string, number> = { "k-yes": 100, "k-off": 7, "k-self": 500 };
+    vi.mocked(fetchPartnerStats).mockImplementation(async (o) =>
+      makePartnerStats({ amount_by_card: card[o.partner] }));
+
+    const page = await listCompanySettlements(testPrisma, user, inclusiveEnd(range), { collectingOnly: true });
+    const dash = withMoney(await getDashboardStats(testPrisma, user, range), hasFinance, "dashboard");
+    const full = await getReport(testPrisma, user, { range, label: "July" });
+    const report = withMoney(full.kpis, hasFinance, "report KPIs");
+    const want = { collected: 100, transferred: 40, owed: 60 };
+    expect(page.totals).toMatchObject(want);
+    expect(dash.finance).toMatchObject(want);
+    expect(report.finance).toMatchObject(want);
+    // ...without losing the self-collecting base, which the `collectingOnly` option would zero.
+    expect(dash.finance.selfCollected).toBe(500);
+    const row = full.partnerRows.find((r) => r.accountId === self.id)!;
+    expect(row.collected).toBe(500);
   });
 
   it("wonInPeriod counts on wonAt, not updatedAt: editing an old won lead does not re-count it", async () => {
@@ -192,13 +282,13 @@ describe("dashboard stats", () => {
     await makeAccount(sib, sibAdmin, "SibAcc");
 
     const m = await getDashboardStats(testPrisma, su(member), range);
-    expect(m.sales).toEqual({ openLeads: 1, wonInPeriod: 1 });
+    expect(m.sales).toMatchObject({ openLeads: 1, wonInPeriod: 1 });
     expect(m.partners.accounts).toBe(1);
     expect(m.activity.meetingsDone).toBe(1);
     expect(m.activity.openTasks).toBe(1);
 
     const a = await getDashboardStats(testPrisma, adminUser, range);
-    expect(a.sales).toEqual({ openLeads: 2, wonInPeriod: 2 });
+    expect(a.sales).toMatchObject({ openLeads: 2, wonInPeriod: 2 });
     expect(a.partners.accounts).toBe(2);
     expect(a.activity.meetingsDone).toBe(2);
     expect(a.activity.openTasks).toBe(2);
@@ -538,12 +628,12 @@ describe("dashboard stats", () => {
       // 2. AccountActivity on an ACCOUNT.
       await testPrisma.accountActivity.create({ data: { companyId: c, accountId: acc.id, kind: "MEETING", body: "acct meeting", occurredAt: inRange } });
       await testPrisma.accountActivity.create({ data: { companyId: c, accountId: acc.id, kind: "MEETING", body: "out", occurredAt: outOfRange } });
-      // 3. Free-standing PlanEntry MEETING, done. `dueDate` stands in for when it happened.
-      await testPrisma.planEntry.create({ data: { ...plan, title: "plan meeting", kind: "MEETING", done: true, dueDate: inRange } });
+      // 3. Free-standing PlanEntry MEETING, done: counted by `completedAt`, whatever its dueDate says.
+      await testPrisma.planEntry.create({ data: { ...plan, title: "plan meeting", kind: "MEETING", done: true, dueDate: outOfRange, completedAt: inRange } });
       await testPrisma.planEntry.create({ data: { ...plan, title: "still open", kind: "MEETING", done: false, dueDate: inRange } });
-      await testPrisma.planEntry.create({ data: { ...plan, title: "done task not meeting", kind: "TASK", done: true, dueDate: inRange } });
+      await testPrisma.planEntry.create({ data: { ...plan, title: "done task not meeting", kind: "TASK", done: true, dueDate: inRange, completedAt: inRange } });
       await testPrisma.planEntry.create({ data: { ...plan, title: "done, no date", kind: "MEETING", done: true } });
-      await testPrisma.planEntry.create({ data: { ...plan, title: "done, out of period", kind: "MEETING", done: true, dueDate: outOfRange } });
+      await testPrisma.planEntry.create({ data: { ...plan, title: "due in period, done after it", kind: "MEETING", done: true, dueDate: inRange, completedAt: outOfRange } });
       // 4. Building-register VISIT.
       const prospect = await testPrisma.prospect.create({
         data: { ...plan, area: "Bayil", areaKey: "bayil", buildingName: `B-${uniq()}`, buildingKey: buildingKey(`B-${uniq()}`) },
@@ -555,6 +645,20 @@ describe("dashboard stats", () => {
       const s = await getDashboardStats(testPrisma, user, range);
       // Exactly one from each of the four sources.
       expect(s.activity.meetingsDone).toBe(4);
+    });
+
+    // Through the real tick: planned for July, ticked today, so it is today's meeting and not July's.
+    it("a planner meeting counts when it was ticked, not when it was due, and un-ticking uncounts it", async () => {
+      const { team, admin, user } = await adminSetup();
+      const e = await testPrisma.planEntry.create({
+        data: { companyId: team.companyId, teamId: team.id, ownerId: admin.id, title: "Monday meeting", kind: "MEETING", dueDate: inRange },
+      });
+      const today = { from: new Date(Date.now() - 36e5), to: new Date(Date.now() + 36e5) };
+      const held = async (r: typeof range) => (await getDashboardStats(testPrisma, user, r)).activity.meetingsDone;
+      await togglePlanEntry(testPrisma, user, e.id, true);
+      expect([await held(range), await held(today)]).toEqual([0, 1]);
+      await togglePlanEntry(testPrisma, user, e.id, false);
+      expect([await held(range), await held(today)]).toEqual([0, 0]);
     });
 
     // THE ONE PLACE A DUPLICATE WAS PLAUSIBLE. promoteProspect (prospects.ts STEP 4b) copies every

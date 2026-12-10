@@ -150,7 +150,7 @@ export function WonDetailsDialog({ open, stageName, submitting = false, onCancel
         <form onSubmit={handleSubmit} noValidate className="grid gap-4">
           <DialogHeader>
             <DialogTitle>Closing as {stageName}</DialogTitle>
-            <DialogDescription>Two quick questions about this building before it becomes an account.</DialogDescription>
+            <DialogDescription>Two quick questions before this lead becomes a building.</DialogDescription>
           </DialogHeader>
 
           <Choice

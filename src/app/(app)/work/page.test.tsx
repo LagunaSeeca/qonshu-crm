@@ -124,6 +124,18 @@ describe("My Work page", () => {
     expect(screen.getByRole("link", { name: "Today" })).toHaveAttribute("aria-current", "true");
   });
 
+  it("?range=custom shows its dates, keeps them on the audience-free links, and lights no preset", async () => {
+    render(await WorkPage({ searchParams: Promise.resolve({ range: "custom", from: "2001-01-01", to: "2001-01-31" }) }));
+    expect(screen.queryByText("Send the draft contract")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("From")).toHaveValue("2001-01-01");
+    expect(screen.getByLabelText("To")).toHaveValue("2001-01-31");
+    const presets = screen.getByRole("group", { name: "Time range" });
+    expect([...presets.querySelectorAll("a")].map((a) => a.textContent)).toEqual([
+      "All", "Today", "This week", "This month", "This year",
+    ]);
+    expect(presets.querySelector("[aria-current]")).toBeNull();
+  });
+
   it("an unknown ?range= falls back to all", async () => {
     render(await WorkPage({ searchParams: Promise.resolve({ range: "bogus" }) }));
     expect(screen.getAllByText("Meeting — Park Azure")).toHaveLength(1);

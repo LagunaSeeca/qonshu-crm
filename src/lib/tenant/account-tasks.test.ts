@@ -103,41 +103,33 @@ describe("account tasks", () => {
     expect(acts[0].occurredAt.getTime()).toBeLessThan(futureStart.getTime());
   });
 
-  it("un-ticking keeps the logged meeting, and re-ticking does not log a second one", async () => {
+  it("un-ticking removes exactly the AccountActivity ticking wrote, and re-ticking logs it once again", async () => {
     const { team, user, acc } = await setup();
     const t = await addAccountTask(testPrisma, user, acc.id, { title: "Kickoff", kind: "MEETING", dueDate: new Date() });
+    const manual = await testPrisma.accountActivity.create({
+      data: { companyId: team.companyId, accountId: acc.id, authorId: user.id, kind: "MEETING", body: "Kickoff" },
+    });
     await toggleAccountTask(testPrisma, user, t.id, true);
-    expect(await meetingCount(team.companyId, acc.id)).toBe(1);
+    expect(await meetingCount(team.companyId, acc.id)).toBe(2);
+    await toggleAccountTask(testPrisma, user, t.id, true);
+    expect(await meetingCount(team.companyId, acc.id)).toBe(2);
+
     await toggleAccountTask(testPrisma, user, t.id, false);
-    expect(await meetingCount(team.companyId, acc.id)).toBe(1);
+    const left = await testPrisma.accountActivity.findMany({ where: { accountId: acc.id, kind: "MEETING" } });
+    expect(left.map((a) => a.id)).toEqual([manual.id]);
+
     await toggleAccountTask(testPrisma, user, t.id, true);
-    expect(await meetingCount(team.companyId, acc.id)).toBe(1);
+    expect(await meetingCount(team.companyId, acc.id)).toBe(2);
   });
 
-  // The account-side mirror of the tasks.ts day-boundary test. Same defect: the existence check
-  // used to be unbounded, so a second meeting on a building with the planner's pre-filled default
-  // title was silently never logged and `meetingsDone` undercounted forever.
-  it("a second meeting with an IDENTICAL title on the same account, on a later day, logs its own AccountActivity", async () => {
+  // The account-side mirror of the tasks.ts test: de-dup is by source task, never by title.
+  it("two meetings with an IDENTICAL title on the same account and day each log their own AccountActivity", async () => {
     const { team, user, acc } = await setup();
-    const count = () => meetingCount(team.companyId, acc.id);
-
-    const first = await addAccountTask(testPrisma, user, acc.id, { title: "Meeting", kind: "MEETING", startAt: new Date(), dueDate: new Date() });
-    await toggleAccountTask(testPrisma, user, first.id, true);
-    expect(await count()).toBe(1);
-    // Backdated directly rather than with fake timers: toggleAccountTask stamps occurredAt = now.
-    await testPrisma.accountActivity.updateMany({
-      where: { companyId: team.companyId, accountId: acc.id, kind: "MEETING" },
-      data: { occurredAt: new Date("2026-11-04T10:00:00Z") },
-    });
-
-    const second = await addAccountTask(testPrisma, user, acc.id, { title: "Meeting", kind: "MEETING", startAt: new Date(), dueDate: new Date() });
-    await toggleAccountTask(testPrisma, user, second.id, true);
-    expect(await count()).toBe(2);
-
-    // Same-day un-tick / re-tick still does not duplicate.
-    await toggleAccountTask(testPrisma, user, second.id, false);
-    await toggleAccountTask(testPrisma, user, second.id, true);
-    expect(await count()).toBe(2);
+    for (let i = 0; i < 2; i++) {
+      const t = await addAccountTask(testPrisma, user, acc.id, { title: "Meeting", kind: "MEETING", startAt: new Date(), dueDate: new Date() });
+      await toggleAccountTask(testPrisma, user, t.id, true);
+    }
+    expect(await meetingCount(team.companyId, acc.id)).toBe(2);
   });
 
   it("ticking a non-MEETING account task logs nothing", async () => {

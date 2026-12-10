@@ -43,7 +43,7 @@ export default async function PartnerLinksPage() {
         title="Partner links"
         subtitle={
           isOwner
-            ? "Confirm which external complexes Qonshu may read, and link them to the accounts that work them"
+            ? "Confirm which external complexes Qonshu may read, and link them to their buildings"
             : "Confirm which external complexes your team may read"
         }
       />

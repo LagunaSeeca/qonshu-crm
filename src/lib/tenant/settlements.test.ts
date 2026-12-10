@@ -467,6 +467,51 @@ describe("settlements", () => {
     expect(s.rows.filter((r) => r.accountId !== switched.id).every((r) => !r.historical)).toBe(true);
   });
 
+  // THE TWO LEAKS. QONSHU is the collectionMode DEFAULT, so a building that answered "no online
+  // payments" used to count in every header total. Both figures below are nonzero on purpose: if
+  // either building leaks back in, the totals move.
+  it("header totals cover collecting buildings only: not a no-online-payments one, not a 'No longer collecting' row", async () => {
+    const { c, acc, team, adminUser, saUser, partnerName } = await setup("s-leak");
+    cardByPartner.set(partnerName, 1000);
+    await seedTransfer(c.id, acc.id, saUser.id, 250, inPeriod);
+    const offline = await makeAccount(c, team, adminUser.id, "Offline Tower", "s-leak-off");
+    await testPrisma.account.update({ where: { id: offline.id }, data: { takesOnlinePayments: false } });
+    cardByPartner.set("s-leak-off", 70);
+    await seedTransfer(c.id, offline.id, saUser.id, 30, inPeriod);
+    const self = await makeAccount(c, team, adminUser.id, "Self Tower", "s-leak-self", "SELF");
+    cardByPartner.set("s-leak-self", 400);
+    await seedTransfer(c.id, self.id, saUser.id, 10, inPeriod);
+    const quietSelf = await makeAccount(c, team, adminUser.id, "Quiet Self", "s-leak-quiet", "SELF");
+    cardByPartner.set("s-leak-quiet", 5);
+
+    const page = await listCompanySettlements(testPrisma, adminUser, undefined, { collectingOnly: true });
+    const all = await listCompanySettlements(testPrisma, adminUser);
+    // The rows stay listed and badged, with their transfer.
+    for (const id of [offline.id, self.id]) {
+      expect(page.rows.find((r) => r.accountId === id)?.historical).toBe(true);
+    }
+    expect(page.rows.find((r) => r.accountId === offline.id)?.transferred).toBe(30);
+    expect(page.rows.some((r) => r.accountId === quietSelf.id)).toBe(false);
+
+    const held = { collected: 1000, transferred: 250, remaining: 750, owed: 750 };
+    expect(page.totals).toMatchObject(held);
+    // The unfiltered read the dashboard and reports use: SAME totals, full self-collected base.
+    expect(all.totals).toMatchObject({ ...held, selfCollected: 405 });
+  });
+
+  it("a no-online-payments building whose Collected is unknown does not mark the totals partial", async () => {
+    const { c, team, adminUser, partnerName } = await setup("s-leak-partial");
+    cardByPartner.set(partnerName, 100);
+    const offline = await makeAccount(c, team, adminUser.id, "Offline Tower", "s-leak-partial-off");
+    await testPrisma.account.update({
+      where: { id: offline.id }, data: { takesOnlinePayments: false, externalPartnerKey: null },
+    });
+    const s = await listCompanySettlements(testPrisma, adminUser);
+    expect(s.rows.find((r) => r.accountId === offline.id)?.collected).toBeUndefined();
+    expect(s.totals.partial).toBe(false);
+    expect(s.totals.degradedAccountIds).toEqual([]);
+  });
+
   it("selfCollected sums only the SELF rows whose upstream actually answered", async () => {
     const { c, acc, team, adminUser, partnerName } = await setup("s-self-sum");
     cardByPartner.set(partnerName, 100);

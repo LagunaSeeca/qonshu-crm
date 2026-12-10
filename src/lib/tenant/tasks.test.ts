@@ -3,7 +3,7 @@ import { testPrisma, resetDb } from "@/test/db";
 import { makeTeam, makeUser, su } from "@/test/fixtures";
 import { seedTeamStages, listStages } from "./stages";
 import { createLead } from "./leads";
-import { addTask, toggleTask, updateTask, listTasks, isOverdue, startOfBakuDay } from "./tasks";
+import { addTask, toggleTask, updateTask, listTasks, isOverdue } from "./tasks";
 import type { SessionUser } from "@/lib/auth/guards";
 import { NotFoundError } from "@/lib/auth/guards";
 
@@ -88,62 +88,53 @@ describe("tasks", () => {
     expect(acts[0].occurredAt.getTime()).toBeLessThan(futureStart.getTime());
   });
 
-  it("un-ticking keeps the logged meeting, and re-ticking does not log a second one", async () => {
+  it("un-ticking removes exactly the Activity ticking wrote, and re-ticking logs it once again", async () => {
     const { c, user, l } = await lead();
     const t = await addTask(testPrisma, user, l.id, { title: "Kickoff", kind: "MEETING", dueDate: new Date() });
+    // Logged by hand, same title, same day: not the tick's row, so nothing below may touch it.
+    const manual = await testPrisma.activity.create({
+      data: { companyId: c.id, leadId: l.id, authorId: user.id, kind: "MEETING", body: "Kickoff" },
+    });
+    const meetings = () => testPrisma.activity.findMany({ where: { companyId: c.id, leadId: l.id, kind: "MEETING" } });
+
     await toggleTask(testPrisma, user, t.id, true);
-    const count = () => testPrisma.activity.count({ where: { companyId: c.id, leadId: l.id, kind: "MEETING" } });
-    expect(await count()).toBe(1);
-    // The meeting HAPPENED: un-ticking the to-do does not un-happen it.
+    expect((await meetings()).filter((a) => a.sourceTaskId === t.id)).toHaveLength(1);
+    expect(await meetings()).toHaveLength(2);
+    // A redundant tick of an already-done task is a no-op.
+    await toggleTask(testPrisma, user, t.id, true);
+    expect(await meetings()).toHaveLength(2);
+
     await toggleTask(testPrisma, user, t.id, false);
-    expect(await count()).toBe(1);
+    expect((await meetings()).map((a) => a.id)).toEqual([manual.id]);
+
     await toggleTask(testPrisma, user, t.id, true);
-    expect(await count()).toBe(1);
-    // A redundant tick of an already-done task is a no-op too.
-    await toggleTask(testPrisma, user, t.id, true);
-    expect(await count()).toBe(1);
+    expect(await meetings()).toHaveLength(2);
   });
 
-  // THE DEFECT THIS PINS: the un-tick/re-tick guard used to match
-  // (companyId, leadId, kind, body) with NO TIME BOUND, and the planner's dialogs pre-fill the SAME
-  // default title for every meeting on every lead -- so the second real meeting on a lead, months
-  // later, matched the first one's Activity and was silently never logged. meetingsDone undercounted
-  // from the second meeting on each lead onward. The guard is now bounded to the current Baku day.
-  //
-  // The first meeting's Activity is backdated directly rather than by moving the clock: toggleTask
-  // stamps `occurredAt: new Date()`, so pushing that row into last month is the same state the
-  // November/December scenario produces, without fake timers around a live database.
-  it("a second meeting with an IDENTICAL title on the same lead, on a later day, logs its own Activity", async () => {
+  it("un-ticking removes the logged meeting even if the task was re-typed after it was ticked", async () => {
+    const { l, user } = await lead();
+    const t = await addTask(testPrisma, user, l.id, { title: "Visit", kind: "MEETING" });
+    await toggleTask(testPrisma, user, t.id, true);
+    await updateTask(testPrisma, user, t.id, { kind: "CALL" });
+    await toggleTask(testPrisma, user, t.id, false);
+    expect(await testPrisma.activity.count({ where: { leadId: l.id, kind: "MEETING" } })).toBe(0);
+  });
+
+  // THE DEFECT THIS PINS: the de-dup used to match on the TITLE, and the planner's dialogs pre-fill the
+  // SAME default title for every meeting, so a second real meeting on a lead could be silently never
+  // logged. It is now keyed on the source task, so even two on one day are two meetings.
+  it("two meetings with an IDENTICAL title on the same lead and day each log their own Activity", async () => {
     const { c, user, l } = await lead();
     const count = () => testPrisma.activity.count({ where: { companyId: c.id, leadId: l.id, kind: "MEETING" } });
-
-    const first = await addTask(testPrisma, user, l.id, { title: "Follow-up meeting", kind: "MEETING", startAt: new Date(), dueDate: new Date() });
+    const mk = () => addTask(testPrisma, user, l.id, { title: "Follow-up meeting", kind: "MEETING", startAt: new Date(), dueDate: new Date() });
+    const [first, second] = [await mk(), await mk()];
     await toggleTask(testPrisma, user, first.id, true);
-    expect(await count()).toBe(1);
-    await testPrisma.activity.updateMany({
-      where: { companyId: c.id, leadId: l.id, kind: "MEETING" },
-      data: { occurredAt: new Date("2026-11-04T10:00:00Z") },
-    });
-
-    // Same lead, same default title, a different month. This used to write nothing at all.
-    const second = await addTask(testPrisma, user, l.id, { title: "Follow-up meeting", kind: "MEETING", startAt: new Date(), dueDate: new Date() });
     await toggleTask(testPrisma, user, second.id, true);
     expect(await count()).toBe(2);
-
-    // ...and the same-day idempotence the guard exists for is untouched: un-tick and re-tick the
-    // second task and there is still no third row.
+    // Un-ticking one leaves the other's record alone.
     await toggleTask(testPrisma, user, second.id, false);
-    await toggleTask(testPrisma, user, second.id, true);
-    expect(await count()).toBe(2);
-  });
-
-  it("startOfBakuDay is Baku midnight, including while UTC is still on the previous day", async () => {
-    // 22:00Z on 1 Dec is already 02:00 on 2 Dec in Baku, so the day began at 2 Dec 00:00 Baku =
-    // 1 Dec 20:00Z. A UTC-day boundary would have answered 1 Dec 00:00Z here.
-    expect(startOfBakuDay(new Date("2026-12-01T22:00:00Z")).toISOString()).toBe("2026-12-01T20:00:00.000Z");
-    // And just after a Baku midnight it is that same instant, not the one before it.
-    expect(startOfBakuDay(new Date("2026-12-01T20:00:01Z")).toISOString()).toBe("2026-12-01T20:00:00.000Z");
-    expect(startOfBakuDay(new Date("2026-12-01T19:59:59Z")).toISOString()).toBe("2026-11-30T20:00:00.000Z");
+    const left = await testPrisma.activity.findMany({ where: { leadId: l.id, kind: "MEETING" } });
+    expect(left.map((a) => a.sourceTaskId)).toEqual([first.id]);
   });
 
   it("ticking a non-MEETING task logs nothing", async () => {

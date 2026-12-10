@@ -346,15 +346,15 @@ export function moveResultToast(
   reason?: string,
 ): { variant: "success" | "warning"; message: string } | null {
   if (targetStage?.type !== "WON") return null;
-  if (autoConverted) return { variant: "success", message: "Lead marked Won — account created." };
+  if (autoConverted) return { variant: "success", message: "Lead marked Won — building created." };
   // `building_claimed`: the building is already held by someone else, so retrying as-is will fail
   // too — point at fixing the building name first. Anything else is a generic failure.
   return {
     variant: "warning",
     message:
       reason === "building_claimed"
-        ? 'Lead marked Won, but no account was created: another salesperson already has this building. Fix the building name, then use "Convert to Account".'
-        : 'Lead marked Won, but the account could not be created automatically. Use "Convert to Account" to retry.',
+        ? 'Lead marked Won, but no building was created: another salesperson already has it. Fix the building name, then use "Convert to building".'
+        : 'Lead marked Won, but the building could not be created automatically. Use "Convert to building" to retry.',
   };
 }
 

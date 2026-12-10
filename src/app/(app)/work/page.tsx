@@ -30,7 +30,7 @@ import { parseFilters } from "./buildings/filters";
 import { PlanBuildings } from "./buildings/PlanBuildings";
 import { WorkTabs } from "./buildings/WorkTabs";
 import { RangeEmpty, RangeFilter, WhoToggle, countLabel } from "./RangeFilter";
-import { filterMeetings, filterOpenWork, parseRange, parseWho } from "./range";
+import { filterMeetings, filterOpenWork, parseCustomDates, parseRange, parseWho } from "./range";
 import { areaOptions, dueSoonRows, isRowOverdue, overdueCount } from "./buildings/types";
 
 // `"LEAD" | "ACCOUNT"` ON PURPOSE, not WorkTaskParentType: a "NONE" row has no parent and no
@@ -103,15 +103,16 @@ export default async function WorkPage({
   const plannedAll = who === "team" ? [] : planned;
   const plannedIds = new Set(plannedAll.map((p) => `${p.parentType}-${p.id}`));
   const range = parseRange(sp);
+  const custom = parseCustomDates(sp);
   const allUntimed = tasks.filter((t) => !plannedIds.has(`${t.parentType}-${t.id}`));
   const assigneeByKey = new Map(tasks.map((t) => [`${t.parentType}-${t.id}`, t.assigneeName]));
   // Overdue rows survive every range (see filterOpenWork); meetings are plain history.
-  const untimedTasks = filterOpenWork(allUntimed, range, nowIso);
-  const shownPlanned = filterOpenWork(plannedAll, range, nowIso).map((p) => ({
+  const untimedTasks = filterOpenWork(allUntimed, range, nowIso, custom);
+  const shownPlanned = filterOpenWork(plannedAll, range, nowIso, custom).map((p) => ({
     ...p,
     assigneeName: assigneeByKey.get(`${p.parentType}-${p.id}`),
   }));
-  const shownMeetings = filterMeetings(meetings, range, nowIso);
+  const shownMeetings = filterMeetings(meetings, range, nowIso, custom);
   const leadOptions = leads.map((l) => ({ id: l.id, title: l.title }));
   const accountOptions = accounts.map((a) => ({ id: a.id, name: a.name }));
   const buildingRows = service.map((r) => toClientRow(r, byProspect.get(r.id) ?? []));
@@ -169,8 +170,8 @@ export default async function WorkPage({
       ) : (
       <>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <RangeFilter range={range} who={who} />
-        {isAdminUser && <WhoToggle who={who} range={range} />}
+        <RangeFilter range={range} who={who} custom={custom} />
+        {isAdminUser && <WhoToggle who={who} range={range} custom={custom} />}
       </div>
 
       {/* Planned: my own time boxes, so it is not part of the team view. */}

@@ -79,7 +79,7 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
       return;
     }
     if (showManagerPicker && !accountManagerId) {
-      toast.error("Choose who manages this account");
+      toast.error("Choose who manages this building");
       return;
     }
     setLoading(true);
@@ -101,7 +101,7 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
       });
       if (r.ok) {
         const body = await r.json().catch(() => ({}));
-        toast.success(body?.partnerUser ? "Account created + partner login" : "Account created");
+        toast.success(body?.partnerUser ? "Building created with a partner login" : "Building created");
         reset();
         setOpen(false);
         router.refresh();
@@ -112,10 +112,10 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
         toast.error(body?.error === "building_claimed" && body?.message ? body.message : (body?.message ?? "That login email is already in use"));
       } else {
         const body = await r.json().catch(() => ({}));
-        toast.error(body?.error ?? "Failed to create account");
+        toast.error(body?.error ?? "Failed to create building");
       }
     } catch {
-      toast.error("Failed to create account");
+      toast.error("Failed to create building");
     } finally {
       setLoading(false);
     }
@@ -123,10 +123,10 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button size="sm"><Plus className="h-4 w-4 mr-1.5" />New Account</Button>} />
+      <DialogTrigger render={<Button size="sm"><Plus className="h-4 w-4 mr-1.5" />New building</Button>} />
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Create account</DialogTitle>
+          <DialogTitle>Create building</DialogTitle>
         </DialogHeader>
         <form onSubmit={submit} id="account-create-form" className="space-y-4 pt-2">
           <div className="space-y-1.5">
@@ -165,7 +165,7 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
           <div className="space-y-1.5">
             <Label>Analytics partner link</Label>
             <p className="rounded-lg border border-input bg-muted/40 px-2.5 py-2 text-sm text-muted-foreground">
-              Not linked yet — the owner links the external partner after the account exists.
+              Not linked yet — the owner links the external partner after the building exists.
             </p>
           </div>
           <div className="space-y-1.5">
@@ -190,7 +190,7 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
           {showManagerPicker && (
             <div className="space-y-1.5">
               <Label htmlFor="ac-manager">
-                Account manager {isSuper && <span className="text-destructive">*</span>}
+                Building manager {isSuper && <span className="text-destructive">*</span>}
               </Label>
               <Select items={managerItems} value={accountManagerId} onValueChange={(v) => { if (v !== null) setAccountManagerId(v); }}>
                 <SelectTrigger id="ac-manager">
@@ -225,7 +225,7 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
                   <Label htmlFor="ac-partner-name">Name</Label>
                   <Input
                     id="ac-partner-name"
-                    placeholder="Defaults to account name"
+                    placeholder="Defaults to building name"
                     value={partnerName}
                     onChange={(e) => setPartnerName(e.target.value)}
                   />
@@ -264,7 +264,7 @@ export function AccountCreate({ owners = [], currentUserId, role, canGrantPartne
             Cancel
           </Button>
           <Button type="submit" form="account-create-form" disabled={loading || partnerLoginInvalid}>
-            {loading ? "Creating…" : "Create account"}
+            {loading ? "Creating…" : "Create building"}
           </Button>
         </DialogFooter>
       </DialogContent>

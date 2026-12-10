@@ -1,7 +1,6 @@
 import type { Account, PrismaClient, AccountTask, TaskKind } from "@prisma/client";
 import { assertCan, ForbiddenError, NotFoundError, type SessionUser } from "@/lib/auth/guards";
 import { getAccount, getWritableAccount } from "./accounts";
-import { startOfBakuDay } from "./tasks";
 
 // Who may be handed a task on this account: the people who can actually OPEN it. Mirrors
 // tasks.ts assertAssignable. The old check was "any user in the company", which under the teams
@@ -97,38 +96,31 @@ export async function toggleAccountTask(db: PrismaClient, user: SessionUser, tas
   if (!found || !(await getWritableAccount(db, user, found.accountId))) throw new NotFoundError("task not in scope");
 
   // The account-side mirror of tasks.ts toggleTask: ticking a planned MEETING done ALSO logs an
-  // AccountActivity, in the SAME transaction, because the dashboard's `meetingsDone` counts
-  // activity rows and not tasks. Un-ticking leaves the logged meeting alone (it happened), and the
-  // transition guard plus the existence check together mean a tick / un-tick / re-tick cycle never
-  // logs it twice. See the longer rationale on toggleTask.
-  if (!(done && found.kind === "MEETING")) {
-    return db.accountTask.update({ where: { id: taskId }, data: { done } });
+  // AccountActivity, in the SAME transaction, because the dashboard's `meetingsDone` counts activity
+  // rows and not tasks. The row is linked by `sourceTaskId`, so it is logged at most once and
+  // un-ticking removes exactly that row. See the longer rationale on toggleTask.
+  if (!done) {
+    return db.$transaction(async (tx) => {
+      const task = await tx.accountTask.update({ where: { id: taskId }, data: { done: false } });
+      await tx.accountActivity.deleteMany({ where: { sourceTaskId: taskId } });
+      return task;
+    });
   }
+  if (found.kind !== "MEETING") return db.accountTask.update({ where: { id: taskId }, data: { done: true } });
   return db.$transaction(async (tx) => {
     const flipped = await tx.accountTask.updateMany({ where: { id: taskId, done: false }, data: { done: true } });
     if (flipped.count === 1) {
-      // BOUNDED TO THE CURRENT BAKU DAY, exactly as in tasks.ts toggleTask -- see the long note
-      // there. Unbounded, this tuple matched forever, and since the planner pre-fills the same
-      // default title for every meeting the second real meeting on a building was silently never
-      // logged. The guard only has to make tick / un-tick / re-tick idempotent, which is a same-day
-      // action.
-      const already = await tx.accountActivity.findFirst({
-        where: {
-          companyId: found.companyId, accountId: found.accountId, kind: "MEETING", body: found.title,
-          occurredAt: { gte: startOfBakuDay() },
+      // THE COMPLETION MOMENT, not `startAt` -- the dashboard's period filter reads occurredAt, and a
+      // meeting ticked off today is work done today.
+      const occurredAt = new Date();
+      await tx.accountActivity.upsert({
+        where: { sourceTaskId: taskId },
+        create: {
+          companyId: found.companyId, accountId: found.accountId, authorId: user.id,
+          kind: "MEETING", body: found.title, occurredAt, sourceTaskId: taskId,
         },
-        select: { id: true },
+        update: { occurredAt },
       });
-      if (!already) {
-        await tx.accountActivity.create({
-          data: {
-            companyId: found.companyId, accountId: found.accountId, authorId: user.id,
-            // THE COMPLETION MOMENT, not `startAt` -- the dashboard's period filter reads
-            // occurredAt, and a meeting ticked off today is work done today.
-            kind: "MEETING", body: found.title, occurredAt: new Date(),
-          },
-        });
-      }
     }
     return tx.accountTask.findUniqueOrThrow({ where: { id: taskId } });
   });

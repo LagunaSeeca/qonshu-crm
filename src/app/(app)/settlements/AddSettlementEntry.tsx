@@ -100,7 +100,7 @@ export function AddSettlementEntry({ accounts }: { accounts: AccountOption[] }) 
             </Label>
             <Select items={accountItems} value={accountId} onValueChange={(v) => { if (v) setAccountId(v); }}>
               <SelectTrigger id="se-account">
-                <SelectValue placeholder="Select account" />
+                <SelectValue placeholder="Select a building" />
               </SelectTrigger>
               <SelectContent>
                 {accounts.map((a) => (

@@ -146,7 +146,7 @@ export function FieldSettings({ initialDefs, scopeQuery = "", switcher, isTempla
     <div className="max-w-3xl mx-auto space-y-6">
       <PageHeader
         title="Custom Fields"
-        subtitle={isTemplate ? "Default fields for newly created teams." : "Define fields shown on every account of this team."}
+        subtitle={isTemplate ? "Default fields for newly created teams." : "Define fields shown on every building of this team."}
         action={switcher}
       />
 

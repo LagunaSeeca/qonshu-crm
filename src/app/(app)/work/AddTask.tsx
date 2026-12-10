@@ -42,7 +42,7 @@ export function AddTask({
 
   const refs: ParentRef[] = [
     ...leads.map((l) => ({ key: `LEAD:${l.id}`, type: "LEAD" as const, id: l.id, label: `Lead — ${l.title}` })),
-    ...accounts.map((a) => ({ key: `ACCOUNT:${a.id}`, type: "ACCOUNT" as const, id: a.id, label: `Account — ${a.name}` })),
+    ...accounts.map((a) => ({ key: `ACCOUNT:${a.id}`, type: "ACCOUNT" as const, id: a.id, label: `Building — ${a.name}` })),
   ];
   const refItems = Object.fromEntries(refs.map((r) => [r.key, r.label]));
   const memberItems = Object.fromEntries(members.map((m) => [m.id, m.name ?? m.email]));
@@ -64,7 +64,7 @@ export function AddTask({
     e.preventDefault();
     const ref = refs.find((r) => r.key === attachTo);
     if (!ref) {
-      toast.error("Select a lead or account to attach the task to.");
+      toast.error("Select a lead or building to attach the task to.");
       return;
     }
     setSaving(true);
@@ -108,7 +108,7 @@ export function AddTask({
             </Label>
             <Select items={refItems} value={attachTo} onValueChange={(v) => { if (v) setAttachTo(v); }}>
               <SelectTrigger id="at-attach">
-                <SelectValue placeholder="Select a lead or account" />
+                <SelectValue placeholder="Select a lead or building" />
               </SelectTrigger>
               <SelectContent>
                 {refs.map((r) => (
