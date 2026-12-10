@@ -284,10 +284,12 @@ describe("team isolation", () => {
           const afterUpdate = await testPrisma.lead.findUniqueOrThrow({ where: { id: lead.id } });
           expect(afterUpdate.title, `title after update ${tag}`).toBe(visible ? "HACKED" : lead.title);
 
+          // Deleting is for admins only: a visible lead is Forbidden to a non-admin (even its owner).
+          const admin = actor.role === "COMPANY_ADMIN" || actor.role === "SUPER_ADMIN";
           expect(await outcome(() => deleteLead(testPrisma, actor, lead.id)), `delete ${tag}`)
-            .toBe(visible ? "ok" : "NotFound");
+            .toBe(!visible ? "NotFound" : admin ? "ok" : "Forbidden");
           const stillThere = await testPrisma.lead.findUnique({ where: { id: lead.id } });
-          expect(stillThere !== null, `row survives ${tag}`).toBe(!visible);
+          expect(stillThere !== null, `row survives ${tag}`).toBe(!(visible && admin));
         }
       });
 

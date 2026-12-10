@@ -774,12 +774,11 @@ async function clearUnseeableAssignees(tx: Tx, lead: Lead, toTeamId: string, toO
 export async function deleteLead(db: PrismaClient, user: SessionUser, id: string): Promise<void> {
   const found = await getLead(db, user, id);
   if (!found) throw new NotFoundError("lead not in scope");
-  // AN ASSIGNEE WORKS THE LEAD; THEY DO NOT GET TO DESTROY IT. Being in the write scope used to mean
-  // being its owner or an admin, so the scope alone was enough. Deleting also removes everybody
-  // else's access, which is the same decision as managing who is on the lead, so it has the same
-  // gate.
-  if (!canManageLeadAssignees(user, found)) {
-    throw new ForbiddenError("only the owner of a lead or a team admin may delete it");
+  // ADMINS ONLY (owner decision): a team admin (COMPANY_ADMIN, within their write scope) or a
+  // SUPER_ADMIN. Neither the owner nor an assignee may delete a lead; deleting destroys its whole
+  // history and everybody else's access to it.
+  if (!isAdmin(user)) {
+    throw new ForbiddenError("only a team admin or super admin may delete a lead");
   }
   // found.companyId, not user.companyId: the row is the authority on which tenant's upload
   // directory holds its files, and a SUPER_ADMIN has no companyId at all.

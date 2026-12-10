@@ -87,6 +87,13 @@ describe("several people on one lead", () => {
     expect(await rows(w.lead)).toBe(2);
   });
 
+  it("only a team admin or super admin may delete a lead; its owner may not", async () => {
+    await expect(deleteLead(testPrisma, su(w.owner), w.lead.id)).rejects.toBeInstanceOf(ForbiddenError);
+    expect(await testPrisma.lead.findUnique({ where: { id: w.lead.id } })).not.toBeNull();
+    await deleteLead(testPrisma, su(w.adminA), w.lead.id);
+    expect(await testPrisma.lead.findUnique({ where: { id: w.lead.id } })).toBeNull();
+  });
+
   it("only active people on the lead's team can be assigned", async () => {
     await testPrisma.user.update({ where: { id: w.idle.id }, data: { status: "INACTIVE" } });
     const support = await makeUser("SUPPORT", w.teamA);

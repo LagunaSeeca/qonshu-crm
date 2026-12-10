@@ -13,6 +13,7 @@ import {
   Paperclip,
   Upload,
   AlertCircle,
+  Trash2,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -510,6 +511,25 @@ export function LeadDetail({ lead, meeting = {}, stages, activities, tasks, atta
   const stageItems = Object.fromEntries(stages.map((s) => [s.id, stageName(t, s.name)]));
   const currentStage = stages.find((s) => s.id === stageId);
 
+  const [deleting, setDeleting] = useState(false);
+  async function handleDelete() {
+    if (!confirm(t("Delete this lead? Its activities, tasks and files will be removed. This cannot be undone."))) return;
+    setDeleting(true);
+    try {
+      const res = await fetch("/api/leads/" + lead.id, { method: "DELETE" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        toast.error(body.message ?? body.error ?? t("Could not delete the lead"));
+        return;
+      }
+      toast.success(t("Lead deleted"));
+      router.push("/crm");
+      router.refresh();
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   async function handleConvert() {
     setConverting(true);
     try {
@@ -547,11 +567,19 @@ export function LeadDetail({ lead, meeting = {}, stages, activities, tasks, atta
             )
           }
           action={
-            currentStage?.type === "WON" && (
-              <Button size="sm" onClick={handleConvert} disabled={converting}>
-                {converting ? t("Converting…") : t("Convert to building")}
-              </Button>
-            )
+            <div className="flex items-center gap-2">
+              {currentStage?.type === "WON" && (
+                <Button size="sm" onClick={handleConvert} disabled={converting}>
+                  {converting ? t("Converting…") : t("Convert to building")}
+                </Button>
+              )}
+              {isAdmin && (
+                <Button size="sm" variant="destructive" onClick={handleDelete} disabled={deleting}>
+                  <Trash2 className="size-3.5" />
+                  {deleting ? t("Deleting…") : t("Delete lead")}
+                </Button>
+              )}
+            </div>
           }
         />
       </div>
