@@ -1,20 +1,20 @@
 // Per-building usage figures for the Buildings list: app users, apartments, penetration. Server-only.
 import type { Account } from "@prisma/client";
-import { unstable_cache } from "next/cache";
 import { assertCan, type SessionUser } from "@/lib/auth/guards";
 import { bakuToday } from "@/lib/baku-time";
 import { fetchPartnerStats } from "@/lib/partner-api/client";
 import { resolvePartnerCredentials, type PartnerCredentials } from "@/lib/partner-api/credentials";
 import { penetrationPct } from "@/lib/penetration";
 import { inclusiveEndDate, resolvePeriod } from "@/lib/reports/period";
+import { prisma } from "@/db/client";
+import { liveApartments } from "./unit-counts";
 
 /** Null means "no figure" and renders as a dash. It is never replaced with 0. */
 export type BuildingUsage = { appUsers: number | null; apartments: number | null; penetration: number | null };
 
-const CACHE_SECONDS = 300;
-
 type Window = { dateFrom: string; dateTo: string };
 type ReadAppUsers = (creds: PartnerCredentials, window: Window) => Promise<number>;
+type ReadApartments = (account: Account) => Promise<number | null>;
 
 // THE NUMERATOR IS `logged_in_users` ("installed and logged in"), the ACTIVE half of the dashboard's
 // "App users (active/total)". Not `total_users`: the contract lets that exceed installs, so it counts
@@ -23,15 +23,10 @@ type ReadAppUsers = (creds: PartnerCredentials, window: Window) => Promise<numbe
 export const fetchAppUsers: ReadAppUsers = async (creds, window) =>
   (await fetchPartnerStats({ ...creds, ...window, page: 1, pageSize: 1 })).logged_in_users;
 
-// Same cache the OKR totals use (../okr/company-partner-totals.ts), and like there the value is a bare
-// number: the response also carries a payer's name, which must not be cached. Keyed on partner and
-// window only, never the key. A failure throws, so it is retried on the next view, not remembered.
-const readAppUsersCached: ReadAppUsers = (creds, window) =>
-  unstable_cache(
-    () => fetchAppUsers(creds, window),
-    ["building-app-users", creds.partner, window.dateFrom, window.dateTo],
-    { revalidate: CACHE_SECONDS },
-  )();
+// NO CACHE (owner decision): partner data changes constantly on the app side, so every view of the
+// Buildings list reads the partner API live. Apartments are read live too and written back to the
+// stored column, which stays only as the fallback when the live read fails.
+const readApartmentsLive: ReadApartments = (account) => liveApartments(prisma, account);
 
 /**
  * `accounts` MUST come from a scope-aware reader (listAccounts): this adds figures to rows the caller
@@ -39,12 +34,13 @@ const readAppUsersCached: ReadAppUsers = (creds, window) =>
  *
  * Never rejects because of the upstream: a building whose fetch fails just has no app-user figure.
  * It can still take as long as the slowest partner request (10s at most), so the page streams it.
- * `read` exists for tests, because unstable_cache throws outside a Next request.
+ * `read` / `readApartments` exist for tests.
  */
 export async function getBuildingUsage(
   user: SessionUser,
   accounts: Account[],
-  read: ReadAppUsers = readAppUsersCached,
+  read: ReadAppUsers = fetchAppUsers,
+  readApartments: ReadApartments = readApartmentsLive,
 ): Promise<Record<string, BuildingUsage>> {
   assertCan(user, "view_usage_analytics");
   // The dashboard's default window. logged_in_users does not depend on it, but the API requires one.
@@ -54,14 +50,14 @@ export async function getBuildingUsage(
   const entries = await Promise.all(
     accounts.map(async (a): Promise<[string, BuildingUsage]> => {
       let appUsers: number | null = null;
-      try {
-        // The consent gate runs BEFORE the cache, so a revoked link stops showing a cached figure.
-        const creds = resolvePartnerCredentials(a);
-        if (creds) appUsers = await read(creds, window);
-      } catch {
-        // Upstream or credential failure: no figure. The cause is deliberately not logged.
-      }
-      const apartments = storedApartments(a);
+      const creds = (() => { try { return resolvePartnerCredentials(a); } catch { return null; } })();
+      const [users, live] = await Promise.all([
+        creds ? read(creds, window).catch(() => null) : Promise.resolve(null),
+        creds ? readApartments(a).catch(() => null) : Promise.resolve(null),
+      ]);
+      appUsers = users;
+      // Live figure first; the stored one only when the live read failed.
+      const apartments = live ?? storedApartments(a);
       return [a.id, { appUsers, apartments, penetration: penetrationPct(appUsers, apartments) }];
     }),
   );

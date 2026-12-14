@@ -60,7 +60,8 @@ export default async function WorkPage({
   const teams = await loadTeams(user);
   const [{ tasks: myTasks, meetings }, planned, leads, accounts, assignable, prospectGroups, plans] = await Promise.all([
     getMyWork(prisma, user),
-    getMyPlanned(prisma, user),
+    // Team mode: the admin reads the whole visible book's time boxes, not just their own.
+    getMyPlanned(prisma, user, who),
     listLeads(prisma, user),
     listAccounts(prisma, user),
     loadOwnerOptions(user, teams),
@@ -99,10 +100,9 @@ export default async function WorkPage({
   // to do. Planned owns anything with a time box (it is the card that can show the box and close
   // it off); Tasks keeps everything else.
   //
-  // TEAM VIEW SHOWS NO PLANNED CARD: getMyPlanned is only ever MY time boxes, and the dashboard's
-  // open-tasks tile counts every row of the team's open work. So under `who=team` nothing is
-  // de-duplicated away and the Tasks table holds exactly the rows the tile counted.
-  const plannedAll = who === "team" ? [] : planned;
+  // TEAM VIEW SHOWS THE TEAM'S PLANNED CARD: getMyPlanned(who) returns the scope's time boxes, each
+  // labelled with its owner/assignee below, so an admin sees whose plan is whose.
+  const plannedAll = planned;
   const plannedIds = new Set(plannedAll.map((p) => `${p.parentType}-${p.id}`));
   const range = parseRange(sp);
   const custom = parseCustomDates(sp);
@@ -165,6 +165,7 @@ export default async function WorkPage({
       {view === "buildings" ? (
         <BuildingsTab
           rows={buildingRows}
+          showOwner={isAdminUser}
           plans={plans.map((p) => ({ id: p.id, name: p.name }))}
           nowIso={nowIso}
           initialFilters={parseFilters(sp)}
@@ -176,8 +177,8 @@ export default async function WorkPage({
         {isAdminUser && <WhoToggle who={who} range={range} custom={custom} />}
       </div>
 
-      {/* Planned: my own time boxes, so it is not part of the team view. */}
-      {who === "me" && (
+      {/* Planned: my time boxes, or under who=team every time box in the admin's scope. */}
+      {(
         <PlannedCard
           items={shownPlanned}
           range={range}

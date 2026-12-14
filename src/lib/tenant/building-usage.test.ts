@@ -6,16 +6,7 @@ import { PartnerApiUnavailableError } from "@/lib/partner-api/errors";
 import { ForbiddenError } from "@/lib/auth/guards";
 import { resolvePeriod } from "@/lib/reports/period";
 
-vi.mock("@/lib/partner-api/client", () => ({ fetchPartnerStats: vi.fn() }));
-// A Map stands in for Next's data cache so the test can look at exactly what gets stored.
-const cache = new Map<string, unknown>();
-vi.mock("next/cache", () => ({
-  unstable_cache: (fn: () => Promise<unknown>, key: string[]) => async () => {
-    const k = key.join("|");
-    if (!cache.has(k)) cache.set(k, await fn());
-    return cache.get(k);
-  },
-}));
+vi.mock("@/lib/partner-api/client", () => ({ fetchPartnerStats: vi.fn(), fetchPartnerObjects: vi.fn() }));
 
 import { fetchPartnerStats } from "@/lib/partner-api/client";
 import { getBuildingUsage } from "./building-usage";
@@ -28,7 +19,6 @@ describe("getBuildingUsage", () => {
 
   beforeEach(async () => {
     await resetDb();
-    cache.clear();
     vi.stubEnv("PARTNER_API_KEY", "sk_usage");
     vi.mocked(fetchPartnerStats).mockReset();
     t = await makeTeamWithUsers();
@@ -76,17 +66,16 @@ describe("getBuildingUsage", () => {
     expect(vi.mocked(fetchPartnerStats).mock.calls.map((c) => c[0].partner)).toEqual(["D"]);
   });
 
-  it("caches the bare number (no payer), and the consent gate still applies to a cached figure", async () => {
+  it("reads the partner API live on every view (no cache), and the consent gate still applies", async () => {
     const a = await building("A", t.member.id, confirmedPartnerLink("A"));
     vi.mocked(fetchPartnerStats).mockResolvedValue(
       makePartnerStats({ total_users: 9, logged_in_users: 5, payments: [makePartnerPayment({ user_name: "Aysel Mammadova" })] }));
     const read = async () => (await getBuildingUsage(t.suMember, await listAccounts(testPrisma, t.suMember)))[a.id].appUsers;
 
     expect(await read()).toBe(5);
-    expect(await read()).toBe(5);
-    expect(fetchPartnerStats).toHaveBeenCalledTimes(1);
-    expect([...cache.values()]).toEqual([5]);
-    expect([...cache.keys()].join()).not.toContain("sk_usage");
+    vi.mocked(fetchPartnerStats).mockResolvedValue(makePartnerStats({ total_users: 9, logged_in_users: 7 }));
+    expect(await read()).toBe(7);
+    expect(fetchPartnerStats).toHaveBeenCalledTimes(2);
 
     await testPrisma.account.update({ where: { id: a.id }, data: { partnerLinkConfirmedAt: null } });
     expect(await read()).toBeNull();

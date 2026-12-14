@@ -101,6 +101,8 @@ async function requestJson(
       res = await fetch(url, {
         method: "GET",
         headers: { "X-API-Key": apiKey, Accept: "application/json" },
+        // Always live: partner data changes constantly upstream; never serve a cached response.
+        cache: "no-store",
         signal: controller.signal,
       });
     } catch (cause) {

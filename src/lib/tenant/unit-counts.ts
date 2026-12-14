@@ -46,6 +46,30 @@ function failureReason(e: unknown): UnitCountFailure {
   return "error";
 }
 
+/**
+ * LIVE apartment count for one building, read from the partner API right now and written back to
+ * the stored column. Null when unlinked or on any failure (the stored count is then left as it was).
+ * Never throws. Used by the Buildings list so every view shows the partner's current figure.
+ */
+export async function liveApartments(db: PrismaClient, account: Account): Promise<number | null> {
+  try {
+    const creds = resolvePartnerCredentials(account);
+    if (!creds) return null;
+    const count = await countApartments(creds);
+    if (count === null) return null;
+    await db.$executeRaw`
+      UPDATE "Account"
+      SET "unitCount" = ${count}, "unitCountSyncedAt" = (now() AT TIME ZONE 'UTC')
+      WHERE "id" = ${account.id}
+        AND "externalPartnerKey" = ${creds.partner}
+        AND "partnerLinkConfirmedAt" IS NOT NULL`;
+    return count;
+  } catch (e) {
+    fail(account.id, failureReason(e));
+    return null;
+  }
+}
+
 // NEVER THROWS. A failure leaves the stored count exactly as it was.
 async function syncOne(db: PrismaClient, account: Account): Promise<Outcome> {
   try {

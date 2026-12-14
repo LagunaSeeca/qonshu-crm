@@ -357,13 +357,16 @@ export type PlannedItem = {
  * My open work that has a START TIME — the planner's rows, overdue ones included (there is no
  * lower bound on the date here; the card groups them itself).
  */
-export async function getMyPlanned(db: PrismaClient, user: SessionUser): Promise<PlannedItem[]> {
+export async function getMyPlanned(
+  db: PrismaClient, user: SessionUser, who: WorkAudience = "me",
+): Promise<PlannedItem[]> {
   // A row with no `startAt` is a plain to-do, not a planned block of time: it belongs in the Tasks
   // card, and showing it here would mean rendering a time range that does not exist. Everything
   // else -- scope, the two ownership arms, `done: false` -- is openWorkWhere's, not restated here:
   // this card IS getMyWork's rows restricted to `startAt != null`, and that is now true by
   // construction rather than by two copies of the rule agreeing.
-  const w = openWorkWhere(user, "me", { startAt: { not: null } });
+  // `who: "team"` is the admin's read: the scope alone (a MEMBER's scope is still only their own).
+  const w = openWorkWhere(user, who, { startAt: { not: null } });
 
   const [leadRows, acctRows, planRows] = await Promise.all([
     db.task.findMany({

@@ -110,7 +110,9 @@ export function BuildingsTab({
   plans,
   nowIso,
   initialFilters = DEFAULT_FILTERS,
+  showOwner = false,
 }: {
+  showOwner?: boolean;
   rows: ProspectRow[];
   plans: PlanOption[];
   nowIso: string;
@@ -156,7 +158,14 @@ export function BuildingsTab({
   ];
 
   const areaLabel = areaKey ? (rows.find((r) => r.areaKey === areaKey)?.area ?? filters.area) : "";
-  const shown = applyFilters(rows, filters, nowIso);
+  // Admin-only person filter. Local state: it narrows what the server already scoped to the team.
+  const [ownerFilter, setOwnerFilter] = React.useState("all");
+  const ownerItems: Opt[] = React.useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const r of rows) if (r.ownerId) seen.set(r.ownerId, r.ownerName ?? "—");
+    return [{ value: "all", label: t("All owners") }, ...[...seen].map(([value, label]) => ({ value, label }))];
+  }, [rows, t]);
+  const shown = applyFilters(rows, filters, nowIso).filter((r) => ownerFilter === "all" || r.ownerId === ownerFilter);
   const groups = groupRows(shown, filters.group, nowIso, t);
   const filtered =
     !!filters.area || !!filters.plan || filters.due !== "all" || filters.type !== "all" || filters.status !== "open" || !!filters.q.trim();
@@ -365,7 +374,7 @@ export function BuildingsTab({
               </h3>
               {isOpen && (
                 <div id={panelId}>
-                  <ProspectTable rows={g.rows} nowIso={nowIso} onOpen={setOpenId} onPromote={startPromote} />
+                  <ProspectTable rows={g.rows} nowIso={nowIso} onOpen={setOpenId} onPromote={startPromote} showOwner={showOwner} />
                 </div>
               )}
             </section>
@@ -380,6 +389,9 @@ export function BuildingsTab({
       {/* Filter bar. All client-side: toggling one never refetches. */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-end gap-3">
+          {showOwner && (
+            <FilterSelect id="f-owner" label={t("Owner")} value={ownerFilter} options={ownerItems} onChange={setOwnerFilter} />
+          )}
           <FilterSelect id="f-area" label={t("Area")} value={areaKey || "all"} options={areaItems} onChange={(v) => setFilter("area", v === "all" ? "" : v)} />
           <FilterSelect id="f-plan" label={PLAN_NOUN} value={filters.plan || "all"} options={planItems} onChange={(v) => setFilter("plan", v === "all" ? "" : v)} />
           <FilterSelect id="f-due" label={t("Due")} value={filters.due} options={translated(DUE_OPTIONS)} onChange={(v) => setFilter("due", v as Filters["due"])} />

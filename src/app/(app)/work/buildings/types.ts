@@ -87,6 +87,9 @@ export type ProspectRow = {
   dueDate?: string | null;
   planId?: string | null;
   planName?: string | null;
+  /** Whose planning row it is. Shown to admins, whose register spans their team. */
+  ownerId?: string;
+  ownerName?: string | null;
   lastAttempt: { channel: OutreachChannel; outcome: OutreachOutcome; occurredAt: string } | null;
   attemptCount: number;
   /** Non-null once the row has become a lead. Promoted rows are hidden unless `?promoted=1`. */

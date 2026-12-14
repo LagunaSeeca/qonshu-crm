@@ -185,4 +185,5 @@ export const work = {
   "Move to Contacted": "Əlaqə saxlanılıb mərhələsinə keçir",
   "Couldn't move this building to Contacted. Please try again.": "Binanı “Əlaqə saxlanılıb” mərhələsinə keçirmək mümkün olmadı. Yenidən cəhd edin.",
   "{name} will appear in the CRM at the Contacted stage. Contact name and phone are required.": "{name} CRM-də “Əlaqə saxlanılıb” mərhələsində görünəcək. Əlaqədar şəxsin adı və telefon nömrəsi tələb olunur.",
+  "All owners": "Bütün sahiblər",
 } as const;

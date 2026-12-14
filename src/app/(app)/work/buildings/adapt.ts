@@ -81,6 +81,8 @@ export function toClientRow(row: ServiceRowLike, attempts: AttemptLike[]): Prosp
     dueDate: row.dueDate ? toIso(row.dueDate) : null,
     planId: row.planId ?? null,
     planName: row.planName ?? null,
+    ownerId: row.ownerId,
+    ownerName: row.ownerName,
     lastAttempt: head ? { channel: head.channel, outcome: head.outcome, occurredAt: head.occurredAt } : null,
     attemptCount: row.attemptCount,
     promotedLeadId: row.promotedLeadId,

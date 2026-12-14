@@ -38,7 +38,6 @@
 // re-implemented here rather than extracted, so that file's behaviour is untouched.
 
 import type { Account, PrismaClient } from "@prisma/client";
-import { unstable_cache } from "next/cache";
 import { bakuToday } from "@/lib/baku-time";
 import { fetchPartnerStats } from "@/lib/partner-api/client";
 import { resolvePartnerCredentials, type PartnerCredentials } from "@/lib/partner-api/credentials";
@@ -68,7 +67,6 @@ export type PartnerTotals = {
   contributedAccounts: number;
 };
 
-const CACHE_SECONDS = 300;
 
 // WHY NOT `toISOString().slice(0, 10)` — A REAL BUG, NOT A STYLE NOTE.
 //
@@ -224,10 +222,6 @@ export function getCompanyPartnerTotals(
   companyId: string,
   window: { start: Date; end: Date },
 ): Promise<PartnerTotals> {
-  const cached = unstable_cache(
-    () => computeCompanyPartnerTotals(db, companyId, window),
-    ["okr-company-partner-totals", companyId, partnerWindowKey(window)],
-    { revalidate: CACHE_SECONDS },
-  );
-  return cached();
+  // NO CACHE (owner decision): partner data changes constantly, so OKR totals read it live.
+  return computeCompanyPartnerTotals(db, companyId, window);
 }

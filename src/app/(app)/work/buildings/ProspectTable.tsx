@@ -123,11 +123,14 @@ export function ProspectTable({
   nowIso,
   onOpen,
   onPromote,
+  showOwner = false,
 }: {
   rows: ProspectRow[];
   nowIso: string;
   onOpen(id: string): void;
   onPromote?(id: string): void;
+  /** Admins: whose row each one is. */
+  showOwner?: boolean;
 }) {
   const t = useT();
   return (
@@ -137,6 +140,7 @@ export function ProspectTable({
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
               <TableHead className="font-semibold text-foreground">{t("Building")}</TableHead>
+              {showOwner && <TableHead className="font-semibold text-foreground">{t("Owner")}</TableHead>}
               <TableHead className="font-semibold text-foreground">{t("Address")}</TableHead>
               <TableHead className="font-semibold text-foreground">{t("Contact")}</TableHead>
               <TableHead className="font-semibold text-foreground">{t("Phone")}</TableHead>
@@ -160,6 +164,7 @@ export function ProspectTable({
                     <PromotedMark row={row} />
                   </div>
                 </TableCell>
+                {showOwner && <TableCell className="whitespace-normal">{row.ownerName ?? "—"}</TableCell>}
                 <TableCell className="max-w-[14rem] whitespace-normal text-muted-foreground">
                   {row.address || "—"}
                 </TableCell>
@@ -199,6 +204,7 @@ export function ProspectTable({
           >
             <NameButton row={row} onOpen={onOpen} />
             <PromotedMark row={row} />
+            {showOwner && row.ownerName && <p className="text-xs text-muted-foreground">{row.ownerName}</p>}
             {row.address && <p className="text-muted-foreground">{row.address}</p>}
             {(row.contactName || row.phone || row.email) && (
               <p className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
