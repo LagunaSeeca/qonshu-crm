@@ -39,7 +39,7 @@ const PENETRATION_HELP: MessageKey =
   "App users divided by users. The two counts are read separately from the partner system, so this can be above 100%.";
 const APP_USERS_HELP: MessageKey = "Residents of this building who have the app installed and are logged in.";
 const USERS_HELP: MessageKey = "Everyone registered in the partner system for this building. For commercial complexes: employees and office owners.";
-const APARTMENTS_HELP: MessageKey = "Apartments the partner system lists for this building, or the number entered by hand when it lists none.";
+const APARTMENTS_HELP: MessageKey = "Apartments the partner system lists for this building (offices for commercial complexes), or the number entered by hand when it lists none.";
 
 // "—" is "no figure". A 0 is only ever a real zero.
 const figure = (t: Translator, n: number | null, suffix = "") => (n === null ? "—" : `${t.num(n)}${suffix}`);
@@ -121,7 +121,7 @@ function KpiCards({ rows }: { rows: AccountRow[] }) {
     <div className="grid grid-cols-2 gap-4 sm:grid-cols-5" data-testid="building-kpis">
       <KpiTile label={t("Partner Buildings")}>{t.num(k.buildings)}</KpiTile>
       <KpiTile label={t("App users")}>{k.loading ? pending : t.num(k.appUsers)}</KpiTile>
-      <KpiTile label={t("Users")}>{k.loading ? pending : t.num(k.users)}</KpiTile>
+      <KpiTile label={t("Residents")}>{k.loading ? pending : t.num(k.users)}</KpiTile>
       <KpiTile label={t("Apartments")}>{t.num(k.apartments)}</KpiTile>
       <KpiTile label={t("Penetration %")}>{k.loading ? pending : figure(t, k.penetration, "%")}</KpiTile>
     </div>
@@ -176,7 +176,7 @@ export function AccountTable({ rows }: { rows: AccountRow[] }) {
               {showUsage && (
                 <>
                   <UsageHead label="App users" help={APP_USERS_HELP} />
-                  <UsageHead label="Users" help={USERS_HELP} />
+                  <UsageHead label="Residents" help={USERS_HELP} />
                   <UsageHead label="Apartments" help={APARTMENTS_HELP} />
                   <UsageHead label="Penetration %" help={PENETRATION_HELP} />
                 </>

@@ -36,7 +36,10 @@ const TIME_BUDGET_MS = 40_000;
 async function countApartments(creds: { baseUrl: string | undefined; apiKey: string; partner: string }): Promise<number | null> {
   const { buildings } = await fetchPartnerObjects({ ...creds, timeoutMs: REQUEST_TIMEOUT_MS });
   if (buildings.length === 0) return null;
-  return buildings.reduce((sum, b) => sum + b.blocks.reduce((n, bl) => n + bl.apartments.length, 0), 0);
+  const apartments = buildings.reduce((sum, b) => sum + b.blocks.reduce((n, bl) => n + bl.apartments.length, 0), 0);
+  // A COMMERCIAL complex has offices instead of apartments (owner decision): count those.
+  if (apartments > 0) return apartments;
+  return buildings.reduce((sum, b) => sum + b.offices.length, 0);
 }
 
 function failureReason(e: unknown): UnitCountFailure {
