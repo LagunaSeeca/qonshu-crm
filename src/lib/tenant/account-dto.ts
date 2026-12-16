@@ -51,6 +51,7 @@ export function maskAccount(account: Account, user: SessionUser) {
     partnerLinkConfirmedAt: owner ? account.partnerLinkConfirmedAt : undefined,
     unitCount: usage ? account.unitCount : undefined,
     unitCountSyncedAt: usage ? account.unitCountSyncedAt : undefined,
+    manualApartmentCount: usage ? account.manualApartmentCount : undefined,
     monthlyServiceFee: money ? account.monthlyServiceFee : undefined,
     collectionMode: money ? account.collectionMode : undefined,
   };

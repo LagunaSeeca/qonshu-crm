@@ -487,6 +487,9 @@ model Account {
   // cleared or pointed at another complex, because the number belongs to the linked complex.
   unitCount               Int?
   unitCountSyncedAt       DateTime?
+  // Apartment count typed in by sales (or carried from the lead's Meeting Done figure). Used on the
+  // Partner Buildings list only when the partner API gives no apartment count of its own.
+  manualApartmentCount    Int?
   activities              AccountActivity[]
   tasks                   AccountTask[]
   asks                    AccountAsk[]

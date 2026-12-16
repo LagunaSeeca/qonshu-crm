@@ -50,6 +50,7 @@ Returns the property structure (buildings → blocks → units) for the partner'
 | Field | Type | Meaning |
 |---|---|---|
 | `total_users` | number | All app users of this partner. |
+| `residents_count` / `employees_count` | number | (Observed live, not in the original spec.) `total_users = residents_count + employees_count`. A COMMERCIAL complex has employees; the CRM shows `total_users` as "Users". |
 | `active_users` | number | Users currently active in your system. |
 | `engaged_users` | number | Users who made **at least one payment** in the date range. |
 | `total_debt` | number | Total money owed by this partner's users right now (AZN). |

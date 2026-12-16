@@ -71,7 +71,7 @@ export default async function CrmListPage({ searchParams }: { searchParams: Prom
     priority: l.priority,
     ownerName: l.ownerName,
     assignees: l.assignees,
-    teamName: l.teamName,
+    canDelete: l.canDelete,
     // Passed through as-is: the key is ABSENT for a colleague's lead, and LeadTable renders that
     // as "—". Never coerced to "".
     lastNote: l.lastNote,

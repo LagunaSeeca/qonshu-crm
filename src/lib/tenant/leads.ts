@@ -111,7 +111,9 @@ function assertContactPresent(
 }
 
 export type CreateLeadInput = {
-  title: string;
+  // IGNORED: a lead is identified by its building name, so `title` is always set from
+  // `companyName`. Kept optional so older callers that still pass it compile.
+  title?: string;
   // OPTIONAL, where it used to be required: `Lead.contactName` is nullable now. A lead may be
   // opened from a drive-by ("that tower on Nizami, no idea who runs it") and only needs a contact
   // once it reaches a stage that demands one.
@@ -199,7 +201,7 @@ export async function createLeadInTx(tx: Tx, user: SessionUser, data: CreateLead
   const lead = await tx.lead.create({
     data: {
       companyId, teamId, buildingKey, ownerId,
-      title: data.title, contactName: blankToNull(data.contactName), stageId: data.stageId,
+      title: data.companyName.trim(), contactName: blankToNull(data.contactName), stageId: data.stageId,
       companyName: data.companyName,
       email: data.email, phone: blankToNull(data.phone), source: data.source,
       priority: data.priority ?? "MEDIUM",
@@ -286,6 +288,8 @@ export type LeadCard = {
   teamId: string; teamName: string;
   // Whether THIS actor may mutate THIS lead — leadInWriteScope, per row. Never an authorization.
   canEdit: boolean;
+  // May this viewer delete this lead (admin or owner)? A drawing hint; deleteLead re-checks.
+  canDelete: boolean;
   // Open tasks on THIS lead whose due date has passed (computed at read time, never stored).
   overdueTasks: number;
   // ISO due date of this lead's earliest open task; null when it has none. Lead tasks only --
@@ -426,8 +430,9 @@ export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: 
     }
   }
   return leads.map((l) => ({
-    id: l.id, title: l.title, stageId: l.stageId, contactName: l.contactName, phone: l.phone,
+    id: l.id, title: l.companyName ?? l.title, stageId: l.stageId, contactName: l.contactName, phone: l.phone,
     priority: l.priority,
+    canDelete: canManageLeadAssignees(user, l),
     ownerName: l.owner?.name ?? l.owner?.email ?? "—",
     teamId: l.teamId,
     teamName: l.team?.name ?? "—",
@@ -535,7 +540,7 @@ export async function getLeadForView(
   const canEdit = leadInWriteScope(user, withAssigneeIds(lead));
   return {
     id: lead.id,
-    title: lead.title,
+    title: lead.companyName ?? lead.title,
     contactName: lead.contactName ?? null,
     companyName: lead.companyName ?? null,
     email: lead.email ?? null,
@@ -572,6 +577,7 @@ export async function getLeadForView(
 }
 
 export type UpdateLeadInput = Partial<{
+  // IGNORED: `title` follows `companyName` (the building name) when that changes.
   title: string;
   // NULLABLE now, like the column. Clearing it is allowed — except while the lead sits in a stage
   // with `requiresContact`, which updateLead refuses below.
@@ -632,7 +638,6 @@ export async function updateLead(
 
   return db.$transaction(async (tx) => {
     const update: Prisma.LeadUncheckedUpdateInput = {};
-    if (data.title !== undefined) update.title = data.title;
     // Normalized on the way in: a blank reaches the column as NULL (and only ever gets here for a
     // stage that does not demand contact details — the guard above already refused the rest).
     if (data.contactName !== undefined) update.contactName = blankToNull(data.contactName);
@@ -641,7 +646,7 @@ export async function updateLead(
     if (data.source !== undefined) update.source = data.source;
     if (data.priority !== undefined) update.priority = data.priority;
     if (data.expectedCloseDate !== undefined) update.expectedCloseDate = data.expectedCloseDate;
-    if (data.companyName !== undefined) update.companyName = data.companyName;
+    if (data.companyName !== undefined) { update.companyName = data.companyName; update.title = data.companyName.trim(); }
     Object.assign(update, detailsUpdate(found, data));
     await meetingNoteActivity(tx, found, user.id, data.meetingNote);
 

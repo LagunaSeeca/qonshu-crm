@@ -95,7 +95,6 @@ export default async function AccountDetailPage({ params }: { params: Promise<{ 
       account={{
         id: account.id,
         name: account.name,
-        status: account.status,
         website: account.website ?? null,
         industry: account.industry ?? null,
         accountManagerId: account.accountManagerId ?? null,
@@ -107,6 +106,8 @@ export default async function AccountDetailPage({ params }: { params: Promise<{ 
         // not the missing tab, that would have been the leak.
         monthlyServiceFee:
           canViewFinancials && account.monthlyServiceFee ? account.monthlyServiceFee.toFixed(2) : null,
+        // Same gate as the usage figures on the list: the hand-entered apartment count is one.
+        manualApartmentCount: can(user, "view_usage_analytics") ? account.manualApartmentCount : undefined,
         externalPartnerKey: account.partnerLinkConfirmedAt ? account.externalPartnerKey : null,
         partnerLinkPending:
           account.externalPartnerKey !== null && account.partnerLinkConfirmedAt === null,

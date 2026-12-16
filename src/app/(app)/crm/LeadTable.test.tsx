@@ -1,5 +1,7 @@
-import { describe, it, expect } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
 import { LeadTable } from "./LeadTable";
 
 describe("LeadTable", () => {
@@ -16,15 +18,32 @@ describe("LeadTable", () => {
     expect(screen.getByText("Jul 15")).toBeInTheDocument();
   });
 
-  it("shows the team and last note, and a dash when the note key is absent", () => {
+  it("shows the last note, a dash when the note key is absent, and no Team column", () => {
     const base = { contactName: "J", phone: null, stageName: "New", priority: "LOW", ownerName: "M1", teamName: "Sales A", lastActivityAt: null, nextDate: null };
     render(<LeadTable rows={[
       { ...base, id: "a", title: "Mine", lastNote: "called, call back Monday" },
       { ...base, id: "b", title: "Theirs" },
     ]} />);
-    expect(screen.getAllByText("Sales A")).toHaveLength(2);
+    expect(screen.queryByText("Sales A")).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Team" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("columnheader", { name: "Title" })).not.toBeInTheDocument();
     expect(screen.getByText("called, call back Monday")).toBeInTheDocument();
-    // Next-date dash x2 + one absent-note dash: the absent note is not an empty string.
     expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("offers Delete only on rows the viewer may delete, and confirms first", async () => {
+    const base = { contactName: "J", phone: null, stageName: "New", priority: "LOW", ownerName: "M1", lastActivityAt: null, nextDate: null };
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    vi.stubGlobal("fetch", fetchMock);
+    const confirmMock = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal("confirm", confirmMock);
+    render(<LeadTable rows={[{ ...base, id: "a", title: "Mine", canDelete: true }, { ...base, id: "b", title: "Theirs" }]} />);
+    const buttons = screen.getAllByRole("button", { name: "Delete lead" });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(buttons[0]);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/leads/a", { method: "DELETE" }));
+    vi.unstubAllGlobals();
   });
 });

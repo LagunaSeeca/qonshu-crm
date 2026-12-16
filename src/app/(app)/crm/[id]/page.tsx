@@ -72,7 +72,7 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
     <LeadDetail
       lead={{
         id: lead.id,
-        title: lead.title,
+        title: lead.companyName ?? lead.title,
         contactName: lead.contactName,
         email: lead.email ?? null,
         phone: lead.phone ?? null,

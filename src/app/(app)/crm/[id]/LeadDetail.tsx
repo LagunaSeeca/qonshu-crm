@@ -108,8 +108,6 @@ type Props = {
 };
 
 const ACTIVITY_KINDS = ["NOTE", "CALL", "MEETING", "EMAIL"] as const;
-const PRIORITIES = ["LOW", "MEDIUM", "HIGH"] as const;
-const PRIORITY_KEYS = { LOW: "Low", MEDIUM: "Medium", HIGH: "High" } as const satisfies Record<string, MessageKey>;
 const ACTIVITY_KIND_KEYS = { NOTE: "Note", CALL: "Call", MEETING: "Meeting", EMAIL: "Email" } as const satisfies Record<string, MessageKey>;
 
 function activityIcon(kind: string) {
@@ -119,18 +117,6 @@ function activityIcon(kind: string) {
     case "EMAIL": return <Mail className="size-3.5 text-amber-600 dark:text-amber-400" />;
     case "STAGE_CHANGE": return <ArrowRightLeft className="size-3.5 text-slate-500" />;
     default: return <MessageSquare className="size-3.5 text-slate-500" />;
-  }
-}
-
-function PriorityBadge({ priority }: { priority: string }) {
-  const t = useT();
-  switch (priority) {
-    case "HIGH":
-      return <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 font-medium">{t.dyn("HIGH")}</Badge>;
-    case "LOW":
-      return <Badge variant="outline" className="text-slate-600 border-slate-300 bg-slate-50 dark:text-slate-400 dark:border-slate-600 dark:bg-slate-900 font-medium">{t.dyn("LOW")}</Badge>;
-    default:
-      return <Badge variant="outline" className="text-sky-700 border-sky-300 bg-sky-50 dark:text-sky-400 dark:border-sky-700 dark:bg-sky-950 font-medium">{t.dyn("MEDIUM")}</Badge>;
   }
 }
 
@@ -168,16 +154,13 @@ export function moveResultToast(
 export function LeadDetail({ lead, meeting = {}, stages, activities, tasks, attachments, members, owners = [], assignees = [], assigneeCandidates, teams = [], isAdmin = false, canDelete = false, groupOwners = false }: Props) {
   const t = useT();
   const router = useRouter();
-  const PRIORITY_LABELS: Record<string, string> = Object.fromEntries(Object.entries(PRIORITY_KEYS).map(([k, v]) => [k, t(v)]));
   const ACTIVITY_KIND_LABELS: Record<string, string> = Object.fromEntries(Object.entries(ACTIVITY_KIND_KEYS).map(([k, v]) => [k, t(v)]));
 
   // Lead fields
-  const [title, setTitle] = useState(lead.title);
   const [contactName, setContactName] = useState(lead.contactName ?? "");
   const [email, setEmail] = useState(lead.email ?? "");
   const [phone, setPhone] = useState(lead.phone ?? "");
   const [companyName, setCompanyName] = useState(lead.companyName ?? "");
-  const [priority, setPriority] = useState(lead.priority);
   const [stageId, setStageId] = useState(lead.stageId);
   const [ownerId, setOwnerId] = useState(lead.ownerId ?? "");
   // The one owner option with no team of its own is the super admin naming THEMSELVES. A lead
@@ -195,7 +178,7 @@ export function LeadDetail({ lead, meeting = {}, stages, activities, tasks, atta
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        title, contactName, email: email || null, phone: phone || null, companyName, priority,
+        contactName, email: email || null, phone: phone || null, companyName,
         ...(isAdmin && ownerId && ownerId !== lead.ownerId
           ? { ownerId, ...(needsTeamChoice && teamChoice ? { teamId: teamChoice } : {}) }
           : {}),
@@ -597,11 +580,6 @@ export function LeadDetail({ lead, meeting = {}, stages, activities, tasks, atta
           <CardContent className="pt-4">
             <form onSubmit={handleSave} className="space-y-4">
               <div className="space-y-1.5">
-                <Label htmlFor="title">{t("Title")} <span className="text-destructive">*</span></Label>
-                <Input id="title" value={title} onChange={(e) => setTitle(e.target.value)} required />
-              </div>
-
-              <div className="space-y-1.5">
                 <Label htmlFor="contactName">{t("Contact Name")} <span className="text-destructive">*</span></Label>
                 {/* NOT required here: a contact name is optional until the lead enters a stage
                     flagged `requiresContact`, where the server enforces it and the move dialog
@@ -658,20 +636,6 @@ export function LeadDetail({ lead, meeting = {}, stages, activities, tasks, atta
               )}
 
               <div className="space-y-1.5">
-                <Label>{t("Priority")}</Label>
-                <Select items={PRIORITY_LABELS} value={priority} onValueChange={(val) => { if (val) setPriority(val); }}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {PRIORITIES.map((p) => (
-                      <SelectItem key={p} value={p}>{PRIORITY_LABELS[p]}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
                 <Label>{t("Stage")}</Label>
                 <Select items={stageItems} value={stageId} onValueChange={(val) => { if (val) handleMove(val); }}>
                   <SelectTrigger className="w-full">
@@ -694,8 +658,7 @@ export function LeadDetail({ lead, meeting = {}, stages, activities, tasks, atta
 
               <Separator />
 
-              <div className="flex items-center justify-between gap-3">
-                <PriorityBadge priority={priority} />
+              <div className="flex items-center justify-end gap-3">
                 <Button type="submit" disabled={saving} size="sm">
                   {saving ? t("Saving…") : t("Save changes")}
                 </Button>

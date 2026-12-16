@@ -16,7 +16,6 @@ import {
 } from "@/components/ui/dialog";
 import { OwnerSelectItems } from "@/components/OwnerSelectItems";
 import { useT } from "@/lib/i18n/client";
-import type { MessageKey } from "@/lib/i18n/core";
 import { serverText, stageName } from "@/lib/i18n/server-text";
 import {
   Select,
@@ -30,7 +29,6 @@ type Stage = { id: string; name: string };
 type Owner = { id: string; name: string; teamId: string | null; teamName: string | null };
 type Team = { id: string; name: string };
 
-const PRIORITY_KEYS: Record<string, MessageKey> = { LOW: "Low", MEDIUM: "Medium", HIGH: "High" };
 
 type Props = {
   /** The pipeline to pick a stage from (the viewer's own team). Ignored for the owner, who uses `stagesByTeam`. */
@@ -49,7 +47,6 @@ type Props = {
 
 export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], colleagues = [], currentUserId, role }: Props) {
   const t = useT();
-  const PRIORITY_LABELS: Record<string, string> = Object.fromEntries(Object.entries(PRIORITY_KEYS).map(([k, v]) => [k, t(v)]));
   const router = useRouter();
   const isSuper = role === "SUPER_ADMIN";
   // A member always owns what they create — no picker at all (the server ignores a supplied owner).
@@ -58,7 +55,6 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], coll
   // visibility a member's own new lead would vanish from their view. The owner has no default.
   const defaultOwner = isSuper ? "" : currentUserId;
   const [open, setOpen] = useState(false);
-  const [title, setTitle] = useState("");
   const [buildingName, setBuildingName] = useState("");
   const [contactName, setContactName] = useState("");
   const [phone, setPhone] = useState("");
@@ -66,7 +62,6 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], coll
   const [ownerId, setOwnerId] = useState(defaultOwner);
   const [teamChoice, setTeamChoice] = useState("");
   const [assigneeChoice, setAssigneeChoice] = useState<string[]>([]);
-  const [priority, setPriority] = useState("MEDIUM");
   const [loading, setLoading] = useState(false);
 
   // The only option with no team of its own is the super admin naming THEMSELVES, and a lead
@@ -91,7 +86,6 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], coll
   const stageItems = Object.fromEntries(stageList.map((s) => [s.id, stageName(t, s.name)]));
 
   function reset() {
-    setTitle("");
     setBuildingName("");
     setContactName("");
     setPhone("");
@@ -99,7 +93,6 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], coll
     setOwnerId(defaultOwner);
     setTeamChoice("");
     setAssigneeChoice([]);
-    setPriority("MEDIUM");
   }
 
   const needsOwner = showOwnerPicker && !ownerId;
@@ -121,7 +114,6 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], coll
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          title,
           // The building name is the building's identity (what a lead claims, and what the partner
           // match runs on), which is why it is posted as `companyName`.
           companyName: buildingName,
@@ -131,7 +123,6 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], coll
           ownerId: showOwnerPicker ? ownerId : undefined,
           // Sent only for the teamless owner; the server ignores it for anybody else.
           teamId: needsTeamChoice ? teamChoice : undefined,
-          priority,
           assigneeIds: assigneeIds.length > 0 ? assigneeIds : undefined,
         }),
       });
@@ -162,18 +153,6 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], coll
           <DialogTitle>{t("Create lead")}</DialogTitle>
         </DialogHeader>
         <form onSubmit={submit} id="lead-create-form" className="space-y-4 pt-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="lc-title">
-              {t("Title")} <span className="text-destructive">*</span>
-            </Label>
-            <Input
-              id="lc-title"
-              placeholder={t("Deal title")}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              required
-            />
-          </div>
           <div className="space-y-1.5">
             <Label htmlFor="lc-building">
               {t("Building name")} <span className="text-destructive">*</span>
@@ -260,7 +239,7 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], coll
               <p className="text-xs text-muted-foreground">{t("Everyone assigned can edit this lead and move it between stages.")}</p>
             </fieldset>
           )}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3">
             <div className="space-y-1.5">
               <Label htmlFor="lc-stage">{t("Stage")}</Label>
               <Select items={stageItems} value={stageId} onValueChange={(v) => { if (v !== null) setStageChoice(v); }}>
@@ -271,19 +250,6 @@ export function LeadCreate({ stages, stagesByTeam, owners = [], teams = [], coll
                   {stageList.map((s) => (
                     <SelectItem key={s.id} value={s.id}>{stageName(t, s.name)}</SelectItem>
                   ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="lc-priority">{t("Priority")}</Label>
-              <Select items={PRIORITY_LABELS} value={priority} onValueChange={(v) => { if (v !== null) setPriority(v); }}>
-                <SelectTrigger id="lc-priority">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="LOW">{PRIORITY_LABELS.LOW}</SelectItem>
-                  <SelectItem value="MEDIUM">{PRIORITY_LABELS.MEDIUM}</SelectItem>
-                  <SelectItem value="HIGH">{PRIORITY_LABELS.HIGH}</SelectItem>
                 </SelectContent>
               </Select>
             </div>

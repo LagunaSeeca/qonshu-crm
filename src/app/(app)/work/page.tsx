@@ -115,7 +115,7 @@ export default async function WorkPage({
     assigneeName: assigneeByKey.get(`${p.parentType}-${p.id}`),
   }));
   const shownMeetings = filterMeetings(meetings, range, nowIso, custom);
-  const leadOptions = leads.map((l) => ({ id: l.id, title: l.title }));
+  const leadOptions = leads.map((l) => ({ id: l.id, title: l.companyName ?? l.title }));
   const accountOptions = accounts.map((a) => ({ id: a.id, name: a.name }));
   const buildingRows = service.map((r) => toClientRow(r, byProspect.get(r.id) ?? []));
   const overdue = overdueCount(buildingRows, nowIso);

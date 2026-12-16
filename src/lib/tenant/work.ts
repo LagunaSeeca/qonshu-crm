@@ -198,7 +198,7 @@ export async function getOpenWork(
       // one) costs no extra query at all -- the same shape getUpcomingMeetings uses.
       select: {
         id: true, title: true, dueDate: true, assigneeId: true, leadId: true,
-        lead: { select: { title: true, owner: { select: { name: true, email: true } } } },
+        lead: { select: { title: true, companyName: true, owner: { select: { name: true, email: true } } } },
       },
       orderBy: { dueDate: "asc" },
     }),
@@ -223,7 +223,7 @@ export async function getOpenWork(
   const merged = [
     ...leadTasks.map((t) => ({
       id: t.id, title: t.title, dueDate: t.dueDate,
-      parentType: "LEAD" as const, parentId: t.leadId, parentTitle: t.lead.title,
+      parentType: "LEAD" as const, parentId: t.leadId, parentTitle: t.lead.companyName ?? t.lead.title,
       assigneeId: t.assigneeId, fallbackName: displayName(t.lead.owner),
     })),
     ...acctTasks.map((t) => ({
@@ -290,7 +290,7 @@ export async function getMyWork(db: PrismaClient, user: SessionUser): Promise<My
         companyId, kind: "MEETING", lead: leadBase,
         OR: [{ authorId: me }, { lead: { ownerId: me } }],
       },
-      include: { lead: { select: { title: true } } },
+      include: { lead: { select: { title: true, companyName: true } } },
       orderBy: { occurredAt: "desc" },
       take: 20,
     }),
@@ -308,7 +308,7 @@ export async function getMyWork(db: PrismaClient, user: SessionUser): Promise<My
   const meetings: WorkMeeting[] = [
     ...leadMeetings.map((a) => ({
       id: a.id, body: a.body, outcome: a.outcome, occurredAt: a.occurredAt,
-      parentType: "LEAD" as const, parentId: a.leadId, parentTitle: a.lead.title,
+      parentType: "LEAD" as const, parentId: a.leadId, parentTitle: a.lead.companyName ?? a.lead.title,
     })),
     ...acctMeetings.map((a) => ({
       id: a.id, body: a.body, outcome: a.outcome, occurredAt: a.occurredAt,
@@ -467,7 +467,7 @@ export async function getUpcomingMeetings(
       // / `planEntry.owner` -- so the unassigned case (the common one) costs NO extra query at all.
       select: {
         id: true, title: true, startAt: true, dueDate: true, assigneeId: true, leadId: true,
-        lead: { select: { title: true, owner: { select: { name: true, email: true } } } },
+        lead: { select: { title: true, companyName: true, owner: { select: { name: true, email: true } } } },
       },
       orderBy: { dueDate: "asc" },
       take: limit,
@@ -496,7 +496,7 @@ export async function getUpcomingMeetings(
   const merged = [
     ...leadRows.map((t) => ({
       id: t.id, title: t.title, startAt: t.startAt, dueDate: t.dueDate,
-      parentType: "LEAD" as const, parentId: t.leadId, parentTitle: t.lead.title,
+      parentType: "LEAD" as const, parentId: t.leadId, parentTitle: t.lead.companyName ?? t.lead.title,
       assigneeId: t.assigneeId, fallbackName: displayName(t.lead.owner),
     })),
     ...acctRows.map((t) => ({

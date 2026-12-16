@@ -1112,3 +1112,28 @@ describe("accounts: DEMO trials and onboarding seeding", () => {
     expect(left.map((a) => a.userId)).toEqual([onboarder.id]);
   });
 });
+
+describe("deleteAccount permission", () => {
+  beforeEach(prepare);
+  afterAll(() => testPrisma.$disconnect());
+
+  it("is admin-only: the owning MEMBER and SUPPORT are refused, the team admin and the super admin may delete", async () => {
+    const t = await makeTeamWithUsers();
+    const support = await makeUser("SUPPORT", t.team);
+    const make = () => createAccount(testPrisma, t.suMember, { name: uniq("Doomed ") });
+
+    const a = await make();
+    await expect(deleteAccount(testPrisma, t.suMember, a.id)).rejects.toThrow(ForbiddenError);
+    await expect(deleteAccount(testPrisma, su(support), a.id)).rejects.toThrow(ForbiddenError);
+    expect(await testPrisma.account.count({ where: { id: a.id } })).toBe(1);
+
+    await deleteAccount(testPrisma, t.suAdmin, a.id);
+    expect(await testPrisma.account.count({ where: { id: a.id } })).toBe(0);
+
+    const b = await make();
+    const owner = await makeUser("SUPER_ADMIN");
+    await deleteAccount(testPrisma, su(owner), b.id);
+    expect(await testPrisma.account.count({ where: { id: b.id } })).toBe(0);
+  });
+});
+

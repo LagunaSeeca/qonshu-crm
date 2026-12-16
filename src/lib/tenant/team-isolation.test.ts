@@ -279,10 +279,10 @@ describe("team isolation", () => {
           const got = await getLead(testPrisma, actor, lead.id);
           expect(got?.id ?? null, `get ${tag}`).toBe(visible ? lead.id : null);
 
-          expect(await outcome(() => updateLead(testPrisma, actor, lead.id, { title: "HACKED" })), `update ${tag}`)
+          expect(await outcome(() => updateLead(testPrisma, actor, lead.id, { companyName: "HACKED " + tag })), `update ${tag}`)
             .toBe(visible ? "ok" : "NotFound");
           const afterUpdate = await testPrisma.lead.findUniqueOrThrow({ where: { id: lead.id } });
-          expect(afterUpdate.title, `title after update ${tag}`).toBe(visible ? "HACKED" : lead.title);
+          expect(afterUpdate.title, `title after update ${tag}`).toBe(visible ? "HACKED " + tag : lead.title);
 
           // Delete: owner or admin. Every lead here is owned by `owner`, so a visible lead is
           // deletable by an admin or by the actor who owns it.
@@ -310,10 +310,12 @@ describe("team isolation", () => {
           const afterUpdate = await testPrisma.account.findUniqueOrThrow({ where: { id: acct.id } });
           expect(afterUpdate.industry, `industry after update ${tag}`).toBe(visible ? "HACKED" : null);
 
+          // Only an admin deletes; a member who can see (and edit) the building is refused.
+          const mayDelete = actor.role === "SUPER_ADMIN" || actor.role === "COMPANY_ADMIN";
           expect(await outcome(() => deleteAccount(testPrisma, actor, acct.id)), `delete ${tag}`)
-            .toBe(visible ? "ok" : "NotFound");
+            .toBe(!visible ? "NotFound" : mayDelete ? "ok" : "Forbidden");
           const stillThere = await testPrisma.account.findUnique({ where: { id: acct.id } });
-          expect(stillThere !== null, `row survives ${tag}`).toBe(!visible);
+          expect(stillThere !== null, `row survives ${tag}`).toBe(!(visible && mayDelete));
         }
       });
 
@@ -773,7 +775,7 @@ describe("team isolation", () => {
       // The team admin hands both to m2, who then renames them.
       await updateLead(testPrisma, w.S.adminA, leadId, { ownerId: w.U.m2.id });
       await updateAccount(testPrisma, w.S.adminA, accountId, { accountManagerId: w.U.m2.id });
-      await updateLead(testPrisma, w.S.m2, leadId, { title: "SECRET RENAMED LEAD" });
+      await updateLead(testPrisma, w.S.m2, leadId, { companyName: "SECRET RENAMED LEAD" });
       await updateAccount(testPrisma, w.S.m2, accountId, { name: "SECRET RENAMED BUILDING" });
 
       // m1 404s on both records now — so nothing about them may appear in m1's "my work".

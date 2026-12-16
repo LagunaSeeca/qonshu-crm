@@ -30,6 +30,8 @@ monthName(month, t.locale)     // never toLocaleDateString / Intl with a hard-co
 | English | Azerbaijani |
 |---|---|
 | Building(s) | Bina(lar) |
+| Partner Buildings (the Account section, nav and page) | Tərəfdaş binalar |
+| Users (everyone registered in the partner system) | İstifadəçilər |
 | Lead(s) | Lid(lər) |
 | Stage / Pipeline | Mərhələ / Satış mərhələləri |
 | New, Contacted, Qualified | Yeni, Əlaqə saxlanılıb, Uyğundur |

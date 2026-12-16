@@ -99,6 +99,14 @@ describe("auto-convert on WON", () => {
     expect(await testPrisma.account.count({ where: { sourceLeadId: lead.id } })).toBe(0);
   });
 
+  it("carries the lead's apartment count onto the account as manualApartmentCount", async () => {
+    const { user, open, won } = await setup("lc-apts");
+    const lead = await createLead(testPrisma, user, { title: "Deal", contactName: "C", phone: "+994500000000", companyName: "Apts Co", stageId: open.id });
+    await testPrisma.lead.update({ where: { id: lead.id }, data: { apartmentCount: 240, stageId: won.id } });
+    const { account } = await convertLeadToAccount(testPrisma, user, lead.id);
+    expect(account.manualApartmentCount).toBe(240);
+  });
+
   it("manual convert after auto-convert is idempotent — same account, created=false", async () => {
     const { user, open, won } = await setup("lc-manual");
     const lead = await createLead(testPrisma, user, { title: "Deal", contactName: "C", phone: "+994500000000", companyName: "Manual Co", stageId: open.id });

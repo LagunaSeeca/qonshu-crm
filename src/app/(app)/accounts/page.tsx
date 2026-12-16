@@ -5,12 +5,13 @@ import { Settings2 } from "lucide-react";
 import { getSessionUser } from "@/lib/auth/session";
 import { prisma } from "@/db/client";
 import { can, isAdmin } from "@/lib/auth/guards";
+import { canEditReadableAccount } from "@/lib/tenant/scope";
 import { listAccountsForView } from "@/lib/tenant/accounts";
 import { loadOwnerOptions, loadTeams, type OwnerOption } from "../_lib/pickers";
 import { AccountCreate } from "./AccountCreate";
 import { AccountTable, type AccountRow } from "./AccountTable";
 import { RefreshCounts } from "./RefreshCounts";
-import { getBuildingUsage, storedApartments, type BuildingUsage } from "@/lib/tenant/building-usage";
+import { getBuildingUsage, initialApartments, type BuildingUsage } from "@/lib/tenant/building-usage";
 import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/PageHeader";
 import { getT } from "@/lib/i18n/server";
@@ -52,7 +53,8 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
   const rows: AccountRow[] = accounts.map((a) => ({
     id: a.id,
     name: a.name,
-    status: a.status,
+    // Deleting is for the owner and a team lead, and a team lead only for their own team.
+    canDelete: isAdmin(user) && canEditReadableAccount(user, a),
     managerName: a.accountManagerId ? (userMap[a.accountManagerId] ?? "—") : "—",
   }));
 
@@ -62,7 +64,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="space-y-6">
-      <PageHeader title={t("Buildings")} subtitle={t("Buildings you manage")} />
+      <PageHeader title={t("Partner Buildings")} subtitle={t("Buildings you manage")} />
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-3">
@@ -108,7 +110,12 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
             <AccountTable
               rows={rows.map((r, i) => ({
                 ...r,
-                usage: { appUsers: "loading" as const, apartments: storedApartments(accounts[i]) },
+                usage: {
+                  appUsers: "loading" as const,
+                  users: "loading" as const,
+                  apartments: initialApartments(accounts[i]).apartments,
+                  apartmentsSource: initialApartments(accounts[i]).source,
+                },
               }))}
             />
           }

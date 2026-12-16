@@ -53,6 +53,8 @@ function accountDataFromLead(lead: Lead) {
     // the lead and the account it becomes legitimately share one buildingKey (separate tables,
     // separate unique indexes).
     sourceLeadId: lead.id,
+    // The apartment count sales entered at Meeting Done; the Partner Buildings list falls back to it.
+    manualApartmentCount: lead.apartmentCount ?? undefined,
   };
 }
 

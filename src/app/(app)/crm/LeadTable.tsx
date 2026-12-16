@@ -1,6 +1,9 @@
 "use client";
+import { useState } from "react";
 import Link from "next/link";
-import { Briefcase, Phone } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { Briefcase, Phone, Trash2 } from "lucide-react";
 import {
   Table,
   TableBody,
@@ -10,6 +13,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { LeadPeople } from "./LeadPeople";
 import { useT } from "@/lib/i18n/client";
 import { monthName, type Locale } from "@/lib/i18n/core";
@@ -17,6 +21,7 @@ import { stageName } from "@/lib/i18n/server-text";
 
 export type LeadRow = {
   id: string;
+  /** The lead's name: its building name. */
   title: string;
   contactName: string | null;
   phone: string | null;
@@ -25,8 +30,8 @@ export type LeadRow = {
   ownerName: string;
   /** Everyone else on the lead. The owner is never in it. */
   assignees?: { id: string; name: string }[];
-  /** The lead's team. The CRM read is company-wide, so a list can span several. */
-  teamName?: string;
+  /** Admin or owner: may delete this lead. */
+  canDelete?: boolean;
   /**
    * Newest note, truncated by the server. ABSENT (not empty) for a colleague's lead — their notes
    * are deliberately unreachable — and for a lead with no note; both render "—".
@@ -103,6 +108,24 @@ function PriorityBadge({ priority }: { priority: string }) {
 
 export function LeadTable({ rows }: { rows: LeadRow[] }) {
   const t = useT();
+  const router = useRouter();
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  async function handleDelete(id: string) {
+    if (!confirm(t("Delete this lead? Its activities, tasks and files will be removed. This cannot be undone."))) return;
+    setDeletingId(id);
+    try {
+      const res = await fetch("/api/leads/" + id, { method: "DELETE" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        toast.error(body.message ?? body.error ?? t("Could not delete the lead"));
+        return;
+      }
+      toast.success(t("Lead deleted"));
+      router.refresh();
+    } finally {
+      setDeletingId(null);
+    }
+  }
   if (rows.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-16 text-center rounded-lg border border-dashed border-border">
@@ -118,15 +141,15 @@ export function LeadTable({ rows }: { rows: LeadRow[] }) {
       <Table>
         <TableHeader>
           <TableRow className="bg-muted/40 hover:bg-muted/40">
-            <TableHead className="font-semibold text-foreground">{t("Title")}</TableHead>
+            <TableHead className="font-semibold text-foreground">{t("Building name")}</TableHead>
             <TableHead className="font-semibold text-foreground">{t("Contact")}</TableHead>
             <TableHead className="font-semibold text-foreground">{t("Stage")}</TableHead>
             <TableHead className="font-semibold text-foreground">{t("Owner")}</TableHead>
-            <TableHead className="font-semibold text-foreground">{t("Team")}</TableHead>
             <TableHead className="font-semibold text-foreground">{t("Priority")}</TableHead>
             <TableHead className="font-semibold text-foreground whitespace-nowrap">{t("Last activity")}</TableHead>
             <TableHead className="font-semibold text-foreground whitespace-nowrap">{t("Next")}</TableHead>
             <TableHead className="font-semibold text-foreground">{t("Last note")}</TableHead>
+            <TableHead className="w-12"><span className="sr-only">{t("Actions")}</span></TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -153,7 +176,6 @@ export function LeadTable({ rows }: { rows: LeadRow[] }) {
                 <StageBadge name={r.stageName} />
               </TableCell>
               <TableCell className="text-muted-foreground"><LeadPeople ownerName={r.ownerName} assignees={r.assignees} /></TableCell>
-              <TableCell className="text-muted-foreground">{r.teamName || "—"}</TableCell>
               <TableCell>
                 <PriorityBadge priority={r.priority} />
               </TableCell>
@@ -169,6 +191,17 @@ export function LeadTable({ rows }: { rows: LeadRow[] }) {
                   "—"
                 ) : (
                   <span className="line-clamp-2 break-words" title={r.lastNote}>{r.lastNote}</span>
+                )}
+              </TableCell>
+              <TableCell>
+                {r.canDelete && (
+                  <Button
+                    size="icon-sm" variant="ghost" className="text-destructive hover:text-destructive"
+                    aria-label={t("Delete lead")} title={t("Delete lead")}
+                    onClick={() => handleDelete(r.id)} disabled={deletingId === r.id}
+                  >
+                    <Trash2 className="size-4" />
+                  </Button>
                 )}
               </TableCell>
             </TableRow>

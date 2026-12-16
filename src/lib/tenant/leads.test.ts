@@ -40,11 +40,19 @@ describe("lead visibility", () => {
   beforeEach(resetDb);
   afterAll(() => testPrisma.$disconnect());
 
+  it("sets title from the building name on create and rename, ignoring any title passed in", async () => {
+    const t = await teamFixture();
+    const lead = await createLead(testPrisma, t.suMember, input(t, { title: "ignored", companyName: "  Tower A " }));
+    expect(lead.title).toBe("Tower A");
+    const renamed = await updateLead(testPrisma, t.suMember, lead.id, { companyName: "Tower B", title: "ignored" });
+    expect(renamed.title).toBe("Tower B");
+  });
+
   it("a MEMBER sees only its own leads; its team admin sees the whole team", async () => {
     const t = await teamFixture();
     const other = await makeUser("MEMBER", t.team);
-    await createLead(testPrisma, t.suMember, input(t, { title: "mine" }));
-    await createLead(testPrisma, su(other), input(t, { title: "theirs" }));
+    await createLead(testPrisma, t.suMember, input(t, { companyName: "mine" }));
+    await createLead(testPrisma, su(other), input(t, { companyName: "theirs" }));
 
     // ABSOLUTE, with no setting that widens it: Company.shareAllLeads is gone, and with it the
     // old "share everything by default" branch.
@@ -189,8 +197,8 @@ describe("updateLead", () => {
     await expect(updateLead(testPrisma, t.suMember, lead.id, { ownerId: colleague.id }))
       .rejects.toThrow(ForbiddenError);
     // Naming yourself is not a reassignment, so it is allowed through.
-    await expect(updateLead(testPrisma, t.suMember, lead.id, { ownerId: t.member.id, title: "ok" }))
-      .resolves.toMatchObject({ title: "ok" });
+    await expect(updateLead(testPrisma, t.suMember, lead.id, { ownerId: t.member.id, companyName: "ok" }))
+      .resolves.toMatchObject({ title: "ok", companyName: "ok" });
   });
 
   it("lets a team admin reassign inside its own team", async () => {
@@ -640,7 +648,7 @@ describe("listLeadCards filters and lastNote", () => {
     expect(JSON.stringify(card)).not.toMatch(/SECRET|older NOTE/);
     // The exact key set: a money figure or a child list added to a colleague's card fails here.
     expect(Object.keys(card).sort()).toEqual([
-      "assignees", "canEdit", "contactName", "id", "lastActivityAt", "lastNote", "missingContact", "nextActivityAt",
+      "assignees", "canDelete", "canEdit", "contactName", "id", "lastActivityAt", "lastNote", "missingContact", "nextActivityAt",
       "nextActivityKind", "nextDate", "overdueTasks", "ownerName", "phone", "priority", "stageId",
       "stageRequiresContact", "stageRequiresMeeting", "teamId", "teamName", "title",
     ]);

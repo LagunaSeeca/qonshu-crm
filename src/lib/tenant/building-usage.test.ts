@@ -8,11 +8,21 @@ import { resolvePeriod } from "@/lib/reports/period";
 
 vi.mock("@/lib/partner-api/client", () => ({ fetchPartnerStats: vi.fn(), fetchPartnerObjects: vi.fn() }));
 
-import { fetchPartnerStats } from "@/lib/partner-api/client";
-import { getBuildingUsage } from "./building-usage";
+import { fetchPartnerStats, fetchPartnerObjects } from "@/lib/partner-api/client";
+import { getBuildingUsage, resolveApartments } from "./building-usage";
 import { getDashboardStats } from "./dashboard";
 import { listAccounts } from "./accounts";
 import { maskAccount } from "./account-dto";
+
+describe("resolveApartments", () => {
+  it("prefers the API count, falls back to the manual one, and never invents a figure", () => {
+    expect(resolveApartments(200, 50)).toEqual({ apartments: 200, source: "api" });
+    expect(resolveApartments(0, 50)).toEqual({ apartments: 50, source: "manual" });
+    expect(resolveApartments(null, 50)).toEqual({ apartments: 50, source: "manual" });
+    expect(resolveApartments(0, null)).toEqual({ apartments: 0, source: "api" });
+    expect(resolveApartments(null, null)).toEqual({ apartments: null, source: null });
+  });
+});
 
 describe("getBuildingUsage", () => {
   let t: Awaited<ReturnType<typeof makeTeamWithUsers>>;
@@ -21,6 +31,7 @@ describe("getBuildingUsage", () => {
     await resetDb();
     vi.stubEnv("PARTNER_API_KEY", "sk_usage");
     vi.mocked(fetchPartnerStats).mockReset();
+    vi.mocked(fetchPartnerObjects).mockReset();
     t = await makeTeamWithUsers();
   });
   afterEach(() => vi.unstubAllEnvs());
@@ -44,8 +55,9 @@ describe("getBuildingUsage", () => {
         : makePartnerStats({ total_users: 60, active_users: 32, logged_in_users: 18, total_installations: 24 }));
 
     const usage = await getBuildingUsage(t.suMember, await listAccounts(testPrisma, t.suMember));
-    expect(usage[a.id]).toEqual({ appUsers: 17, apartments: 200, penetration: 8.5 });
-    expect(usage[b.id]).toEqual({ appUsers: 18, apartments: 40, penetration: 45 });
+    // Users = total_users; penetration = logged_in_users / total_users (NOT / apartments).
+    expect(usage[a.id]).toEqual({ appUsers: 17, users: 50, apartments: 200, apartmentsSource: "api", penetration: 34 });
+    expect(usage[b.id]).toEqual({ appUsers: 18, users: 60, apartments: 40, apartmentsSource: "api", penetration: 30 });
 
     const dash = await getDashboardStats(testPrisma, t.suMember, resolvePeriod({ type: "MONTH" }));
     expect(dash.partners.activeAppUsers).toBe(usage[a.id].appUsers! + usage[b.id].appUsers!);
@@ -58,10 +70,10 @@ describe("getBuildingUsage", () => {
     vi.mocked(fetchPartnerStats).mockRejectedValue(new PartnerApiUnavailableError());
 
     const usage = await getBuildingUsage(t.suMember, await listAccounts(testPrisma, t.suMember));
-    const none = { appUsers: null, apartments: null, penetration: null };
+    const none = { appUsers: null, users: null, apartments: null, apartmentsSource: null, penetration: null };
     expect(usage[pending.id]).toEqual(none);
     expect(usage[unlinked.id]).toEqual(none);
-    expect(usage[down.id]).toEqual({ appUsers: null, apartments: 30, penetration: null });
+    expect(usage[down.id]).toEqual({ appUsers: null, users: null, apartments: 30, apartmentsSource: "api", penetration: null });
     // Only the approved link was ever asked about.
     expect(vi.mocked(fetchPartnerStats).mock.calls.map((c) => c[0].partner)).toEqual(["D"]);
   });
@@ -79,6 +91,27 @@ describe("getBuildingUsage", () => {
 
     await testPrisma.account.update({ where: { id: a.id }, data: { partnerLinkConfirmedAt: null } });
     expect(await read()).toBeNull();
+  });
+
+  it("counts a COMMERCIAL complex's users (employees + office owners = total_users) and uses the manual apartment count", async () => {
+    const sabah = await building("Sabah", t.member.id, { ...confirmedPartnerLink("Sabah"), manualApartmentCount: 120 });
+    vi.mocked(fetchPartnerStats).mockResolvedValue(
+      makePartnerStats({ total_users: 2280, logged_in_users: 1265 }));
+    // The API lists offices, not apartments: a 0 count means "none", so the manual number takes over.
+    vi.mocked(fetchPartnerObjects).mockResolvedValue({
+      partner: "Sabah", complex_type: "COMMERCIAL",
+      buildings: [{ id: 1, name: "B", blocks: [], parkings: [], properties: [], offices: [] }],
+    });
+    const usage = await getBuildingUsage(t.suMember, await listAccounts(testPrisma, t.suMember));
+    expect(usage[sabah.id]).toEqual({ appUsers: 1265, users: 2280, apartments: 120, apartmentsSource: "manual", penetration: 55.5 });
+  });
+
+  it("carries no resident data: only integers and a source word", async () => {
+    const a = await building("A", t.member.id, confirmedPartnerLink("A"));
+    vi.mocked(fetchPartnerStats).mockResolvedValue(
+      makePartnerStats({ payments: [makePartnerPayment({ user_name: "Aysel Mammadova" })] }));
+    const usage = await getBuildingUsage(t.suMember, await listAccounts(testPrisma, t.suMember));
+    expect(JSON.stringify(usage)).not.toContain("Aysel");
   });
 
   it("is refused without view_usage_analytics, before any request, and the API row omits the count too", async () => {

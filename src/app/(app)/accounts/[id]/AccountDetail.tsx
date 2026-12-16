@@ -15,6 +15,7 @@ import {
   Landmark,
   ReceiptText,
   Boxes,
+  Trash2,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -54,7 +55,6 @@ type Member = { id: string; name: string };
 type Account = {
   id: string;
   name: string;
-  status: string;
   website: string | null;
   industry: string | null;
   accountManagerId: string | null;
@@ -64,6 +64,8 @@ type Account = {
   // The CONFIRMED partner link, shown read-only (the namespace is global, so only the owner
   // may change it).
   externalPartnerKey: string | null;
+  /** Apartment count entered by hand; used when the partner API lists none. `undefined` = viewer may not see usage figures. */
+  manualApartmentCount?: number | null;
   // A link is recorded but not yet confirmed by the owner, so it grants nothing.
   partnerLinkPending: boolean;
   /** Agreed monthly service fee as an exact string ("1234.50"), or null. */
@@ -137,8 +139,6 @@ type Props = {
 };
 
 const ACTIVITY_KINDS = ["NOTE", "CALL", "MEETING", "EMAIL"] as const;
-const STATUSES = ["ACTIVE", "AT_RISK", "CHURNED"] as const;
-const STATUS_KEYS: Record<string, MessageKey> = { ACTIVE: "Active", AT_RISK: "At risk", CHURNED: "Churned" };
 const ACTIVITY_KIND_KEYS: Record<string, MessageKey> = { NOTE: "Note", CALL: "Call", MEETING: "Meeting", EMAIL: "Email" };
 
 function activityIcon(kind: string) {
@@ -147,18 +147,6 @@ function activityIcon(kind: string) {
     case "MEETING": return <Calendar className="size-3.5 text-violet-600 dark:text-violet-400" />;
     case "EMAIL": return <Mail className="size-3.5 text-amber-600 dark:text-amber-400" />;
     default: return <MessageSquare className="size-3.5 text-slate-500" />;
-  }
-}
-
-function StatusBadge({ status }: { status: string }) {
-  const t = useT();
-  switch (status) {
-    case "AT_RISK":
-      return <Badge variant="outline" className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 font-medium">{t.dyn("AT_RISK")}</Badge>;
-    case "CHURNED":
-      return <Badge variant="outline" className="text-red-700 border-red-300 bg-red-50 dark:text-red-400 dark:border-red-700 dark:bg-red-950 font-medium">{t.dyn("CHURNED")}</Badge>;
-    default:
-      return <Badge variant="outline" className="text-green-700 border-green-300 bg-green-50 dark:text-green-400 dark:border-green-700 dark:bg-green-950 font-medium">{t.dyn("ACTIVE")}</Badge>;
   }
 }
 
@@ -206,14 +194,14 @@ export function AccountDetail({
 }: Props) {
   const t = useT();
   const router = useRouter();
-  const STATUS_LABELS: Record<string, string> = Object.fromEntries(Object.entries(STATUS_KEYS).map(([k, v]) => [k, t(v)]));
   const ACTIVITY_KIND_LABELS: Record<string, string> = Object.fromEntries(Object.entries(ACTIVITY_KIND_KEYS).map(([k, v]) => [k, t(v)]));
 
   // Account fields
   const [name, setName] = useState(account.name);
   const [website, setWebsite] = useState(account.website ?? "");
   const [industry, setIndustry] = useState(account.industry ?? "");
-  const [status, setStatus] = useState(account.status);
+  const [manualApartments, setManualApartments] = useState(account.manualApartmentCount?.toString() ?? "");
+  const [deleting, setDeleting] = useState(false);
   const [accountManagerId, setAccountManagerId] = useState(account.accountManagerId ?? "");
   const [primaryContactName, setPrimaryContactName] = useState(account.primaryContactName ?? "");
   const [primaryContactEmail, setPrimaryContactEmail] = useState(account.primaryContactEmail ?? "");
@@ -234,7 +222,9 @@ export function AccountDetail({
         name,
         website: website || null,
         industry: industry || null,
-        status,
+        ...(account.manualApartmentCount !== undefined
+          ? { manualApartmentCount: manualApartments.trim() === "" ? null : Number(manualApartments) }
+          : {}),
         // Only admins may reassign; a manager's save must not carry an owner field at all.
         accountManagerId: isAdmin ? accountManagerId || undefined : undefined,
         primaryContactName: primaryContactName || null,
@@ -252,6 +242,24 @@ export function AccountDetail({
     }
     toast.success(t("Building saved."));
     router.refresh();
+  }
+
+  async function handleDelete() {
+    if (!confirm(t("Delete this building? Its activities, tasks and files will be removed. This cannot be undone."))) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/accounts/${account.id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        toast.error(body.message ?? body.error ?? t("Could not delete the building"));
+        return;
+      }
+      toast.success(t("Building deleted"));
+      router.push("/accounts");
+      router.refresh();
+    } finally {
+      setDeleting(false);
+    }
   }
 
   // Activities
@@ -432,10 +440,15 @@ export function AccountDetail({
     <div className="max-w-7xl mx-auto">
       {/* Page header */}
       <div className="mb-6">
-        <PageHeader title={account.name} />
-        <div className="mt-1">
-          <StatusBadge status={account.status} />
-        </div>
+        <PageHeader
+          title={account.name}
+          action={isAdmin ? (
+            <Button variant="outline" size="sm" className="text-destructive hover:text-destructive" onClick={handleDelete} disabled={deleting}>
+              <Trash2 className="size-4" />
+              {deleting ? t("Deleting…") : t("Delete building")}
+            </Button>
+          ) : undefined}
+        />
       </div>
 
       {/* Two-column layout */}
@@ -490,27 +503,18 @@ export function AccountDetail({
                 </p>
               </div>
 
-              <div className="space-y-1.5">
-                <Label>{t("Status")}</Label>
-                {canEdit ? (
-                  <Select items={STATUS_LABELS} value={status} onValueChange={(val) => { if (val) setStatus(val); }}>
-                    <SelectTrigger className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {STATUSES.map((s) => (
-                        <SelectItem key={s} value={s}>{STATUS_LABELS[s]}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  // DEMO -> ACTIVE seeds the checklist and ACTIVE -> CHURNED ends the engagement:
-                  // a status change is a sales decision, not activation work.
-                  <div className="rounded-lg border border-input bg-muted/40 px-2.5 py-2 text-sm">
-                    {STATUS_LABELS[status] ?? status}
-                  </div>
-                )}
-              </div>
+              {account.manualApartmentCount !== undefined && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="manualApartments">{t("Apartments (entered by hand)")}</Label>
+                  <Input
+                    id="manualApartments" type="number" inputMode="numeric" min={0} step={1}
+                    value={manualApartments} onChange={(e) => setManualApartments(e.target.value)} readOnly={!canEdit}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    {t("Shown on the Partner Buildings list only when the partner system lists no apartments for this building.")}
+                  </p>
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <Label>{t("Building manager")}</Label>

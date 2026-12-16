@@ -30,7 +30,7 @@ async function world() {
     }));
   }
   const lead = await createLead(testPrisma, su(owner), {
-    title: "Deal", companyName: uniq("Tower "), contactName: "C", phone: "1", stageId: stages[0].id,
+    companyName: uniq("Tower "), contactName: "C", phone: "1", stageId: stages[0].id,
     assigneeIds: [mate.id],
   });
   return { companyId: company.id, teamA, teamB, adminA, owner, mate, idle, other, stages, lead };
@@ -45,7 +45,7 @@ describe("several people on one lead", () => {
 
   it("an assignee can open, edit and move the lead", async () => {
     expect((await getLead(testPrisma, su(w.mate), w.lead.id))?.id).toBe(w.lead.id);
-    expect((await updateLead(testPrisma, su(w.mate), w.lead.id, { title: "Edited" })).title).toBe("Edited");
+    expect((await updateLead(testPrisma, su(w.mate), w.lead.id, { companyName: "Edited" })).title).toBe("Edited");
     await moveLeadStage(testPrisma, su(w.mate), w.lead.id, w.stages[1].id);
     const after = await testPrisma.lead.findUniqueOrThrow({ where: { id: w.lead.id } });
     expect(after).toMatchObject({ stageId: w.stages[1].id, ownerId: w.owner.id });
@@ -54,11 +54,11 @@ describe("several people on one lead", () => {
   it("a teammate who is not assigned, and another team's member, can do neither", async () => {
     for (const u of [w.idle, w.other]) {
       expect(await getLead(testPrisma, su(u), w.lead.id)).toBeNull();
-      await expect(updateLead(testPrisma, su(u), w.lead.id, { title: "X" })).rejects.toBeInstanceOf(NotFoundError);
+      await expect(updateLead(testPrisma, su(u), w.lead.id, { companyName: "X" })).rejects.toBeInstanceOf(NotFoundError);
       await expect(moveLeadStage(testPrisma, su(u), w.lead.id, w.stages[1].id)).rejects.toBeInstanceOf(NotFoundError);
     }
     expect(await testPrisma.lead.findUniqueOrThrow({ where: { id: w.lead.id } }))
-      .toMatchObject({ title: "Deal", stageId: w.stages[0].id });
+      .toMatchObject({ title: w.lead.companyName, stageId: w.stages[0].id });
   });
 
   it("a row for another team's member would still grant nothing", async () => {

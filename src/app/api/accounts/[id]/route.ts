@@ -34,6 +34,7 @@ const Patch = z.object({
   accountManagerId: z.string().min(1).optional(),
   primaryContactName: z.string().nullable().optional(), primaryContactEmail: z.string().email().nullable().optional(),
   primaryContactPhone: z.string().nullable().optional(),
+  manualApartmentCount: z.number().int().min(0).max(1_000_000).nullable().optional(),
   // NO `externalPartnerKey` HERE, ON PURPOSE. The external partner namespace is GLOBAL (one
   // shared PARTNER_API_KEY; `?partner=<name>` is the only discriminator), so letting a tenant
   // re-point their account at any partner name would expose another company's debt, payments

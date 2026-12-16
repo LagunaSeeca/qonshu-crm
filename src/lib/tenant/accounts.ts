@@ -118,6 +118,8 @@ export type NewAccountData = {
   // From the Won dialog. null = "not sure" (distinct from false); both default to the column
   // defaults (null / QONSHU) when absent.
   takesOnlinePayments?: boolean | null; collectionMode?: "QONSHU" | "SELF";
+  // The lead's apartment count, carried over on conversion (see lead-conversion.ts).
+  manualApartmentCount?: number | null;
 };
 
 // The trial window to WRITE for a new account, derived from its status.
@@ -279,6 +281,7 @@ async function insertAccount(
     ...trial,
     takesOnlinePayments: data.takesOnlinePayments ?? null,
     collectionMode: data.collectionMode ?? "QONSHU",
+    manualApartmentCount: data.manualApartmentCount ?? null,
     accountManagerId: owner.ownerId,
     primaryContactName: data.primaryContactName,
     primaryContactEmail: data.primaryContactEmail, primaryContactPhone: data.primaryContactPhone,
@@ -662,6 +665,7 @@ export async function updateAccount(db: PrismaClient, user: SessionUser, id: str
   name: string; website: string | null; industry: string | null; status: AccountStatus;
   accountManagerId: string; primaryContactName: string | null;
   primaryContactEmail: string | null; primaryContactPhone: string | null;
+  manualApartmentCount: number | null;
   // EXTENDING A TRIAL — the only reason these are writable at all, and only while the account IS
   // DEMO (see below). NOT nullable: a DEMO account with a missing date is exactly what the DB
   // CHECK forbids, and clearing a trial is not an operation this lifecycle has.
@@ -913,9 +917,12 @@ async function remapFieldValuesToTeam(
 export async function deleteAccount(db: PrismaClient, user: SessionUser, id: string): Promise<void> {
   const found = await getWritableAccount(db, user, id);
   if (!found) throw new NotFoundError("account not in scope");
-  // SUPPORT edits every building and deletes none: "edit all" is not "destroy". In the service and
-  // not only in the route's role list, because edit_accounts above admits them.
-  if (user.role === "SUPPORT") throw new ForbiddenError("support staff cannot delete a building");
+  // "Edit all" is not "destroy". Enforced in the service and not only in the route's role list.
+  // Only SUPER_ADMIN and COMPANY_ADMIN (team lead) delete: a MEMBER who owns the building edits it
+  // but does not destroy it. After the scope check so an out-of-scope id still answers NotFound.
+  if (user.role !== "SUPER_ADMIN" && user.role !== "COMPANY_ADMIN") {
+    throw new ForbiddenError("only an admin can delete a building");
+  }
   // found.companyId, not user.companyId: a SUPER_ADMIN has none, and the uploads directory is
   // keyed by the ACCOUNT's company either way.
   await removeLeadDir(found.companyId, `account-${id}`); // uploads/<companyId>/account-<id>
