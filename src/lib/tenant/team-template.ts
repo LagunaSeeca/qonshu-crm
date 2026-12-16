@@ -23,7 +23,7 @@ type TemplateDb = Pick<PrismaClient, "stage" | "accountFieldDef">;
 // The two account fields every team starts with (the pair prisma/seed.ts creates by hand today).
 export const TEMPLATE_FIELD_DEFS: { label: string; type: AccountFieldType }[] = [
   { label: "Total area", type: "NUMBER" },
-  { label: "Contract value", type: "CURRENCY" },
+  { label: "Monthly service fee", type: "CURRENCY" },
 ];
 
 export type TemplateCounts = { stages: number; fieldDefs: number };

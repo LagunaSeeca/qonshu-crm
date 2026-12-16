@@ -574,7 +574,7 @@ export function AccountDetail({
           An ONBOARDING user reads an assigned building's fields but cannot write them, so without
           canEdit the inputs invited an edit the route then refused.
         */}
-        <AccountFields accountId={account.id} isAdmin={isAdmin && canEdit} canEdit={canEdit} canEditMoney={canViewFinancials} />
+        <AccountFields accountId={account.id} isAdmin={isAdmin && canEdit} canEdit={canEdit} canEditMoney={canViewFinancials} canPrice={canWriteSettlements} feeSyncKey={account.monthlyServiceFee ?? null} />
 
         {/* Who may see this building. `assignmentCandidates` is SPREAD rather than passed, so an
             absent value stays absent: `candidates={undefined}` and no `candidates` key are the

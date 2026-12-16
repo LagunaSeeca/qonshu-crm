@@ -1757,12 +1757,12 @@ describe("team isolation", () => {
         createFieldDef(testPrisma, w.S[actor], { label, type });
       const a = {
         area: await mkDef("adminA", "Total area", "NUMBER"),
-        value: await mkDef("adminA", "Contract value", "CURRENCY"),
+        value: await mkDef("adminA", "Deposit", "CURRENCY"),
         plan: await mkDef("adminA", "Floor plan", "TEXT"),
       };
       const b = {
         area: await mkDef("adminB", "Total area", "NUMBER"),
-        valueAsDate: await mkDef("adminB", "Contract value", "DATE"), // same label, DIFFERENT type
+        valueAsDate: await mkDef("adminB", "Deposit", "DATE"), // same label, DIFFERENT type
       };
       const acct = w.accounts.m1;
       await setAccountFieldValue(testPrisma, w.S.m1, acct.id, a.area.id, "1200");
@@ -1782,13 +1782,13 @@ describe("team isolation", () => {
       const values = await testPrisma.accountFieldValue.findMany({ where: { accountId: acct.id } });
       expect(values.map((v) => [v.fieldDefId, v.value])).toEqual([[b.area.id, "1200"]]);
       const rows = await getAccountFields(testPrisma, w.S.m3, acct.id);
-      expect(rows.map((r) => [r.label, r.value])).toEqual([["Total area", "1200"], ["Contract value", ""]]);
+      expect(rows.map((r) => [r.label, r.value])).toEqual([["Total area", "1200"], ["Deposit", ""]]);
 
       // unmatched (type mismatch, and no counterpart): preserved in ONE note, then removed from the defs
       const notes = await testPrisma.accountActivity.findMany({ where: { accountId: acct.id, kind: "NOTE" } });
       expect(notes).toHaveLength(1);
       expect(notes[0].body).toContain("Fields from previous team");
-      expect(notes[0].body).toContain("Contract value: 5000");
+      expect(notes[0].body).toContain("Deposit: 5000");
       expect(notes[0].body).toContain("Floor plan: See PDF");
       expect(notes[0].body).not.toContain("Total area");
       expect(await testPrisma.accountFieldValue.count({ where: { fieldDefId: { in: [a.area.id, a.value.id, a.plan.id] } } })).toBe(0);

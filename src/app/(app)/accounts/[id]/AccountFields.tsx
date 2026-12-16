@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { isLinkedFeeLabel } from "@/lib/linked-fee-field";
 import { toast } from "sonner";
 import { ListChecks, Settings2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -29,6 +31,10 @@ type Props = {
    * those rows are left out: an empty box would read as "no figure recorded".
    */
   canEditMoney?: boolean;
+  /** `write_settlements`. The linked "Monthly service fee" field is the building's rate: owner-only to edit. */
+  canPrice?: boolean;
+  /** The account's current monthlyServiceFee (server prop). A change (e.g. saved in Service fees) reloads the rows. */
+  feeSyncKey?: string | null;
 };
 
 function inputType(type: FieldType): string {
@@ -43,8 +49,9 @@ function inputType(type: FieldType): string {
   }
 }
 
-export function AccountFields({ accountId, isAdmin = false, canEdit = true, canEditMoney = true }: Props) {
+export function AccountFields({ accountId, isAdmin = false, canEdit = true, canEditMoney = true, canPrice = false, feeSyncKey = null }: Props) {
   const t = useT();
+  const router = useRouter();
   const [rows, setRows] = useState<FieldRow[] | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -68,7 +75,7 @@ export function AccountFields({ accountId, isAdmin = false, canEdit = true, canE
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accountId]);
+  }, [accountId, feeSyncKey]);
 
   async function saveField(fieldDefId: string) {
     const value = drafts[fieldDefId] ?? "";
@@ -85,7 +92,11 @@ export function AccountFields({ accountId, isAdmin = false, canEdit = true, canE
         toast.error(t("Failed to save field. Please try again."));
         return;
       }
-      setRows((prev) => (prev ? prev.map((r) => (r.fieldDefId === fieldDefId ? { ...r, value } : r)) : prev));
+      const saved = (await res.json().catch(() => null)) as { value?: string } | null;
+      const finalValue = row && isLinkedFeeLabel(row.label) ? (saved?.value ?? value) : value;
+      setRows((prev) => (prev ? prev.map((r) => (r.fieldDefId === fieldDefId ? { ...r, value: finalValue } : r)) : prev));
+      setDrafts((prev) => ({ ...prev, [fieldDefId]: finalValue }));
+      if (row && isLinkedFeeLabel(row.label)) router.refresh(); // Service fees card re-reads the rate
       toast.success(t("Field saved."));
     } catch {
       toast.error(t("Failed to save field. Please try again."));
@@ -125,7 +136,7 @@ export function AccountFields({ accountId, isAdmin = false, canEdit = true, canE
           <div className="space-y-3">
             {rows.map((row) => (
               <div key={row.fieldDefId} className="space-y-1.5">
-                <Label htmlFor={`field-${row.fieldDefId}`}>{row.label}</Label>
+                <Label htmlFor={`field-${row.fieldDefId}`}>{isLinkedFeeLabel(row.label) ? t("Monthly service fee") : row.label}</Label>
                 <Input
                   id={`field-${row.fieldDefId}`}
                   type={inputType(row.type)}
@@ -133,8 +144,8 @@ export function AccountFields({ accountId, isAdmin = false, canEdit = true, canE
                   value={drafts[row.fieldDefId] ?? ""}
                   onChange={(e) => setDrafts((prev) => ({ ...prev, [row.fieldDefId]: e.target.value }))}
                   // No blur-save at all without canEdit, rather than letting it fire and 403.
-                  onBlur={canEdit ? () => void saveField(row.fieldDefId) : undefined}
-                  readOnly={!canEdit}
+                  onBlur={canEdit && (canPrice || !isLinkedFeeLabel(row.label)) ? () => void saveField(row.fieldDefId) : undefined}
+                  readOnly={!canEdit || (isLinkedFeeLabel(row.label) && !canPrice)}
                   disabled={savingId === row.fieldDefId}
                   className={row.type === "NUMBER" || row.type === "CURRENCY" ? "text-right tabular-nums" : undefined}
                 />

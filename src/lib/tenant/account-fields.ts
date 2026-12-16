@@ -2,6 +2,14 @@ import type { PrismaClient, AccountFieldDef, AccountFieldType } from "@prisma/cl
 import type { SessionUser } from "@/lib/auth/guards";
 import { assertCan, ForbiddenError, NotFoundError, can } from "@/lib/auth/guards";
 import { getAccountForView, getWritableAccount } from "./accounts";
+import { FeeRateSchema } from "./service-fees";
+import { isLinkedFeeLabel } from "@/lib/linked-fee-field";
+
+// THE LINKED FIELD. A field whose label is "Contract value" or "Monthly service fee" (trimmed,
+// case-insensitive) IS Account.monthlyServiceFee, not a free-standing value: reads show the account
+// column, writes go to the account column (priced by write_settlements, like the rate endpoint) and
+// any AccountFieldValue row is deleted so two figures can never disagree.
+export { isLinkedFeeLabel };
 
 // CUSTOM ACCOUNT FIELDS ARE PER TEAM.
 //
@@ -193,13 +201,19 @@ export async function getAccountFields(db: PrismaClient, user: SessionUser, acco
   // surface keeps away from money. Blank the value rather than drop the row: the column stays
   // visible, the figure does not.
   const mayViewMoney = can(user, "view_financials");
-  return defs.map((d) => ({
-    fieldDefId: d.id,
-    label: d.label,
-    type: d.type,
-    order: d.order,
-    value: d.type === "CURRENCY" && !mayViewMoney ? "" : (valueMap.get(d.id) ?? ""),
-  }));
+  return defs.map((d) => {
+    // The linked field reads the account's rate, never a stored row. Blank without view_financials.
+    const stored = isLinkedFeeLabel(d.label)
+      ? (mayViewMoney && acc.monthlyServiceFee ? acc.monthlyServiceFee.toFixed(2) : "")
+      : (valueMap.get(d.id) ?? "");
+    return {
+      fieldDefId: d.id,
+      label: d.label,
+      type: d.type,
+      order: d.order,
+      value: (d.type === "CURRENCY" || isLinkedFeeLabel(d.label)) && !mayViewMoney ? "" : stored,
+    };
+  });
 }
 
 export async function setAccountFieldValue(db: PrismaClient, user: SessionUser, accountId: string, fieldDefId: string, value: string) {
@@ -213,9 +227,20 @@ export async function setAccountFieldValue(db: PrismaClient, user: SessionUser, 
   // another team's field, which would have shown that team a value from a book they cannot see.
   const def = await db.accountFieldDef.findFirst({
     where: { id: fieldDefId, companyId: acc.companyId, teamId: acc.teamId },
-    select: { id: true, type: true },
+    select: { id: true, type: true, label: true },
   });
   if (!def) throw new NotFoundError("field def not in scope");
+  if (isLinkedFeeLabel(def.label)) {
+    // Money to read it, pricing permission to write it (same gate as PATCH service-fee-rate).
+    assertCan(user, "view_financials");
+    assertCan(user, "write_settlements");
+    const parsed = FeeRateSchema.parse(value.trim() === "" ? null : value.trim());
+    await db.$transaction([
+      db.account.update({ where: { id: acc.id }, data: { monthlyServiceFee: parsed } }),
+      db.accountFieldValue.deleteMany({ where: { accountId, fieldDefId } }),
+    ]);
+    return { accountId, fieldDefId, value: parsed ?? "" };
+  }
   // MONEY IS WRITTEN ONLY BY WHO MAY READ IT. getAccountFields blanks this value for a role without
   // view_financials (SUPPORT), so a save from such a form would overwrite a real figure with "".
   if (def.type === "CURRENCY") assertCan(user, "view_financials");

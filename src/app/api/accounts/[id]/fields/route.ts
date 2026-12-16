@@ -43,7 +43,7 @@ const Body = z.object({ fieldDefId: z.string().min(1), value: z.string() });
 async function setValue(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const user = await getSessionUser(); if (!user) throw new UnauthorizedError();
-    assertRole(user, ["COMPANY_ADMIN", "MEMBER", "SUPPORT"]);
+    assertRole(user, ["SUPER_ADMIN", "COMPANY_ADMIN", "MEMBER", "SUPPORT"]);
     const d = Body.parse(await req.json());
     const value = await setAccountFieldValue(prisma, user, (await params).id, d.fieldDefId, d.value);
     return NextResponse.json(value);

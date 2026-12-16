@@ -95,6 +95,11 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
   const [rate, setRate] = useState<string | null>(initialRate);
   const [rateDraft, setRateDraft] = useState(initialRate ?? "");
   const [rateSaving, setRateSaving] = useState(false);
+  // Re-sync when the server value changes (router.refresh after a save in Building details).
+  useEffect(() => {
+    setRate(initialRate);
+    setRateDraft(initialRate ?? "");
+  }, [initialRate]);
 
   async function load() {
     try {
