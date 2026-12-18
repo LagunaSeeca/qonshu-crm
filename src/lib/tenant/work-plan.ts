@@ -1,6 +1,6 @@
 import type { AccountTask, PlanEntry, PrismaClient, Prisma, Task, TaskKind } from "@prisma/client";
 import { assertCan, can, NotFoundError, type SessionUser } from "@/lib/auth/guards";
-import { accountScopeWhere, leadScopeWhere, planEntryScopeWhere } from "./scope";
+import { accountScopeWhere, leadScopeWhere, planEntryScopeWhere, resolveAssignableOwner } from "./scope";
 import { buildingClaimedError, findBuildingHolder, normalizeBuildingName } from "./building-claim";
 import { createPlanEntry } from "./plan-entries";
 
@@ -204,14 +204,19 @@ export async function planAccountMeeting(
 
 // A free-standing entry: no lead, no account. "Office day, 10:00-12:00."
 export async function planFreeEntry(
-  db: PrismaClient, user: SessionUser, activity: PlanActivityInput,
+  db: PrismaClient, user: SessionUser, activity: PlanActivityInput, ownerId?: string,
 ): Promise<PlanResult> {
+  // THE RESPONSIBLE PERSON. `ownerId` (optional) lets a team admin / super admin hand the entry to
+  // somebody; resolveAssignableOwner validates it (a MEMBER's is ignored and it is always themself;
+  // a team admin's must be on their team; a super admin MUST name one and otherwise gets a 403, as
+  // before). The assignee is set to the same person so the board's "assigned to me" arm shows it on
+  // THEIR board, not the creator's.
+  const owner = await resolveAssignableOwner(db, user, ownerId);
   const entry = await createPlanEntry(db, user, {
     title: activity.title, kind: activity.kind,
     startAt: activity.startAt ?? null, dueDate: activity.dueAt, notes: activity.notes?.trim() || null,
-    // Booked on the planner. createPlanEntry derives the owner (and therefore the team and the
-    // company) through resolveAssignableOwner, so this is "me" for every role that has a team.
-    assigneeId: user.role === "SUPER_ADMIN" ? null : user.id,
+    ownerId: owner.ownerId,
+    assigneeId: owner.ownerId,
   });
   return { attachedTo: "NONE", entry, targetName: "" };
 }

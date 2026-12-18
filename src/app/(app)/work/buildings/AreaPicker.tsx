@@ -114,7 +114,10 @@ export function AreaPicker({
           placeholder={t("Type an area, e.g. Bayil")}
           className="pl-8"
           value={text}
-          onFocus={() => {
+          // Opens on a click or on typing, never on focus alone: a dialog gives its first field focus
+          // on arrival, and a list that opens by itself covers the fields below it.
+          onClick={() => {
+            if (open) return;
             setOpen(true);
             setQuery("");
             setActive(0);

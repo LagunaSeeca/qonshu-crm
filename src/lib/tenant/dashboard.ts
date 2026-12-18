@@ -199,8 +199,14 @@ function dashboardLinks(user: SessionUser, range: { from: Date; to: Date }): Das
   return {
     openLeads: crm("open"),
     won: `${crm("won")}&${wonParams}`,
-    // /work defaults to the caller's own work, so "me" needs no param at all.
-    tasks: audience === "team" ? "/work?who=team" : "/work",
+    // The Tasks page (/work?view=tasks) lists Task, AccountTask and PlanEntry only -- exactly the three
+    // tables openWorkWhere counts -- so with range=all and status=open its rows equal the tile.
+    // "me" pins the person filter to the caller (assigned to them, or unassigned on their record);
+    // "team" leaves it off: the scope is the whole filter. Building plans and logged meetings live on
+    // their own pages and are in neither number.
+    tasks: audience === "team"
+      ? "/work?view=tasks&range=all&status=open"
+      : `/work?view=tasks&range=all&status=open&person=${encodeURIComponent(user.id)}`,
   };
 }
 

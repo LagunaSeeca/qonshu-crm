@@ -79,6 +79,15 @@ function scopedWhere(
   return { AND: [scope, ...filters.filter((f) => Object.keys(f).length > 0)] };
 }
 
+// A building the owner already holds (Prospect @@unique companyId+ownerId+buildingKey), or one named
+// twice in the same request. Carries the NAMES so the plan form can point at them; mapped to a 409 in
+// http.ts. Nothing has been written when it is thrown.
+export class PlanBuildingsClashError extends Error {
+  constructor(public readonly buildings: string[]) {
+    super(`already in your register: ${buildings.join(", ")}`);
+  }
+}
+
 export type ProspectPlanRow = ProspectPlan & { buildingCount: number; ownerName: string };
 
 export async function listPlans(db: PrismaClient, user: SessionUser): Promise<ProspectPlanRow[]> {
@@ -105,6 +114,23 @@ export async function createPlan(
     throw new ForbiddenError("team is not in your company");
   }
   const areaName = blankToNull(b.areaName);
+
+  // CLASHES FIRST, BY NAME. The unique index would reject the whole create anyway (P2002 -> bare 409);
+  // checking up front lets the form say WHICH buildings. The index stays the race-proof backstop.
+  const wanted = (b.buildings ?? []).map((x) => ({ name: x.buildingName.trim(), key: normalizeBuildingName(x.buildingName) }));
+  if (wanted.length > 0) {
+    const held = new Set((await db.prospect.findMany({
+      where: { companyId, ownerId, buildingKey: { in: wanted.map((w) => w.key) } },
+      select: { buildingKey: true },
+    })).map((p) => p.buildingKey));
+    const seen = new Set<string>();
+    const clashing: string[] = [];
+    for (const w of wanted) {
+      if (held.has(w.key) || seen.has(w.key)) clashing.push(w.name);
+      seen.add(w.key);
+    }
+    if (clashing.length > 0) throw new PlanBuildingsClashError([...new Set(clashing)]);
+  }
 
   // ONE TRANSACTION: a half-made plan (plan, no buildings; or buildings, no plan) is impossible.
   // A building the owner already plans (@@unique companyId+ownerId+buildingKey) or a repeat inside

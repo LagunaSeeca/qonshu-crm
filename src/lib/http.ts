@@ -3,6 +3,9 @@ import { ZodError } from "zod";
 import { Prisma } from "@prisma/client";
 import { ForbiddenError, NotFoundError } from "@/lib/auth/guards";
 import { BuildingClaimedError } from "@/lib/tenant/building-claim";
+import { WorkStatusChangedError } from "@/lib/tenant/work-status";
+import { AssigneeNoAccessError } from "@/lib/tenant/work-items";
+import { PlanBuildingsClashError } from "@/lib/tenant/prospect-plans";
 import { SelfCollectingError } from "@/lib/tenant/settlements";
 import { ContactRequiredError, MeetingRequiredError, NextActivityRequiredError } from "@/lib/tenant/leads";
 import { EmailTakenError } from "@/lib/tenant/users";
@@ -21,6 +24,8 @@ export function contentDisposition(filename: string): string {
 export function errorResponse(e: unknown): NextResponse {
   if (e instanceof UnauthorizedError)
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  if (e instanceof AssigneeNoAccessError)
+    return NextResponse.json({ error: "assignee_no_access", message: e.message }, { status: 403 });
   if (e instanceof ForbiddenError)
     return NextResponse.json({ error: "forbidden" }, { status: 403 });
   if (e instanceof ZodError)
@@ -62,6 +67,17 @@ export function errorResponse(e: unknown): NextResponse {
   // The message is deliberately generic (see users.ts): it must not reveal who holds the address.
   if (e instanceof EmailTakenError)
     return NextResponse.json({ error: "email_taken", message: e.message }, { status: 409 });
+  // The card moved since the client last saw it; nothing was written. `status` is the current one.
+  if (e instanceof WorkStatusChangedError)
+    return NextResponse.json({ error: "status_changed", status: e.status }, { status: 409 });
+  // The chosen person cannot open that lead/account, so the task would be a dead link in their list.
+  if (e instanceof AssigneeNoAccessError)
+    return NextResponse.json({ error: "assignee_no_access", message: e.message }, { status: 403 });
+  // A plan naming buildings the owner already has: 409 with the NAMES, so the form can mark them.
+  if (e instanceof PlanBuildingsClashError)
+    return NextResponse.json(
+      { error: "plan_buildings_exist", message: e.message, buildings: e.buildings }, { status: 409 },
+    );
   if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
     return NextResponse.json({ error: "conflict" }, { status: 409 });
   }

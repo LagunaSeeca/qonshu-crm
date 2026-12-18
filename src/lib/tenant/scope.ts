@@ -431,6 +431,11 @@ export async function resolveAssignableOwner(
     // silent one would plant the row in whichever team a later line happened to pick.
     if (!ownerId) throw new ForbiddenError("a super admin must name the owner explicitly");
     const candidate = await loadOwnable(db, ownerId);
+    // A super admin works inside the company its session carries; an owner from another company is
+    // refused (the same answer as a team admin naming someone outside their team).
+    if (user.companyId && candidate.companyId !== user.companyId) {
+      throw new ForbiddenError("owner is not in your company");
+    }
     if (!candidate.teamId) throw new ForbiddenError("owner is not on a team");
     return { ownerId: candidate.id, teamId: candidate.teamId };
   }

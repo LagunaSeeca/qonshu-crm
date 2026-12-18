@@ -67,7 +67,14 @@ function windowLabel(m: UpcomingMeetingRow) {
   return end ?? "";
 }
 
-function PanelShell({ children, subtitle = true }: { children: React.ReactNode; subtitle?: boolean }) {
+/** The Tasks page for the same seven days the panel covers: today through the day a week ahead, in Baku dates. */
+export function weekAheadHref(now: Date): string {
+  const from = bakuToday(now);
+  const to = bakuToday(new Date(now.getTime() + 7 * DAY_MS));
+  return `/work?view=tasks&range=custom&from=${from}&to=${to}`;
+}
+
+function PanelShell({ children, subtitle = true, now }: { children: React.ReactNode; subtitle?: boolean; now: Date }) {
   const t = useT();
   return (
     <section aria-label={t("Upcoming meetings")}>
@@ -79,7 +86,7 @@ function PanelShell({ children, subtitle = true }: { children: React.ReactNode; 
           </CardTitle>
           <div className="flex items-center gap-3 text-xs text-muted-foreground">
             {subtitle && <span>{t("Next 7 days · Baku time")}</span>}
-            <Link href="/work" className="font-medium text-foreground underline-offset-4 hover:underline">
+            <Link href={weekAheadHref(now)} className="font-medium text-foreground underline-offset-4 hover:underline">
               {t("View all in My Work")}
             </Link>
           </div>
@@ -96,7 +103,7 @@ export function UpcomingMeetings({ data }: { data: UpcomingMeetingsData }) {
 
   if (failed) {
     return (
-      <PanelShell subtitle={false}>
+      <PanelShell subtitle={false} now={now}>
         <p className="text-sm text-muted-foreground">
           {t("Couldn't load upcoming meetings.")}{" "}
           <Link href="/dashboard" className="font-medium text-foreground underline underline-offset-4">
@@ -109,7 +116,7 @@ export function UpcomingMeetings({ data }: { data: UpcomingMeetingsData }) {
 
   const overdueLine =
     overdue > 0 ? (
-      <Link href="/work" className="mb-3 inline-flex rounded-4xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <Link href="/work?view=tasks&range=all&status=open" className="mb-3 inline-flex rounded-4xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <Badge
           variant="outline"
           className="text-amber-700 border-amber-300 bg-amber-50 dark:text-amber-400 dark:border-amber-700 dark:bg-amber-950 font-medium"
@@ -124,7 +131,7 @@ export function UpcomingMeetings({ data }: { data: UpcomingMeetingsData }) {
 
   if (meetings.length === 0) {
     return (
-      <PanelShell>
+      <PanelShell now={now}>
         {overdueLine}
         <div className="flex flex-col items-center gap-2 py-6 text-center">
           <CalendarClock className="size-8 opacity-40" aria-hidden />
@@ -166,7 +173,7 @@ export function UpcomingMeetings({ data }: { data: UpcomingMeetingsData }) {
   }
 
   return (
-    <PanelShell>
+    <PanelShell now={now}>
       {overdueLine}
       <div className="space-y-4">
         {groups.map((g) => (
@@ -215,7 +222,7 @@ export function UpcomingMeetings({ data }: { data: UpcomingMeetingsData }) {
         ))}
       </div>
       {more > 0 && (
-        <Link href="/work" className="mt-3 inline-block text-xs font-medium text-muted-foreground underline-offset-4 hover:underline">
+        <Link href={weekAheadHref(now)} className="mt-3 inline-block text-xs font-medium text-muted-foreground underline-offset-4 hover:underline">
           {t("+ {more} more this week", { more })}
         </Link>
       )}

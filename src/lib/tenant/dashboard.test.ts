@@ -797,7 +797,7 @@ describe("dashboard stats", () => {
       expect(s.links).toEqual({
         openLeads: "/crm/list?status=open&mine=1",
         won: `/crm/list?status=won&mine=1&${WON_PERIOD}`,
-        tasks: "/work",
+        tasks: `/work?view=tasks&range=all&status=open&person=${member.id}`,
       });
     });
 
@@ -807,7 +807,7 @@ describe("dashboard stats", () => {
       expect(s.links).toEqual({
         openLeads: `/crm/list?status=open&teamId=${team.id}`,
         won: `/crm/list?status=won&teamId=${team.id}&${WON_PERIOD}`,
-        tasks: "/work?who=team",
+        tasks: "/work?view=tasks&range=all&status=open",
       });
       // Never `mine=1` for an admin: the tiles count the team, so the list must not be narrowed.
       expect(s.links.openLeads).not.toContain("mine=1");
@@ -820,7 +820,7 @@ describe("dashboard stats", () => {
       expect(s.links).toEqual({
         openLeads: "/crm/list?status=open&teamId=all",
         won: `/crm/list?status=won&teamId=all&${WON_PERIOD}`,
-        tasks: "/work?who=team",
+        tasks: "/work?view=tasks&range=all&status=open",
       });
     });
   });

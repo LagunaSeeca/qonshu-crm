@@ -47,10 +47,19 @@ describe("UpcomingMeetings", () => {
     );
     const { rerender } = render(<UpcomingMeetings data={data({ meetings, overdue: 3, showOwner: true })} />);
     expect(screen.getByText("+ 2 more this week")).toBeInTheDocument();
-    expect(screen.getByText(/3 overdue meetings/).closest("a")).toHaveAttribute("href", "/work");
+    expect(screen.getByText(/3 overdue meetings/).closest("a")).toHaveAttribute("href", "/work?view=tasks&range=all&status=open");
     expect(screen.getAllByText("Aysel M.").length).toBeGreaterThan(0);
     rerender(<UpcomingMeetings data={data({ meetings, showOwner: false })} />);
     expect(screen.queryByText("Aysel M.")).not.toBeInTheDocument();
+  });
+
+  it("links 'more' and 'view all' to the exact seven days the panel covers, in Baku dates", () => {
+    const meetings = Array.from({ length: 8 }, (_, i) => row({ id: `m${i}`, title: `M${i}`, startAt: new Date(`2026-12-01T0${i}:30:00Z`) }));
+    render(<UpcomingMeetings data={data({ meetings, now: new Date("2026-12-09T21:00:00Z") })} />);
+    // 21:00Z is already 10 Dec in Baku, so the window is 10 Dec to 17 Dec.
+    const href = "/work?view=tasks&range=custom&from=2026-12-10&to=2026-12-17";
+    expect(screen.getByText("+ 2 more this week")).toHaveAttribute("href", href);
+    expect(screen.getByRole("link", { name: "View all in My Work" })).toHaveAttribute("href", href);
   });
 
   it("renders a NONE-parent row muted and unlinked", () => {

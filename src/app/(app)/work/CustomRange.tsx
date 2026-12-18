@@ -1,15 +1,16 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { DateRangeError, DateRangeInputs, useDateRangeDraft } from "@/components/PeriodControl";
-import { rangeHref, type CustomDates, type Range, type Who } from "./range";
+import { workHref, type WorkFilters, type WorkView } from "./board";
 
 /** PeriodControl's From/To pair for My Work. The URL is the state; this only holds half-typed dates. */
-export function CustomRange({ range: active, who, custom }: { range: Range; who: Who; custom?: CustomDates }) {
+export function CustomRange({ view, filters }: { view: WorkView; filters: WorkFilters }) {
   const router = useRouter();
+  const { range, custom } = filters;
   const dates = useDateRangeDraft(
     { from: custom?.from ?? "", to: custom?.to ?? "" },
-    [active, custom?.from, custom?.to].join("|"),
-    (range) => router.push(rangeHref("custom", who, range)),
+    [range, custom?.from, custom?.to].join("|"),
+    (next) => router.push(workHref(view, { ...filters, range: "custom", custom: next })),
   );
   return (
     <div className="flex flex-col gap-1.5">

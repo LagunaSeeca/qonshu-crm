@@ -324,6 +324,9 @@ model Task {
   // Optional free-text note from the plan form (capped at 2000 chars by the API, not the column).
   notes      String?
   done       Boolean   @default(false)
+  // When work began (Work board "In progress"); NULL = not started. Status is DERIVED, never stored
+  // (src/lib/work-board-types.ts workStatus): done -> DONE, else startedAt set -> IN_PROGRESS, else TODO.
+  startedAt  DateTime?
   assigneeId String?
   createdAt  DateTime  @default(now())
 
@@ -556,6 +559,8 @@ model AccountTask {
   dueDate    DateTime?
   notes      String?
   done       Boolean   @default(false)
+  // See Task.startedAt.
+  startedAt  DateTime?
   assigneeId String?
   createdAt  DateTime  @default(now())
 
@@ -868,6 +873,8 @@ model PlanEntry {
   // When it was ticked done; NULL while open. The dashboard counts a planner meeting by this, not by
   // `dueDate`. Written only together with `done` (plan-entries.ts completion).
   completedAt DateTime?
+  // See Task.startedAt.
+  startedAt   DateTime?
   assigneeId  String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
@@ -923,6 +930,9 @@ model ProspectPlan {
   startDate DateTime?
   endDate   DateTime?
   notes     String?
+  // Work board status, derived: completedAt set -> DONE, else startedAt set -> IN_PROGRESS, else TODO.
+  startedAt   DateTime?
+  completedAt DateTime?
   createdAt DateTime   @default(now())
   updatedAt DateTime   @updatedAt
   prospects Prospect[]

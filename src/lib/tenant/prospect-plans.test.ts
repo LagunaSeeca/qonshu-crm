@@ -75,10 +75,11 @@ describe("prospect plans", () => {
   it("create-with-buildings is atomic: a failing building leaves no plan and no buildings", async () => {
     const t = await fixture();
     const name = uniq("Dup ");
-    // Same building twice -> the second insert violates @@unique(companyId, ownerId, buildingKey).
+    // Same building twice: refused up front now, with the NAME (PlanBuildingsClashError -> 409). The
+    // unique index remains the backstop for a race; either way nothing is left behind.
     await expect(createPlan(testPrisma, t.suMember, {
       name: "Bayil", ...RANGE, buildings: [{ buildingName: name }, { buildingName: name }],
-    })).rejects.toMatchObject({ code: "P2002" });
+    })).rejects.toMatchObject({ buildings: [name] });
     expect(await testPrisma.prospectPlan.count()).toBe(0);
     expect(await testPrisma.prospect.count()).toBe(0);
   });

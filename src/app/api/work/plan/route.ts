@@ -43,6 +43,9 @@ const Body = z.object({
   mode: z.enum(["LEAD", "ACCOUNT", "NONE"]),
   leadId: z.string().min(1).optional(),
   accountId: z.string().min(1).optional(),
+  // mode NONE only: who the free-standing entry is FOR. Resolved by resolveAssignableOwner (member:
+  // ignored, always themself; team admin: own team; super admin: required).
+  ownerId: z.string().min(1).optional(),
 }).and(Activity).superRefine((b, ctx) => {
   // The time box must be a box. `dueAt` is the END, so an end at or before the start is not a
   // short meeting, it is a typo — and it would read as instantly overdue.
@@ -76,7 +79,7 @@ export async function POST(req: NextRequest) {
     // NO ROLE GATE ON THIS SWITCH. Each branch's service is the gate; adding a second one here
     // would be a copy that can drift from the one that actually protects the row.
     const result =
-      b.mode === "NONE" ? await planFreeEntry(prisma, user, activity)
+      b.mode === "NONE" ? await planFreeEntry(prisma, user, activity, b.ownerId)
       : b.mode === "ACCOUNT" ? await planAccountMeeting(prisma, user, b.accountId!, activity)
       : await planLeadMeeting(prisma, user, {
           leadId: b.leadId,

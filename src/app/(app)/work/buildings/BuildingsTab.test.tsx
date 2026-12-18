@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { BuildingsTab } from "./BuildingsTab";
-import { WorkTabs } from "./WorkTabs";
+import { WorkTabs } from "../WorkTabs";
+import { parseFilters } from "../board";
 import { DEFAULT_FILTERS, type Filters } from "./filters";
 import { overdueCount } from "./types";
 import type { ProspectRow } from "./types";
@@ -168,10 +169,11 @@ describe("overdue badge", () => {
   });
 
   it("shows on the Buildings tab label only when there is something overdue", () => {
-    const { unmount } = render(<WorkTabs view="upcoming" overdue={3} />);
+    const filters = parseFilters({});
+    const { unmount } = render(<WorkTabs view="board" filters={filters} overdueBuildings={3} />);
     expect(screen.getByRole("link", { name: /Buildings.*3 overdue/ })).toHaveAttribute("href", "/work?view=buildings");
     unmount();
-    render(<WorkTabs view="buildings" overdue={0} />);
+    render(<WorkTabs view="buildings" filters={filters} overdueBuildings={0} />);
     expect(screen.getByRole("link", { name: "Buildings" })).toHaveAttribute("aria-current", "page");
   });
 });

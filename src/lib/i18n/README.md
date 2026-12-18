@@ -39,6 +39,9 @@ monthName(month, t.locale)     // never toLocaleDateString / Intl with a hard-co
 | Won, Lost, Open | Qazanılıb, İtirilib, Açıq |
 | Task, Meeting, Call, Visit | Tapşırıq, Görüş, Zəng, Ziyarət |
 | My Work | İşlərim |
+| Board (the My Work view) | Lövhə |
+| Plan (a trip to an area), Plans | Plan, Planlar |
+| To do, In progress, Done (work status) | Görüləcək, İcrada, Tamamlanıb |
 | Plan buildings | Binaları planla |
 | Building manager | Bina üzrə menecer |
 | Owner / person in charge | Məsul şəxs |
