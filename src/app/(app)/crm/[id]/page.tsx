@@ -98,6 +98,7 @@ export default async function LeadDetailPage({ params }: { params: Promise<{ id:
         title: t.title,
         dueDate: t.dueDate ? t.dueDate.toISOString() : null,
         done: t.done,
+        cancelReason: t.cancelledAt ? t.cancelReason : null,
       }))}
       attachments={attachments.map((att) => ({
         id: att.id,

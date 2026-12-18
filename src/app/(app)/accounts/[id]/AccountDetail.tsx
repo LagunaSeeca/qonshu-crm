@@ -47,7 +47,7 @@ import type { MessageKey } from "@/lib/i18n/core";
 import { serverText } from "@/lib/i18n/server-text";
 
 type Activity = { id: string; kind: string; body: string; outcome: string | null; occurredAt: string; authorId: string | null };
-type Task = { id: string; title: string; dueDate: string | null; done: boolean };
+type Task = { id: string; title: string; dueDate: string | null; done: boolean; cancelReason?: string | null };
 type Ask = { id: string; title: string; detail: string | null; status: string; createdAt: string; resolvedAt: string | null };
 type Attachment = { id: string; filename: string; size: number; mime: string };
 type Member = { id: string; name: string };
@@ -723,7 +723,8 @@ export function AccountDetail({
                   ) : (
                     <ul className="space-y-2">
                       {tasks.map((task) => {
-                        const overdue = isOverdue(task.dueDate, task.done);
+                        const cancelled = !task.done && task.cancelReason != null;
+                        const overdue = !cancelled && isOverdue(task.dueDate, task.done);
                         return (
                           <li key={task.id} className="flex items-center gap-3 text-sm">
                             <button
@@ -738,8 +739,9 @@ export function AccountDetail({
                                 : <Circle className="size-4" />
                               }
                             </button>
-                            <span className={task.done ? "line-through text-muted-foreground flex-1 min-w-0" : "flex-1 min-w-0 text-foreground"}>
+                            <span className={task.done || cancelled ? "line-through text-muted-foreground flex-1 min-w-0" : "flex-1 min-w-0 text-foreground"}>
                               {task.title}
+                            {cancelled && <span className="block text-xs">{t("Cancelled")}: {task.cancelReason}</span>}
                             </span>
                             {task.dueDate && (
                               <span className="text-xs text-muted-foreground ml-auto shrink-0">

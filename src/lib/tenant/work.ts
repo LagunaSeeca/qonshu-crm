@@ -143,7 +143,8 @@ export function openWorkWhere(
   const planBase = planEntryScopeWhere(user);
   const companyId = leadBase.companyId;
   const me = user.id;
-  const open = { companyId, done: false };
+  // A cancelled item is closed: it is nobody's open work.
+  const open = { companyId, done: false, cancelledAt: null };
   const tail = extra ? [extra] : [];
   // "me" narrows with the SAME two arms on all three tables: delegated to me, or nobody's yet and
   // the parent is mine. MINE MEANS THE PERSON IN CHARGE, not everybody assigned to the lead: an
@@ -173,7 +174,7 @@ export function openWorkWhere(
     // Its OWN scope, not the lead's: being assigned to a colleague's lead must not show their planner.
     // NESTED, never spread: `{ ...planBase, OR: [...] }` would hand a MEMBER their whole
     // team's personal planners (scope.ts).
-    planEntry: { AND: [planBase, { done: false }, ...minePlan, ...tail] },
+    planEntry: { AND: [planBase, { done: false, cancelledAt: null }, ...minePlan, ...tail] },
   };
 }
 
@@ -458,7 +459,7 @@ export async function getUpcomingMeetings(
   const companyId = leadBase.companyId;
   const now = new Date();
   // `dueDate: { gte: now }` already excludes nulls, so an undated plan is never "upcoming".
-  const planned = { kind: "MEETING" as const, done: false, dueDate: { gte: now } };
+  const planned = { kind: "MEETING" as const, done: false, cancelledAt: null, dueDate: { gte: now } };
 
   const [leadRows, acctRows, planRows] = await Promise.all([
     db.task.findMany({
@@ -548,7 +549,7 @@ export async function countOverdueMeetings(
   // The same definition of overdue as tasks.ts isOverdue: open, dated, and the END of the box is
   // strictly in the past. `dueDate: { lt: now }` already excludes nulls, so an undated meeting is
   // never overdue.
-  const late = { kind: "MEETING" as const, done: false, dueDate: { lt: now } };
+  const late = { kind: "MEETING" as const, done: false, cancelledAt: null, dueDate: { lt: now } };
 
   const [leadCount, acctCount, planCount] = await Promise.all([
     db.task.count({ where: { companyId, lead: leadBase, ...late } }),

@@ -10,10 +10,12 @@ import { deleteWorkItem, updateWorkItem } from "./work-items";
 import { planFreeEntry } from "./work-plan";
 import { getWorkBoard, LOGGED_MEETING_CAP } from "./work-board";
 import {
-  setWorkItemStatus, readWritableItem, WorkItemParams, WorkStatusChangedError, type EditableWorkSource,
+  setWorkItemStatus, readWritableItem, WorkItemParams, WorkStatusBody, WorkStatusChangedError, type EditableWorkSource,
 } from "./work-status";
 import { workStatus, type WorkStatus } from "@/lib/work-board-types";
 import { AssigneeNoAccessError } from "./work-items";
+import { toggleTask } from "./tasks";
+import { countOverdueMeetings, getOpenWork, getUpcomingMeetings } from "./work";
 import { resolveAssignableOwner } from "./scope";
 import { createPlan, deletePlan, PlanBuildingsClashError } from "./prospect-plans";
 
@@ -523,5 +525,79 @@ describe("review fixes", () => {
     const sa = { ...su(await makeUser("SUPER_ADMIN")), companyId: w.team.companyId };
     await expect(resolveAssignableOwner(db, sa, w.foreignAdmin.id)).rejects.toBeInstanceOf(ForbiddenError);
     await expect(resolveAssignableOwner(db, sa, w.zakir.id)).resolves.toMatchObject({ ownerId: w.zakir.id });
+  });
+});
+
+describe("cancelling", () => {
+  beforeEach(resetDb);
+
+  it("cancels every kind of card with a reason, and reopening forgets it", async () => {
+    const w = await world(); const z = su(w.zakir);
+    const l = await lead(w.team, w.zakir, "L"); const a = await account(w.team, w.zakir, "A");
+    const own = { companyId: w.team.companyId, teamId: w.team.id, ownerId: w.zakir.id };
+    const past = { startAt: T("2026-12-08"), dueDate: T("2026-12-08", "11:00") };
+    const ids: [EditableWorkSource, string][] = [
+      ["LEAD_TASK", (await mkTask(l, "t", past)).id],
+      ["ACCOUNT_TASK", (await db.accountTask.create({ data: { companyId: a.companyId, accountId: a.id, title: "at", ...past } })).id],
+      ["PLAN_ENTRY", (await db.planEntry.create({ data: { ...own, title: "e", ...past } })).id],
+      ["BUILDING_PLAN", (await db.prospectPlan.create({ data: { ...own, name: "p", startDate: day("2026-12-08"), endDate: day("2026-12-08") } })).id],
+    ];
+    const week = W("2026-12-07", "2026-12-14");
+    expect((await getWorkBoard(db, z, week, NOW)).items.every((i) => i.overdue)).toBe(true);
+    for (const [src, id] of ids) await setWorkItemStatus(db, z, src, id, "CANCELLED", "TODO", "  Client is away ");
+    const b = await getWorkBoard(db, z, week, NOW);
+    expect(b.items).toHaveLength(4);
+    for (const i of b.items) expect(i).toMatchObject({ status: "CANCELLED", cancelReason: "Client is away", overdue: false });
+    // Closed work is not "left out" by other dates.
+    expect((await getWorkBoard(db, z, W("2026-12-21", "2026-12-28"), NOW)).outside).toEqual([]);
+    for (const [src, id] of ids) await setWorkItemStatus(db, z, src, id, "TODO", "CANCELLED");
+    for (const i of (await getWorkBoard(db, z, week, NOW)).items) expect(i).toMatchObject({ status: "TODO", cancelReason: null });
+  });
+
+  it("needs a reason, and a page that did not see the cancellation cannot undo it", async () => {
+    const w = await world(); const z = su(w.zakir);
+    const t = await mkTask(await lead(w.team, w.zakir, "L"), "t");
+    expect(WorkStatusBody.safeParse({ status: "CANCELLED", reason: "  " }).success).toBe(false);
+    expect(WorkStatusBody.safeParse({ status: "CANCELLED", reason: "x" }).success).toBe(true);
+    await expect(setWorkItemStatus(db, z, "LEAD_TASK", t.id, "CANCELLED", "TODO")).rejects.toThrow(RangeError);
+    await setWorkItemStatus(db, z, "LEAD_TASK", t.id, "CANCELLED", "TODO", "x");
+    await expect(setWorkItemStatus(db, z, "LEAD_TASK", t.id, "IN_PROGRESS")).rejects.toBeInstanceOf(WorkStatusChangedError);
+    await expect(setWorkItemStatus(db, su(w.aysel), "LEAD_TASK", t.id, "TODO", "CANCELLED")).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("un-logs a finished meeting that is cancelled, and ticking it done again ends the cancellation", async () => {
+    const w = await world(); const z = su(w.zakir);
+    const t = await mkTask(await lead(w.team, w.zakir, "L"), "Meet", { kind: "MEETING" });
+    await setWorkItemStatus(db, z, "LEAD_TASK", t.id, "DONE", "TODO");
+    await setWorkItemStatus(db, z, "LEAD_TASK", t.id, "CANCELLED", "DONE", "no show");
+    expect(await db.activity.count({ where: { kind: "MEETING" } })).toBe(0);
+    await toggleTask(db, z, t.id, true);
+    expect(await db.task.findUniqueOrThrow({ where: { id: t.id } })).toMatchObject({ done: true, cancelledAt: null, cancelReason: null });
+  });
+
+  it("leaves the open and overdue counts and the upcoming meetings", async () => {
+    const w = await world(); const z = su(w.zakir);
+    const l = await lead(w.team, w.zakir, "L");
+    const late = await mkTask(l, "late", { kind: "MEETING", dueDate: new Date(Date.now() - 86_400_000) });
+    const next = await mkTask(l, "next", { kind: "MEETING", dueDate: new Date(Date.now() + 86_400_000) });
+    const seen = async () => [(await getOpenWork(db, z, "me")).length, await countOverdueMeetings(db, z), (await getUpcomingMeetings(db, z, { limit: 5 })).length];
+    expect(await seen()).toEqual([2, 1, 1]);
+    for (const t of [late, next]) await setWorkItemStatus(db, z, "LEAD_TASK", t.id, "CANCELLED", "TODO", "x");
+    expect(await seen()).toEqual([0, 0, 0]);
+  });
+});
+
+describe("dates are the planned ones, never the day a card was made", () => {
+  beforeEach(resetDb);
+
+  it("keeps next week's work, created this week, out of this week", async () => {
+    const w = await world(); const z = su(w.zakir);
+    const own = { companyId: w.team.companyId, teamId: w.team.id, ownerId: w.zakir.id, createdAt: NOW };
+    const l = await lead(w.team, w.zakir, "L");
+    await mkTask(l, "task", { createdAt: NOW, dueDate: T("2026-12-16", "23:59") });
+    await db.planEntry.create({ data: { ...own, title: "meeting", kind: "MEETING", startAt: T("2026-12-15"), dueDate: T("2026-12-15", "11:00") } });
+    await db.prospectPlan.create({ data: { ...own, name: "plan", startDate: day("2026-12-14"), endDate: day("2026-12-18") } });
+    expect(titles(await getWorkBoard(db, z, W("2026-12-07", "2026-12-14"), NOW))).toEqual([]);
+    expect(titles(await getWorkBoard(db, z, W("2026-12-14", "2026-12-21"), NOW))).toEqual(["meeting", "plan", "task"]);
   });
 });

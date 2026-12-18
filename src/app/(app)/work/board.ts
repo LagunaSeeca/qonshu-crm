@@ -5,6 +5,7 @@ import { bakuToday, fmtBaku } from "@/lib/baku-time";
 import type { MessageKey, Translator } from "@/lib/i18n/core";
 import {
   WORK_STATUSES,
+  isClosed,
   type WorkBoard,
   type WorkBoardItem,
   type WorkItemType,
@@ -41,13 +42,14 @@ export type WorkFilters = {
   late?: boolean;
 };
 
-const STATUS_PARAM: Record<WorkStatus, string> = { TODO: "todo", IN_PROGRESS: "in_progress", DONE: "done" };
+const STATUS_PARAM: Record<WorkStatus, string> = { TODO: "todo", IN_PROGRESS: "in_progress", DONE: "done", CANCELLED: "cancelled" };
 const OPEN: WorkStatus[] = ["TODO", "IN_PROGRESS"];
 
 export const STATUS_LABELS: Record<WorkStatus, MessageKey> = {
   TODO: "To do",
   IN_PROGRESS: "In progress",
   DONE: "Done",
+  CANCELLED: "Cancelled",
 };
 
 const first = (v: string | string[] | undefined) => (typeof v === "string" ? v : "");
@@ -116,7 +118,7 @@ export function applyFilters(items: readonly WorkBoardItem[], f: Pick<WorkFilter
     (i) =>
       (f.person.length === 0 || (i.personId !== null && f.person.includes(i.personId))) &&
       (f.status.length === 0 || f.status.includes(i.status)) &&
-      (!f.late || (i.status !== "DONE" && (i.overdue || (!i.startAt && !i.dueAt)))),
+      (!f.late || (!isClosed(i.status) && (i.overdue || (!i.startAt && !i.dueAt)))),
   );
 }
 
@@ -166,10 +168,10 @@ export const UNASSIGNED_ID = "__none";
 export type StatusCounts = Record<WorkStatus, number> & { overdue: number };
 
 export function countStatuses(items: readonly WorkBoardItem[]): StatusCounts {
-  const c: StatusCounts = { TODO: 0, IN_PROGRESS: 0, DONE: 0, overdue: 0 };
+  const c: StatusCounts = { TODO: 0, IN_PROGRESS: 0, DONE: 0, CANCELLED: 0, overdue: 0 };
   for (const i of items) {
     c[i.status] += 1;
-    if (i.overdue && i.status !== "DONE") c.overdue += 1;
+    if (i.overdue && !isClosed(i.status)) c.overdue += 1;
   }
   return c;
 }
@@ -223,7 +225,7 @@ export function groupByPerson(
 }
 
 export function byStatus(items: readonly WorkBoardItem[]): Record<WorkStatus, WorkBoardItem[]> {
-  const out: Record<WorkStatus, WorkBoardItem[]> = { TODO: [], IN_PROGRESS: [], DONE: [] };
+  const out: Record<WorkStatus, WorkBoardItem[]> = { TODO: [], IN_PROGRESS: [], DONE: [], CANCELLED: [] };
   for (const i of sortItems(items)) out[i.status].push(i);
   return out;
 }
@@ -246,9 +248,9 @@ export function statusUrl(i: Pick<WorkBoardItem, "source" | "id">): string {
   return `/api/work/items/${i.source}/${encodeURIComponent(i.id)}/status`;
 }
 
-/** What the card shows while a change is on its way: done is never overdue. */
-export function withStatus(i: WorkBoardItem, status: WorkStatus): WorkBoardItem {
-  return { ...i, status, overdue: status === "DONE" ? false : i.overdue };
+/** What the card shows while a change is on its way: a closed card is never overdue. */
+export function withStatus(i: WorkBoardItem, status: WorkStatus, reason?: string): WorkBoardItem {
+  return { ...i, status, cancelReason: status === "CANCELLED" ? reason ?? i.cancelReason : null, overdue: isClosed(status) ? false : i.overdue };
 }
 
 // ---------------------------------------------------------------- labels

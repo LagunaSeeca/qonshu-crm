@@ -129,6 +129,7 @@ export default async function AccountDetailPage({ params }: { params: Promise<{ 
         title: t.title,
         dueDate: t.dueDate ? t.dueDate.toISOString() : null,
         done: t.done,
+        cancelReason: t.cancelledAt ? t.cancelReason : null,
       }))}
       asks={asks.map((k) => ({
         id: k.id,

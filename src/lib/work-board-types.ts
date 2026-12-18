@@ -1,13 +1,19 @@
 // The shape the Work board is built from. Client-safe: no server imports.
 
 // DERIVED, NEVER STORED. Every work table keeps `done` (or `completedAt` for a building plan) as the
-// one record of completion, and `startedAt` as the one record of being under way. A stored status
-// column beside `done` could disagree with it; these two cannot.
-export const WORK_STATUSES = ["TODO", "IN_PROGRESS", "DONE"] as const;
+// one record of completion, `cancelledAt` of being called off and `startedAt` of being under way. A stored status
+// column beside `done` could disagree with it; these cannot.
+export const WORK_STATUSES = ["TODO", "IN_PROGRESS", "DONE", "CANCELLED"] as const;
 export type WorkStatus = (typeof WORK_STATUSES)[number];
 
-export function workStatus(row: { done: boolean; startedAt: Date | string | null }): WorkStatus {
+/** Finished one way or the other: never overdue, never counted as open. */
+export const isClosed = (s: WorkStatus) => s === "DONE" || s === "CANCELLED";
+
+export const CANCEL_REASON_MAX = 500;
+
+export function workStatus(row: { done: boolean; startedAt: Date | string | null; cancelledAt?: Date | string | null }): WorkStatus {
   if (row.done) return "DONE";
+  if (row.cancelledAt) return "CANCELLED";
   return row.startedAt ? "IN_PROGRESS" : "TODO";
 }
 
@@ -27,7 +33,9 @@ export type WorkBoardItem = {
   kind: "TASK" | "CALL" | "MEETING" | "EMAIL" | null;
   title: string;
   status: WorkStatus;
-  /** Not DONE and its end is in the past. A building plan is late only after its last day ends. */
+  /** Why it was called off. Null unless CANCELLED. */
+  cancelReason: string | null;
+  /** Still open and its end is in the past. A building plan is late only after its last day ends. */
   overdue: boolean;
   /** The responsible person: the assignee, else the owner of the record. */
   personId: string | null;

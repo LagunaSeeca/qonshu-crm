@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { assertCan, isAdmin, ForbiddenError, NotFoundError, type SessionUser } from "@/lib/auth/guards";
-import { WORK_STATUSES, workStatus, type WorkStatus } from "@/lib/work-board-types";
+import { CANCEL_REASON_MAX, WORK_STATUSES, isClosed, workStatus, type WorkStatus } from "@/lib/work-board-types";
 import { toggleTask } from "./tasks";
 import { getLead } from "./leads";
 import { getWritableAccount } from "./accounts";
@@ -19,6 +19,8 @@ import { getPlanEntry, togglePlanEntry } from "./plan-entries";
 //                same refusal (NotFoundError -> 404) for a real out-of-scope id and an invented one.
 //   startedAt -- set on IN_PROGRESS (kept if already set, so repeating the move does not reset it),
 //                cleared on TODO, and left alone on DONE (a finished card remembers it was started).
+//   cancelledAt, cancelReason -- set together on CANCELLED, cleared on every other status. `startedAt` is
+//                kept, as on DONE.
 // The toggle ALWAYS runs first, even when `done` will not change, because it is the permission check
 // for the startedAt write that follows. It is idempotent: ticking a done task re-matches nothing in
 // toggleTask's conditional update, so the same status twice logs ONE meeting.
@@ -41,6 +43,10 @@ export const WorkStatusBody = z.object({
   status: z.enum(WORK_STATUSES),
   // The status the client last SAW. If the row has moved on, nothing is written and the answer is 409.
   from: z.enum(WORK_STATUSES).optional(),
+  // Why it was called off. Required for CANCELLED and meaningless for anything else.
+  reason: z.string().trim().max(CANCEL_REASON_MAX).optional(),
+}).superRefine((b, ctx) => {
+  if (b.status === "CANCELLED" && !b.reason) ctx.addIssue({ code: "custom", path: ["reason"], message: "reason is required to cancel" });
 });
 export const WorkItemParams = z.object({
   source: z.enum(EDITABLE_WORK_SOURCES), id: z.string().min(1).max(64),
@@ -54,7 +60,7 @@ export class WorkStatusChangedError extends Error {
 }
 
 export type WritableItem = {
-  done: boolean; startedAt: Date | null;
+  done: boolean; startedAt: Date | null; cancelledAt: Date | null;
   kind: "TASK" | "CALL" | "MEETING" | "EMAIL" | null; startAt: Date | null; dueDate: Date | null;
 };
 
@@ -86,10 +92,10 @@ export async function readWritableItem(
   }
   const p = await db.prospectPlan.findFirst({
     where: { AND: [planEntryScopeWhere(user), { id }] },
-    select: { startedAt: true, completedAt: true },
+    select: { startedAt: true, completedAt: true, cancelledAt: true },
   });
   if (!p) throw new NotFoundError("plan not in scope");
-  return { done: p.completedAt != null, startedAt: p.startedAt, kind: null, startAt: null, dueDate: null };
+  return { done: p.completedAt != null, startedAt: p.startedAt, cancelledAt: p.cancelledAt, kind: null, startAt: null, dueDate: null };
 }
 
 // ONE MOVE AT A TIME PER CARD. A transaction-scoped advisory lock keyed on the card serializes
@@ -105,8 +111,10 @@ async function withCardLock<T>(db: PrismaClient, key: string, fn: () => Promise<
 
 export async function setWorkItemStatus(
   db: PrismaClient, user: SessionUser, source: EditableWorkSource, id: string, status: WorkStatus,
-  from?: WorkStatus,
+  from?: WorkStatus, reason?: string,
 ): Promise<WorkStatusResult> {
+  const why = status === "CANCELLED" ? reason?.trim() : undefined;
+  if (status === "CANCELLED" && !why) throw new RangeError("reason is required to cancel");
   // Authorize BEFORE locking or comparing anything: a 409 must never answer for an id the caller
   // cannot reach.
   await readWritableItem(db, user, source, id);
@@ -115,29 +123,24 @@ export async function setWorkItemStatus(
     const curStatus = workStatus(cur);
     if (from !== undefined && from !== curStatus) throw new WorkStatusChangedError(curStatus);
     // UN-COMPLETING IS EXPLICIT. TODO <-> IN_PROGRESS must never reopen a card somebody else has
-    // finished (it would also delete the meeting their tick logged), so leaving DONE needs the
-    // client to say it saw DONE.
-    if (cur.done && status !== "DONE" && from !== "DONE") throw new WorkStatusChangedError(curStatus);
+    // finished (it would also delete the meeting their tick logged) or cancelled (it would lose the
+    // reason), so leaving either needs the client to say it saw that status.
+    if (isClosed(curStatus) && status !== curStatus && from !== curStatus) throw new WorkStatusChangedError(curStatus);
     if (curStatus === status) return { source, id, status };
 
     const wantDone = status === "DONE";
-    const next = status === "IN_PROGRESS" ? cur.startedAt ?? new Date() : status === "TODO" ? null : cur.startedAt;
+    const startedAt = status === "IN_PROGRESS" ? cur.startedAt ?? new Date() : status === "TODO" ? null : cur.startedAt;
+    const facts = { startedAt, cancelledAt: why ? new Date() : null, cancelReason: why ?? null };
     // Through the table's own toggle whenever `done` changes: it logs / removes the MEETING activity.
     if (cur.done !== wantDone) {
       if (source === "LEAD_TASK") await toggleTask(db, user, id, wantDone);
       else if (source === "ACCOUNT_TASK") await toggleAccountTask(db, user, id, wantDone);
       else if (source === "PLAN_ENTRY") await togglePlanEntry(db, user, id, wantDone);
     }
-    const same = next?.getTime() === cur.startedAt?.getTime();
-    if (source === "LEAD_TASK") { if (!same) await db.task.update({ where: { id }, data: { startedAt: next } }); }
-    else if (source === "ACCOUNT_TASK") { if (!same) await db.accountTask.update({ where: { id }, data: { startedAt: next } }); }
-    else if (source === "PLAN_ENTRY") { if (!same) await db.planEntry.update({ where: { id }, data: { startedAt: next } }); }
-    else {
-      await db.prospectPlan.update({
-        where: { id },
-        data: { startedAt: next, completedAt: wantDone ? new Date() : null },
-      });
-    }
-    return { source, id, status: workStatus({ done: wantDone, startedAt: next }) };
+    if (source === "LEAD_TASK") await db.task.update({ where: { id }, data: facts });
+    else if (source === "ACCOUNT_TASK") await db.accountTask.update({ where: { id }, data: facts });
+    else if (source === "PLAN_ENTRY") await db.planEntry.update({ where: { id }, data: facts });
+    else await db.prospectPlan.update({ where: { id }, data: { ...facts, completedAt: wantDone ? new Date() : null } });
+    return { source, id, status };
   });
 }

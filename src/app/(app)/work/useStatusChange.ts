@@ -12,7 +12,7 @@ import { refusalKey } from "./forms";
 //   saving  the request is on its way. A second move on the card is refused until it settles.
 //   saved   the server accepted it. Kept only until a list arrives that shows it, so a refresh that
 //           another card started cannot flash the old status back.
-type Pending = { status: WorkStatus; from: WorkStatus; saving: boolean };
+type Pending = { status: WorkStatus; from: WorkStatus; reason?: string; saving: boolean };
 
 /**
  * OPTIMISTIC STATUS CHANGES. The card moves the moment it is dropped or picked; the request follows
@@ -23,6 +23,8 @@ export function useStatusChange(items: WorkBoardItem[]) {
   const t = useT();
   const router = useRouter();
   const [pending, setPending] = useState<Record<string, Pending>>({});
+  // Cancelling needs a reason, so that one move waits for the dialog before anything is sent.
+  const [cancelling, setCancelling] = useState<WorkBoardItem | null>(null);
 
   // A saved change is forgotten once the list stops showing the status it started from: either
   // the server caught up, or someone else moved the card again, and then the server's copy rules.
@@ -43,14 +45,15 @@ export function useStatusChange(items: WorkBoardItem[]) {
   }, [items]);
 
   const shown = useMemo(
-    () => items.map((i) => (pending[i.key] ? withStatus(i, pending[i.key].status) : i)),
+    () => items.map((i) => (pending[i.key] ? withStatus(i, pending[i.key].status, pending[i.key].reason) : i)),
     [items, pending],
   );
   const saving = useMemo(() => new Set(Object.keys(pending).filter((k) => pending[k].saving)), [pending]);
 
-  async function change(item: WorkBoardItem, status: WorkStatus) {
+  async function change(item: WorkBoardItem, status: WorkStatus, reason?: string) {
     const shownStatus = pending[item.key]?.status ?? item.status;
     if (!canChangeStatus(item) || shownStatus === status || pending[item.key]?.saving) return;
+    if (status === "CANCELLED" && !reason) return setCancelling(item);
     const key = item.key;
     const drop = () =>
       setPending((p) => {
@@ -58,13 +61,13 @@ export function useStatusChange(items: WorkBoardItem[]) {
         delete next[key];
         return next;
       });
-    setPending((p) => ({ ...p, [key]: { status, from: shownStatus, saving: true } }));
+    setPending((p) => ({ ...p, [key]: { status, from: shownStatus, reason, saving: true } }));
     const fallback = t("Couldn't change the status. Please try again.");
     try {
       const res = await fetch(statusUrl(item), {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ status, from: shownStatus }),
+        body: JSON.stringify({ status, from: shownStatus, reason }),
       });
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as Record<string, unknown> | null;
@@ -82,5 +85,13 @@ export function useStatusChange(items: WorkBoardItem[]) {
     }
   }
 
-  return { shown, change, saving };
+  const cancelDialog = {
+    item: cancelling,
+    onClose: () => setCancelling(null),
+    onConfirm: (reason: string) => {
+      if (cancelling) void change(cancelling, "CANCELLED", reason);
+      setCancelling(null);
+    },
+  };
+  return { shown, change, saving, cancelDialog };
 }

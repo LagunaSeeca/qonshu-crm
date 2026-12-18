@@ -214,7 +214,13 @@ function Body({ item, people, onClose }: { item: WorkBoardItem; people?: { id: s
       </DialogHeader>
       <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-2 text-sm">
         <dt className="text-muted-foreground">{t("Status")}</dt>
-        <dd>{t(STATUS_LABELS[item.status])}{item.overdue && item.status !== "DONE" ? ` · ${t("Overdue")}` : ""}</dd>
+        <dd>{t(STATUS_LABELS[item.status])}{item.overdue ? ` · ${t("Overdue")}` : ""}</dd>
+        {item.status === "CANCELLED" && item.cancelReason && (
+          <>
+            <dt className="text-muted-foreground">{t("Reason")}</dt>
+            <dd className="whitespace-pre-wrap break-words">{item.cancelReason}</dd>
+          </>
+        )}
         <dt className="text-muted-foreground">{t("When")}</dt>
         <dd>{whenLabel(item, t)}</dd>
         <dt className="text-muted-foreground">{t("Person in charge")}</dt>

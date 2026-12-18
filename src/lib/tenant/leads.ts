@@ -404,10 +404,10 @@ export async function listLeadCards(db: PrismaClient, user: SessionUser, opts?: 
       stage: { select: { requiresContact: true, requiresMeeting: true, type: true } },
       activities: { orderBy: { occurredAt: "desc" }, take: 1, select: { occurredAt: true } },
       tasks: {
-        where: { done: false, dueDate: { not: null } },
+        where: { done: false, cancelledAt: null, dueDate: { not: null } },
         orderBy: { dueDate: "asc" }, take: 1, select: { dueDate: true, kind: true },
       },
-      _count: { select: { tasks: { where: { done: false, dueDate: { lt: new Date() } } } } },
+      _count: { select: { tasks: { where: { done: false, cancelledAt: null, dueDate: { lt: new Date() } } } } },
     },
   });
 
@@ -531,7 +531,7 @@ export async function getLeadForView(
       assignments: ASSIGNEES,
       stage: { select: { name: true, type: true, requiresContact: true, requiresMeeting: true } },
       tasks: {
-        where: { done: false, dueDate: { not: null } },
+        where: { done: false, cancelledAt: null, dueDate: { not: null } },
         orderBy: { dueDate: "asc" }, take: 1, select: { dueDate: true, kind: true },
       },
     },

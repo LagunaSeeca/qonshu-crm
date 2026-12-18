@@ -14,11 +14,12 @@ import { useT } from "@/lib/i18n/client";
 import { cn } from "@/lib/utils";
 import { WORK_STATUSES, type WorkBoardItem, type WorkStatus } from "@/lib/work-board-types";
 import { STATUS_LABELS, byStatus, canChangeStatus } from "./board";
+import { CancelDialog } from "./CancelDialog";
 import { CardDetails } from "./CardDetails";
 import { useStatusChange } from "./useStatusChange";
 import { WorkCard } from "./WorkCard";
 
-// To do / In progress / Done, side by side. A card moves by drag (the Sales board's approach: a few
+// To do / In progress / Done / Cancelled, side by side. A card moves by drag (the Sales board's approach: a few
 // pixels of movement before a drag starts, so a click still opens the card) or by the status menu
 // on the card itself, which is the way for a keyboard or a phone.
 
@@ -86,7 +87,7 @@ function Column({
 }
 
 export function StatusColumns({ items, people }: { items: WorkBoardItem[]; people?: { id: string; name: string }[] }) {
-  const { shown, change, saving } = useStatusChange(items);
+  const { shown, change, saving, cancelDialog } = useStatusChange(items);
   const [open, setOpen] = useState<string | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
   const groups = byStatus(shown);
@@ -102,12 +103,13 @@ export function StatusColumns({ items, people }: { items: WorkBoardItem[]; peopl
     <>
       {/* A fixed id: dnd-kit otherwise numbers its aria ids, and server and browser disagree. */}
       <DndContext id="work-status-columns" sensors={sensors} onDragEnd={onDragEnd}>
-        <div className="grid items-start gap-4 md:grid-cols-3">
+        <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-4">
           {WORK_STATUSES.map((s) => (
             <Column key={s} status={s} items={groups[s]} saving={saving} onOpen={(i) => setOpen(i.key)} onStatus={change} />
           ))}
         </div>
       </DndContext>
+      <CancelDialog {...cancelDialog} />
       <CardDetails item={opened} people={people} onClose={() => setOpen(null)} />
     </>
   );

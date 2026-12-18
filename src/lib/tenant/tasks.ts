@@ -115,11 +115,11 @@ export async function toggleTask(db: PrismaClient, user: SessionUser, taskId: st
       return task;
     });
   }
-  if (found.kind !== "MEETING") return db.task.update({ where: { id: taskId }, data: { done: true } });
+  if (found.kind !== "MEETING") return db.task.update({ where: { id: taskId }, data: { done: true, cancelledAt: null, cancelReason: null } });
   return db.$transaction(async (tx) => {
     // A conditional update IS the false -> true transition, atomically: two concurrent ticks of the
     // same task cannot both match `done: false`, so only one of them logs the meeting.
-    const flipped = await tx.task.updateMany({ where: { id: taskId, done: false }, data: { done: true } });
+    const flipped = await tx.task.updateMany({ where: { id: taskId, done: false }, data: { done: true, cancelledAt: null, cancelReason: null } });
     if (flipped.count === 1) {
       // THE COMPLETION MOMENT, not `startAt`: `occurredAt` is what the dashboard's period filter
       // reads, and a meeting ticked off today is work done today even if it had been planned for

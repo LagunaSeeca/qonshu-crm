@@ -2,7 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { can, type SessionUser } from "@/lib/auth/guards";
 import { BAKU_UTC_OFFSET_HOURS } from "@/lib/baku-time";
 import {
-  workStatus,
+  isClosed, workStatus,
   type WorkBoard, type WorkBoardItem, type WorkItemType, type WorkSource, type WorkStatus, type WorkWindow,
 } from "@/lib/work-board-types";
 import { canWriteParentTasks } from "./work-status";
@@ -131,7 +131,7 @@ export async function getWorkBoard(
       where: { AND: [{ companyId, lead: leadBase }, ...memberTaskArms, ...taskWindow()] },
       select: {
         id: true, title: true, kind: true, startAt: true, dueDate: true, notes: true, done: true,
-        startedAt: true, assigneeId: true, leadId: true,
+        startedAt: true, cancelledAt: true, cancelReason: true, assigneeId: true, leadId: true,
         lead: { select: { title: true, companyName: true, ownerId: true } },
       },
     }),
@@ -139,7 +139,7 @@ export async function getWorkBoard(
       where: { AND: [{ companyId, account: acctBase }, ...memberAcctArms, ...taskWindow()] },
       select: {
         id: true, title: true, kind: true, startAt: true, dueDate: true, notes: true, done: true,
-        startedAt: true, assigneeId: true, accountId: true,
+        startedAt: true, cancelledAt: true, cancelReason: true, assigneeId: true, accountId: true,
         account: { select: { name: true, accountManagerId: true } },
       },
     }),
@@ -147,14 +147,14 @@ export async function getWorkBoard(
       where: { AND: [planBase, ...memberPlanArms, ...plannerWindow] },
       select: {
         id: true, title: true, kind: true, startAt: true, dueDate: true, notes: true, done: true,
-        completedAt: true, startedAt: true, assigneeId: true, ownerId: true,
+        completedAt: true, startedAt: true, cancelledAt: true, cancelReason: true, assigneeId: true, ownerId: true,
       },
     }),
     db.prospectPlan.findMany({
       where: { AND: [planBase, ...planWindow] },
       select: {
         id: true, name: true, areaName: true, startDate: true, endDate: true, notes: true, ownerId: true,
-        startedAt: true, completedAt: true,
+        startedAt: true, completedAt: true, cancelledAt: true, cancelReason: true,
         prospects: { select: { id: true, buildingName: true, promotedLeadId: true }, orderBy: { buildingName: "asc" } },
       },
     }),
@@ -219,7 +219,7 @@ export async function getWorkBoard(
   function place(
     item: WorkBoardItem, span: Span, completedAt: Date | null,
   ) {
-    const done = item.status === "DONE";
+    const done = isClosed(item.status);
     const hasDates = span.start != null || span.end != null;
     if (!window || inWindow(span, completedAt, done, window)) { items.push(item); return; }
     if (done) return;
@@ -233,19 +233,22 @@ export async function getWorkBoard(
   type TaskLike = {
     id: string; title: string; kind: "TASK" | "CALL" | "MEETING" | "EMAIL"; startAt: Date | null;
     dueDate: Date | null; notes: string | null; done: boolean; startedAt: Date | null; assigneeId: string | null;
+    cancelledAt: Date | null; cancelReason: string | null;
   };
   function taskItem(
     source: WorkSource, t: TaskLike, ownerId: string | null,
     parent: WorkBoardItem["parent"], canEdit: boolean, completedAt: Date | null,
   ) {
     const personId = t.assigneeId ?? ownerId;
+    const status = workStatus(t);
     place({
       key: `${source}-${t.id}`, source, id: t.id, type: taskType(t.kind), kind: t.kind, title: t.title,
-      status: workStatus(t), overdue: !t.done && t.dueDate != null && t.dueDate.getTime() < nowMs,
+      status, cancelReason: status === "CANCELLED" ? t.cancelReason : null,
+      overdue: !isClosed(status) && t.dueDate != null && t.dueDate.getTime() < nowMs,
       personId, personName: personId ? nameOf.get(personId) ?? "—" : "—",
       startAt: t.startAt?.toISOString() ?? null, dueAt: t.dueDate?.toISOString() ?? null,
       notes: t.notes, parent, areaName: null, buildings: [], canEdit,
-    }, { start: t.startAt?.getTime() ?? null, end: t.dueDate?.getTime() ?? null, endInclusive: true }, completedAt);
+    }, { start: t.startAt?.getTime() ?? null, end: t.dueDate?.getTime() ?? null, endInclusive: true }, completedAt ?? t.cancelledAt);
   }
 
   for (const t of tasks) {
@@ -266,7 +269,7 @@ export async function getWorkBoard(
   }
 
   for (const p of plans) {
-    const done = p.completedAt != null;
+    const status = workStatus({ done: p.completedAt != null, startedAt: p.startedAt, cancelledAt: p.cancelledAt });
     const first = p.startDate ?? p.endDate;
     const last = p.endDate ?? p.startDate;
     // endDate is an inclusive last DAY, stored as Baku midnight of that day (the form sends
@@ -275,14 +278,14 @@ export async function getWorkBoard(
     const endExclusive = last ? bakuDayStart(last) + DAY : null;
     place({
       key: `BUILDING_PLAN-${p.id}`, source: "BUILDING_PLAN", id: p.id, type: "PLAN", kind: null,
-      title: p.name, status: workStatus({ done, startedAt: p.startedAt }),
-      overdue: !done && endExclusive != null && endExclusive <= nowMs,
+      title: p.name, status, cancelReason: status === "CANCELLED" ? p.cancelReason : null,
+      overdue: !isClosed(status) && endExclusive != null && endExclusive <= nowMs,
       personId: p.ownerId, personName: nameOf.get(p.ownerId) ?? "—",
       startAt: iso(start), dueAt: p.endDate ? iso(bakuDayStart(p.endDate)) : iso(start),
       notes: p.notes, parent: null, areaName: p.areaName,
       buildings: p.prospects.map((b) => ({ id: b.id, name: b.buildingName, leadId: b.promotedLeadId })),
       canEdit: true,
-    }, { start, end: endExclusive, endInclusive: false }, p.completedAt);
+    }, { start, end: endExclusive, endInclusive: false }, p.completedAt ?? p.cancelledAt);
   }
 
   // Logged meetings are DONE history on one instant; already windowed in SQL (or capped when not).
@@ -297,7 +300,7 @@ export async function getWorkBoard(
   ): WorkBoardItem {
     return {
       key: `LOGGED_MEETING-${id}`, source: "LOGGED_MEETING", id, type: "MEETING", kind: "MEETING",
-      title: body, status: "DONE", overdue: false,
+      title: body, status: "DONE", cancelReason: null, overdue: false,
       personId, personName: personId ? nameOf.get(personId) ?? "—" : "—",
       startAt: at.toISOString(), dueAt: at.toISOString(), notes: outcome, parent,
       areaName: null, buildings: [], canEdit: false,

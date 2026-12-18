@@ -99,7 +99,7 @@ export function WorkCard({
       <CardContent className="space-y-2 p-3">
         <div className="flex flex-wrap items-center gap-1.5">
           <TypeBadge item={item} />
-          {item.overdue && item.status !== "DONE" && (
+          {item.overdue && (
             <Badge variant="outline" className={cn("gap-1 text-[11px] font-medium", OVERDUE)}>
               <AlertTriangle className="size-3" aria-hidden />
               {t("Overdue")}
@@ -116,14 +116,14 @@ export function WorkCard({
         <button
           type="button"
           onClick={() => onOpen(item)}
-          className={cn("block w-full rounded text-left text-sm font-medium leading-snug text-foreground hover:underline", FOCUS)}
+          className={cn("block w-full rounded text-left text-sm font-medium leading-snug text-foreground hover:underline", item.status === "CANCELLED" && "text-muted-foreground line-through", FOCUS)}
         >
           {t.dyn(item.title)}
         </button>
 
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <CalendarClock className="size-3 shrink-0" aria-hidden />
-          <span className={cn(item.overdue && item.status !== "DONE" && "text-amber-700 dark:text-amber-400")}>
+          <span className={cn(item.overdue && "text-amber-700 dark:text-amber-400")}>
             {whenLabel(item, t)}
           </span>
         </p>
@@ -138,6 +138,12 @@ export function WorkCard({
         {item.source === "LOGGED_MEETING" && item.notes && (
           <p className="line-clamp-2 break-words text-xs text-muted-foreground" title={item.notes}>
             <span className="font-medium">{t("Outcome")}:</span> {item.notes}
+          </p>
+        )}
+
+        {item.status === "CANCELLED" && item.cancelReason && (
+          <p className="line-clamp-3 break-words rounded-md bg-muted px-2 py-1 text-xs text-foreground/80" title={item.cancelReason}>
+            <span className="font-medium">{t("Reason")}:</span> {item.cancelReason}
           </p>
         )}
 

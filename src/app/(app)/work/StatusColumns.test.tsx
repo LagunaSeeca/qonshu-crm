@@ -52,6 +52,21 @@ describe("status columns", () => {
     expect(toast.error).not.toHaveBeenCalled();
   });
 
+  it("asks why before cancelling, sends the reason and shows it on the card", async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+    render(<StatusColumns items={[card({ id: "a", title: "Call back", overdue: true })]} />);
+    fireEvent.change(select("Call back"), { target: { value: "CANCELLED" } });
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Mark as cancelled" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Write the reason.");
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: " Client is away " } });
+    fireEvent.click(screen.getByRole("button", { name: "Mark as cancelled" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ status: "CANCELLED", from: "TODO", reason: "Client is away" });
+    await waitFor(() => expect(within(column("Cancelled")).getByText("Client is away", { exact: false })).toBeInTheDocument());
+    expect(screen.queryByText("Overdue")).not.toBeInTheDocument();
+  });
+
   it("puts the card back and says so when the server refuses", async () => {
     fetchMock.mockResolvedValue({ ok: false, status: 403, json: async () => ({ error: "forbidden" }) });
     render(<StatusColumns items={[card({ id: "a", title: "Call back" })]} />);

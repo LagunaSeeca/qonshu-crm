@@ -113,9 +113,9 @@ export async function toggleAccountTask(db: PrismaClient, user: SessionUser, tas
       return task;
     });
   }
-  if (found.kind !== "MEETING") return db.accountTask.update({ where: { id: taskId }, data: { done: true } });
+  if (found.kind !== "MEETING") return db.accountTask.update({ where: { id: taskId }, data: { done: true, cancelledAt: null, cancelReason: null } });
   return db.$transaction(async (tx) => {
-    const flipped = await tx.accountTask.updateMany({ where: { id: taskId, done: false }, data: { done: true } });
+    const flipped = await tx.accountTask.updateMany({ where: { id: taskId, done: false }, data: { done: true, cancelledAt: null, cancelReason: null } });
     if (flipped.count === 1) {
       // THE COMPLETION MOMENT, not `startAt` -- the dashboard's period filter reads occurredAt, and a
       // meeting ticked off today is work done today.

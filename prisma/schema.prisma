@@ -327,6 +327,9 @@ model Task {
   // When work began (Work board "In progress"); NULL = not started. Status is DERIVED, never stored
   // (src/lib/work-board-types.ts workStatus): done -> DONE, else startedAt set -> IN_PROGRESS, else TODO.
   startedAt  DateTime?
+  // Work board "Cancelled", with the reason the person gave. Both set together, both cleared on any other status.
+  cancelledAt  DateTime?
+  cancelReason String?
   assigneeId String?
   createdAt  DateTime  @default(now())
 
@@ -561,6 +564,9 @@ model AccountTask {
   done       Boolean   @default(false)
   // See Task.startedAt.
   startedAt  DateTime?
+  // Work board "Cancelled", with the reason the person gave. Both set together, both cleared on any other status.
+  cancelledAt  DateTime?
+  cancelReason String?
   assigneeId String?
   createdAt  DateTime  @default(now())
 
@@ -875,6 +881,9 @@ model PlanEntry {
   completedAt DateTime?
   // See Task.startedAt.
   startedAt   DateTime?
+  // Work board "Cancelled", with the reason the person gave. Both set together, both cleared on any other status.
+  cancelledAt  DateTime?
+  cancelReason String?
   assigneeId  String?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
@@ -932,6 +941,9 @@ model ProspectPlan {
   notes     String?
   // Work board status, derived: completedAt set -> DONE, else startedAt set -> IN_PROGRESS, else TODO.
   startedAt   DateTime?
+  // Work board "Cancelled", with the reason the person gave. Both set together, both cleared on any other status.
+  cancelledAt  DateTime?
+  cancelReason String?
   completedAt DateTime?
   createdAt DateTime   @default(now())
   updatedAt DateTime   @updatedAt

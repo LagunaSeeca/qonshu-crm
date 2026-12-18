@@ -64,7 +64,7 @@ type Stage = {
 type MovePayload = { activity?: NextActivityPayload; note?: string; wonDetails?: WonDetailsPayload };
 type MoveFailure = { message: string; contactFields?: ContactField[] };
 type Activity = { id: string; kind: string; body: string; outcome: string | null; occurredAt: string; authorId: string | null };
-type Task = { id: string; title: string; dueDate: string | null; done: boolean };
+type Task = { id: string; title: string; dueDate: string | null; done: boolean; cancelReason?: string | null };
 type Attachment = { id: string; filename: string; size: number; mime: string };
 type Member = { id: string; name: string };
 
@@ -803,7 +803,8 @@ export function LeadDetail({ lead, meeting = {}, stages, activities, tasks, atta
                 ) : (
                   <ul className="space-y-2">
                     {tasks.map((tk) => {
-                      const overdue = isOverdue(tk.dueDate, tk.done);
+                      const cancelled = !tk.done && tk.cancelReason != null;
+                        const overdue = !cancelled && isOverdue(tk.dueDate, tk.done);
                       return (
                         <li key={tk.id} className="flex items-center gap-3 text-sm">
                           <button
@@ -817,8 +818,9 @@ export function LeadDetail({ lead, meeting = {}, stages, activities, tasks, atta
                               : <Circle className="size-4" />
                             }
                           </button>
-                          <span className={tk.done ? "line-through text-muted-foreground flex-1 min-w-0" : "flex-1 min-w-0 text-foreground"}>
+                          <span className={tk.done || cancelled ? "line-through text-muted-foreground flex-1 min-w-0" : "flex-1 min-w-0 text-foreground"}>
                             {tk.title}
+                            {cancelled && <span className="block text-xs">{t("Cancelled")}: {tk.cancelReason}</span>}
                           </span>
                           {tk.dueDate && (
                             <span className="text-xs text-muted-foreground ml-auto shrink-0">

@@ -89,6 +89,7 @@ describe("New plan", () => {
     await chooseArea("Bayil");
     addBuilding("Park Azure");
     addBuilding("Tower One");
+    fireEvent.change(screen.getByLabelText(/^From/), { target: { value: "2026-12-05" } });
     fireEvent.click(screen.getByRole("button", { name: "Create plan" }));
 
     const alert = await screen.findByRole("alert");
@@ -119,10 +120,14 @@ describe("Add task", () => {
   const dialog = () => screen.getByRole("dialog");
   const submit = () => fireEvent.click(within(dialog()).getByRole("button", { name: "Add task" }));
 
-  it("books a plain task for today by the end of the day", async () => {
+  it("asks for the date, then books a plain task by the end of that day", async () => {
     fetchMock.mockResolvedValue({ ok: true, status: 201, json: async () => ({}) });
     setup();
     fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: "Send offer" } });
+    submit();
+    expect(await screen.findByText("Date is required.")).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/^Date/), { target: { value: bakuToday() } });
     submit();
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(fetchMock.mock.calls[0][0]).toBe("/api/work/plan");
@@ -167,6 +172,7 @@ describe("Add task", () => {
     fetchMock.mockResolvedValue({ ok: false, status: 500, json: async () => ({ error: "server_error" }) });
     setup();
     fireEvent.change(screen.getByLabelText(/^Title/), { target: { value: "Send offer" } });
+    fireEvent.change(screen.getByLabelText(/^Date/), { target: { value: bakuToday() } });
     submit();
     expect(await screen.findByRole("alert")).toHaveTextContent("Failed to add task. Please try again.");
     expect(refresh).not.toHaveBeenCalled();

@@ -10,6 +10,7 @@ export function card(over: Partial<WorkBoardItem> & { id: string }): WorkBoardIt
     kind: "TASK",
     title: `Item ${over.id}`,
     status: "TODO",
+    cancelReason: null,
     overdue: false,
     personId: "u1",
     personName: "Aysel",

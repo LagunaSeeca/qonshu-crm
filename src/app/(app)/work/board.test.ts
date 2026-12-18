@@ -51,7 +51,7 @@ describe("filters and their URL", () => {
     expect(workHref("board", parseFilters({ status: "open" }))).toBe("/work?status=open");
     expect(parseStatuses("in_progress,bogus")).toEqual(["IN_PROGRESS"]);
     // Everything ticked is the same as no filter.
-    expect(workHref("board", parseFilters({ status: "todo,in_progress,done" }))).toBe("/work");
+    expect(workHref("board", parseFilters({ status: "todo,in_progress,done,cancelled" }))).toBe("/work");
   });
 
   it("toggling a person or status adds and removes it", () => {

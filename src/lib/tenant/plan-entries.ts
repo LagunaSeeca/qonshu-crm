@@ -150,9 +150,12 @@ export async function listPlanEntries(db: PrismaClient, user: SessionUser, opts?
 // moment of the false -> true transition, which is what the dashboard counts a planner meeting by.
 // Re-sending `done: true` for an entry already done keeps the original moment, so a redundant tick
 // cannot move a meeting into a later period; un-ticking clears it.
-function completion(wasDone: boolean, done: boolean): { done: boolean; completedAt?: Date | null } {
+// Done also ends a cancellation: the two can never both be true.
+function completion(
+  wasDone: boolean, done: boolean,
+): { done: boolean; completedAt?: Date | null; cancelledAt?: null; cancelReason?: null } {
   if (!done) return { done, completedAt: null };
-  return wasDone ? { done } : { done, completedAt: new Date() };
+  return wasDone ? { done } : { done, completedAt: new Date(), cancelledAt: null, cancelReason: null };
 }
 
 export async function togglePlanEntry(

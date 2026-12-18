@@ -45,7 +45,7 @@ export function TaskDialog({
   const t = useT();
   const router = useRouter();
   const [open, setOpen] = useState(openOnMount);
-  const blank = (kind: TaskKind): TaskDraft => ({ kind, title: "", date: bakuToday(), from: "", until: "", notes: "", link: "", personId: "" });
+  const blank = (kind: TaskKind): TaskDraft => ({ kind, title: "", date: "", from: "", until: "", notes: "", link: "", personId: "" });
   const [d, setD] = useState<TaskDraft>(() => blank(initialKind));
   const [problems, setProblems] = useState<ReturnType<typeof validateTask>>({});
   const [formError, setFormError] = useState<string | null>(null);

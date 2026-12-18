@@ -9,7 +9,6 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { bakuToday } from "@/lib/baku-time";
 import { useT } from "@/lib/i18n/client";
 import { serverText } from "@/lib/i18n/server-text";
 import { AreaPicker, type AreaSelection } from "./buildings/AreaPicker";
@@ -46,7 +45,7 @@ export function NewPlanDialog({
   const [area, setArea] = useState<AreaSelection | null>(null);
   const [buildings, setBuildings] = useState<string[]>([]);
   const [typed, setTyped] = useState("");
-  const [from, setFrom] = useState(() => bakuToday());
+  const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [ownerId, setOwnerId] = useState("");
   const [notes, setNotes] = useState("");
@@ -62,7 +61,7 @@ export function NewPlanDialog({
     setArea(null);
     setBuildings([]);
     setTyped("");
-    setFrom(bakuToday());
+    setFrom("");
     setTo("");
     setOwnerId("");
     setNotes("");

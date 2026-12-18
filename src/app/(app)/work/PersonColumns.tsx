@@ -5,6 +5,7 @@ import { useT } from "@/lib/i18n/client";
 import { cn } from "@/lib/utils";
 import { WORK_STATUSES, type WorkBoardItem } from "@/lib/work-board-types";
 import { STATUS_LABELS, groupByPerson, initials } from "./board";
+import { CancelDialog } from "./CancelDialog";
 import { CardDetails } from "./CardDetails";
 import { useStatusChange } from "./useStatusChange";
 import { WorkCard } from "./WorkCard";
@@ -24,7 +25,7 @@ export function PersonColumns({
   assignable?: { id: string; name: string }[];
 }) {
   const t = useT();
-  const { shown, change, saving } = useStatusChange(items);
+  const { shown, change, saving, cancelDialog } = useStatusChange(items);
   const [open, setOpen] = useState<string | null>(null);
   const { columns, hidden } = groupByPerson(shown, people, picked);
   const opened = shown.find((i) => i.key === open) ?? null;
@@ -71,7 +72,7 @@ export function PersonColumns({
                     )}
                   </div>
                   <ul className="flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
-                    {WORK_STATUSES.map((s) => (
+                    {WORK_STATUSES.filter((s) => s !== "CANCELLED" || c.counts.CANCELLED > 0).map((s) => (
                       <li key={s} className="rounded-full border border-border bg-background px-2 py-0.5">
                         {t(STATUS_LABELS[s])} <span className="font-semibold tabular-nums text-foreground">{c.counts[s]}</span>
                       </li>
@@ -91,6 +92,7 @@ export function PersonColumns({
           })}
         </div>
       )}
+      <CancelDialog {...cancelDialog} />
       <CardDetails item={opened} people={assignable} onClose={() => setOpen(null)} />
     </>
   );
