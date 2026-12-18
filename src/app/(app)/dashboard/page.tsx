@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth/session";
-import { isAdmin } from "@/lib/auth/guards";
+import { can, isAdmin } from "@/lib/auth/guards";
 import { prisma } from "@/db/client";
 import { getDashboardStats } from "@/lib/tenant/dashboard";
 import { countOverdueMeetings, getUpcomingMeetings } from "@/lib/tenant/work";
@@ -10,7 +10,7 @@ import { resolvePeriod } from "@/lib/reports/period";
 import { getT } from "@/lib/i18n/server";
 import { PageHeader } from "@/components/PageHeader";
 import { Skeleton } from "@/components/ui/skeleton";
-import { OkrDashboardCard } from "@/components/okr/OkrDashboardCard";
+import { DeliverablesSection } from "@/components/okr/DeliverablesSection";
 import { DashboardView } from "./DashboardView";
 import type { UpcomingMeetingsData } from "./UpcomingMeetings";
 
@@ -68,11 +68,14 @@ export default async function Dashboard() {
         subtitle={t("Overview of your sales pipeline, activity, buildings and finances")}
       />
 
-      <DashboardView initialStats={stats} initialPeriod="MONTH" upcoming={upcoming} />
+      {/* Streams in on its own: live partner figures never hold up the rest of the page. */}
+      {can(user, "view_okrs") && (
+        <Suspense fallback={<Skeleton className="h-72 w-full" />}>
+          <DeliverablesSection user={user} />
+        </Suspense>
+      )}
 
-      <Suspense fallback={<Skeleton className="h-32 w-full" />}>
-        <OkrDashboardCard user={user} />
-      </Suspense>
+      <DashboardView initialStats={stats} initialPeriod="MONTH" upcoming={upcoming} />
     </div>
   );
 }

@@ -6,7 +6,9 @@
 // no JS breakpoint to disagree between server and client.
 
 import Link from "next/link";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SortableHead, useTableSort } from "@/components/ui/sortable-head";
 import { fmtBaku } from "@/lib/baku-time";
 import { useT } from "@/lib/i18n/client";
 import type { Translator } from "@/lib/i18n/core";
@@ -118,6 +120,8 @@ function QualifyButton({ row, onPromote }: { row: ProspectRow; onPromote?: (id: 
 const strongBorder = (row: ProspectRow) =>
   hasStrongWarning(row.warnings) ? "border-l-2 border-l-amber-500" : "";
 
+type SortKey = "name" | "owner" | "address" | "contact" | "phone" | "outreach" | "due" | "flags";
+
 export function ProspectTable({
   rows,
   nowIso,
@@ -133,27 +137,48 @@ export function ProspectTable({
   showOwner?: boolean;
 }) {
   const t = useT();
+  // One sort for the table and the card list: both render `sorted`. The table is the full register
+  // handed in by the page (no paging), so this sorts everything.
+  const { rows: sorted, sort } = useTableSort<ProspectRow, SortKey>(rows, {
+    name: (r) => r.buildingName,
+    owner: (r) => r.ownerName,
+    address: (r) => r.address,
+    contact: (r) => r.contactName ?? r.email,
+    phone: (r) => r.phone,
+    outreach: (r) => r.lastAttempt?.occurredAt,
+    due: (r) => r.dueDate,
+    flags: (r) => r.warnings.length,
+  });
+  const sortOptions: { key: SortKey; label: string }[] = [
+    { key: "name", label: t("Building") },
+    ...(showOwner ? [{ key: "owner" as const, label: t("Owner") }] : []),
+    { key: "address", label: t("Address") },
+    { key: "contact", label: t("Contact") },
+    { key: "outreach", label: t("Last outreach") },
+    { key: "due", label: t("Due") },
+    { key: "flags", label: t("Flags") },
+  ];
   return (
     <>
       <div className="hidden overflow-hidden rounded-lg border border-border sm:block">
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
-              <TableHead className="font-semibold text-foreground">{t("Building")}</TableHead>
-              {showOwner && <TableHead className="font-semibold text-foreground">{t("Owner")}</TableHead>}
-              <TableHead className="font-semibold text-foreground">{t("Address")}</TableHead>
-              <TableHead className="font-semibold text-foreground">{t("Contact")}</TableHead>
-              <TableHead className="font-semibold text-foreground">{t("Phone")}</TableHead>
-              <TableHead className="font-semibold text-foreground">{t("Last outreach")}</TableHead>
-              <TableHead className="font-semibold text-foreground">{t("Due")}</TableHead>
-              <TableHead className="font-semibold text-foreground">{t("Flags")}</TableHead>
+              <SortableHead sortKey="name" sort={sort}>{t("Building")}</SortableHead>
+              {showOwner && <SortableHead sortKey="owner" sort={sort}>{t("Owner")}</SortableHead>}
+              <SortableHead sortKey="address" sort={sort}>{t("Address")}</SortableHead>
+              <SortableHead sortKey="contact" sort={sort}>{t("Contact")}</SortableHead>
+              <SortableHead sortKey="phone" sort={sort}>{t("Phone")}</SortableHead>
+              <SortableHead sortKey="outreach" sort={sort}>{t("Last outreach")}</SortableHead>
+              <SortableHead sortKey="due" sort={sort}>{t("Due")}</SortableHead>
+              <SortableHead sortKey="flags" sort={sort}>{t("Flags")}</SortableHead>
               <TableHead className="w-0">
                 <span className="sr-only">{t("Actions")}</span>
               </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((row) => (
+            {sorted.map((row) => (
               <TableRow
                 key={row.id}
                 className={cn("align-top transition-colors duration-150", strongBorder(row), row.promotedLeadId && "opacity-60")}
@@ -192,8 +217,30 @@ export function ProspectTable({
         </Table>
       </div>
 
+      {/* The header row is hidden below sm, so the cards get their own sort buttons (same state). */}
+      <div className="flex flex-wrap items-center gap-1.5 pb-2 text-xs sm:hidden">
+        <span className="text-muted-foreground">{t("Sort by")}</span>
+        {sortOptions.map((o) => {
+          const active = sort.key === o.key;
+          return (
+            <button
+              key={o.key}
+              type="button"
+              aria-pressed={active}
+              onClick={() => sort.toggle(o.key)}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                active ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted-foreground",
+              )}
+            >
+              {o.label}
+              {active && (sort.dir === "asc" ? <ArrowUp className="size-3" aria-hidden /> : <ArrowDown className="size-3" aria-hidden />)}
+            </button>
+          );
+        })}
+      </div>
       <ul className="space-y-2 sm:hidden" aria-label={t("Buildings")}>
-        {rows.map((row) => (
+        {sorted.map((row) => (
           <li
             key={row.id}
             className={cn(

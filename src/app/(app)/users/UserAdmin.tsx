@@ -25,6 +25,7 @@ import {
 import { PageHeader } from "@/components/PageHeader";
 import { useT } from "@/lib/i18n/client";
 import { createTranslator, type MessageKey, type Translator } from "@/lib/i18n/core";
+import { SortableHead, useTableSort } from "@/components/ui/sortable-head";
 import { serverText } from "@/lib/i18n/server-text";
 import { UserPlus, Loader2, Users, KeyRound, Mail } from "lucide-react";
 
@@ -88,6 +89,13 @@ export function UserAdmin({ initial, accounts = [], isSuper = false, teams = [] 
   const t = useT();
   const router = useRouter();
   const [rows, setRows] = useState(initial);
+  const { rows: sortedRows, sort } = useTableSort(rows, {
+    name: (u) => u.name,
+    email: (u) => u.email,
+    role: (u) => roleLabel(t, u.role),
+    team: (u) => u.teamName,
+    status: (u) => (u.status === "ACTIVE" ? t("Active") : t("Inactive")),
+  });
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -283,16 +291,16 @@ export function UserAdmin({ initial, accounts = [], isSuper = false, teams = [] 
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>{t("Name")}</TableHead>
-              <TableHead>{t("Email")}</TableHead>
-              <TableHead>{t("Role")}</TableHead>
-              {isSuper && <TableHead>{t("Team")}</TableHead>}
-              <TableHead>{t("Status")}</TableHead>
+              <SortableHead sortKey="name" sort={sort}>{t("Name")}</SortableHead>
+              <SortableHead sortKey="email" sort={sort}>{t("Email")}</SortableHead>
+              <SortableHead sortKey="role" sort={sort}>{t("Role")}</SortableHead>
+              {isSuper && <SortableHead sortKey="team" sort={sort}>{t("Team")}</SortableHead>}
+              <SortableHead sortKey="status" sort={sort}>{t("Status")}</SortableHead>
               <TableHead className="w-[320px]"></TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((u) => (
+            {sortedRows.map((u) => (
               <TableRow key={u.id}>
                 <TableCell className="font-medium">{u.name || "—"}</TableCell>
                 <TableCell className="text-muted-foreground">{u.email}</TableCell>

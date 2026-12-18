@@ -19,6 +19,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatMoney } from "@/lib/money";
+import { SortableHead, useTableSort } from "@/components/ui/sortable-head";
 import { useT } from "@/lib/i18n/client";
 import { monthName, type Locale, type MessageKey } from "@/lib/i18n/core";
 import { fmtBaku } from "@/lib/baku-time";
@@ -250,7 +251,14 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
     }
   }
 
-  const fees = data?.fees ?? [];
+  const { rows: fees, sort } = useTableSort(data?.fees ?? [], {
+    period: (f) => f.periodMonth,
+    amount: (f) => f.amount,
+    due: (f) => f.dueDate,
+    status: (f) => t.dyn(f.status),
+    method: (f) => (f.method ? t(METHOD_LABELS[f.method]) : null),
+    note: (f) => f.note,
+  });
 
   return (
     <div className="space-y-6">
@@ -422,12 +430,12 @@ export function ServiceFees({ accountId, isAdmin = false, canPrice = false, init
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
-                    <TableHead className="font-semibold text-foreground">{t("Period")}</TableHead>
-                    <TableHead className="text-right font-semibold text-foreground">{t("Amount")}</TableHead>
-                    <TableHead className="font-semibold text-foreground">{t("Due date")}</TableHead>
-                    <TableHead className="font-semibold text-foreground">{t("Status")}</TableHead>
-                    <TableHead className="font-semibold text-foreground">{t("Method")}</TableHead>
-                    <TableHead className="font-semibold text-foreground">{t("Note")}</TableHead>
+                    <SortableHead sortKey="period" sort={sort}>{t("Period")}</SortableHead>
+                    <SortableHead sortKey="amount" sort={sort} align="right">{t("Amount")}</SortableHead>
+                    <SortableHead sortKey="due" sort={sort}>{t("Due date")}</SortableHead>
+                    <SortableHead sortKey="status" sort={sort}>{t("Status")}</SortableHead>
+                    <SortableHead sortKey="method" sort={sort}>{t("Method")}</SortableHead>
+                    <SortableHead sortKey="note" sort={sort}>{t("Note")}</SortableHead>
                     {isAdmin && <TableHead className="w-40" />}
                   </TableRow>
                 </TableHeader>

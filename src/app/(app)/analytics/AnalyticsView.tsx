@@ -28,7 +28,6 @@ import {
   Table,
   TableBody,
   TableCell,
-  TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
@@ -38,6 +37,7 @@ import type { PeriodKey } from "@/lib/reports/period";
 import { PeriodControl, INVALID_RANGE_MESSAGE } from "@/components/PeriodControl";
 import { CATEGORY_LABELS, CATEGORY_ORDER, CATEGORY_COLORS } from "@/lib/analytics/categories";
 import { formatMoney } from "@/lib/money";
+import { SortableHead, useTableSort } from "@/components/ui/sortable-head";
 import { useT } from "@/lib/i18n/client";
 import type { MessageKey } from "@/lib/i18n/core";
 
@@ -348,6 +348,14 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
   const tot = data.totals;
   // Narrow once: money sections render only inside `money`; the money-free payload has no such keys.
   const money = "byMethod" in data ? data : null;
+  const { rows: partnerRows, sort: partnerSort } = useTableSort<PartnerRowUsage & Partial<PartnerRowMoney>, "name" | "appUsers" | "installs" | "engaged" | "count" | "amount">(data.partners, {
+    name: (p) => p.accountName,
+    appUsers: (p) => p.appUsers,
+    installs: (p) => p.installs,
+    engaged: (p) => p.engagedUsers,
+    count: (p) => p.paymentsCount,
+    amount: (p) => p.paymentsAmount,
+  });
   const accountItems: Record<string, string> = {
     ALL: t("All companies"),
     ...Object.fromEntries(accounts.map((a) => [a.id, a.name])),
@@ -519,20 +527,20 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
-                    <TableHead className="font-semibold text-foreground">{t("Building")}</TableHead>
-                    <TableHead className="text-right font-semibold text-foreground">{t("App Users")}</TableHead>
-                    <TableHead className="text-right font-semibold text-foreground">{t("Installs")}</TableHead>
-                    <TableHead className="text-right font-semibold text-foreground">{t("Engaged Users")}</TableHead>
+                    <SortableHead sortKey="name" sort={partnerSort}>{t("Building")}</SortableHead>
+                    <SortableHead sortKey="appUsers" sort={partnerSort} align="right">{t("App Users")}</SortableHead>
+                    <SortableHead sortKey="installs" sort={partnerSort} align="right">{t("Installs")}</SortableHead>
+                    <SortableHead sortKey="engaged" sort={partnerSort} align="right">{t("Engaged Users")}</SortableHead>
                     {money && (
                       <>
-                        <TableHead className="text-right font-semibold text-foreground">{t("Payments")}</TableHead>
-                        <TableHead className="text-right font-semibold text-foreground">{t("Payments Amount")}</TableHead>
+                        <SortableHead sortKey="count" sort={partnerSort} align="right">{t("Payments")}</SortableHead>
+                        <SortableHead sortKey="amount" sort={partnerSort} align="right">{t("Payments Amount")}</SortableHead>
                       </>
                     )}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {data.partners.map((p) => (
+                  {partnerRows.map((p) => (
                     <TableRow key={p.accountId}>
                       <TableCell className="font-medium">
                         {isPartner ? (
@@ -546,7 +554,7 @@ export function AnalyticsView({ initialData, initialPeriod, accounts = [], showC
                       <TableCell className="text-right tabular-nums">{t.num(p.appUsers)}</TableCell>
                       <TableCell className="text-right tabular-nums">{t.num(p.installs)}</TableCell>
                       <TableCell className="text-right tabular-nums">{t.num(p.engagedUsers)}</TableCell>
-                      {money && "paymentsAmount" in p && (
+                      {money && p.paymentsAmount !== undefined && p.paymentsCount !== undefined && (
                         <>
                           <TableCell className="text-right tabular-nums">{t.num(p.paymentsCount)}</TableCell>
                           <TableCell className="text-right tabular-nums font-medium">

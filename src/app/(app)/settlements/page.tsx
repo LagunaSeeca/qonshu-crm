@@ -1,20 +1,12 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
-import Link from "next/link";
 import { Landmark, ArrowDownCircle, ArrowUpCircle } from "lucide-react";
 import { getSessionUser } from "@/lib/auth/session";
 import { can } from "@/lib/auth/guards";
 import { prisma } from "@/db/client";
 import { COLLECTING_ACCOUNT_WHERE, listCompanySettlements } from "@/lib/tenant/settlements";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+import { SettlementsTable } from "./SettlementsTable";
 import { AddSettlementEntry } from "./AddSettlementEntry";
 import { PageHeader } from "@/components/PageHeader";
 import { formatMoney } from "@/lib/money";
@@ -23,7 +15,6 @@ import { getT } from "@/lib/i18n/server";
 import { FilterBar } from "@/components/FilterBar";
 import { resolvePeriodPreset, isPeriodPreset } from "@/lib/period-presets";
 import { accountScopeWhere } from "@/lib/tenant/scope";
-import { Badge } from "@/components/ui/badge";
 
 type Sp = Record<string, string | string[] | undefined>;
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
@@ -88,14 +79,6 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
   // because a ₼0 Collected reads as "collected nothing" — a false statement about money. Render
   // the absence as "—", never as a number, and never with `?? 0`.
   const money = (n: number | undefined) => (n === undefined ? "—" : formatMoney(n, { locale: t.locale }));
-
-  // A historical SELF row has no Owed (Qonshu owes it nothing). "—" already means "upstream unknown"
-  // on this page, and 0 would read as "settled", so it gets this distinct muted marker.
-  const notApplicable = (
-    <span className="text-muted-foreground font-normal" title={t("Not applicable: Qonshu no longer collects for this building")}>
-      {t("n/a")}
-    </span>
-  );
 
   return (
     <div className="space-y-6">
@@ -181,54 +164,18 @@ export default async function SettlementsPage({ searchParams }: { searchParams: 
           </p>
         </div>
       ) : (
-        <div className="rounded-lg border border-border overflow-x-auto">
-          <Table>
-            <TableHeader>
-              <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableHead className="font-semibold text-foreground">{t("Building")}</TableHead>
-                <TableHead className="text-right font-semibold text-foreground">{t("Collected")}</TableHead>
-                <TableHead className="text-right font-semibold text-foreground">{t("Transferred")}</TableHead>
-                <TableHead className="text-right font-semibold text-foreground">{t("Owed")}</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((r) => (
-                <TableRow key={r.accountId} className="hover:bg-muted/40 transition-colors duration-150">
-                  <TableCell className="font-medium">
-                    {/* Partners can't open account detail (/accounts/[id] bounces them back) — plain
-                        text instead of a dead link that would blank on click. */}
-                    {user.role === "PARTNER_VIEWER" ? (
-                      r.accountName
-                    ) : (
-                      <Link
-                        href={`/accounts/${r.accountId}`}
-                        className="text-sky-700 dark:text-sky-400 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 rounded"
-                      >
-                        {r.accountName}
-                      </Link>
-                    )}
-                    {r.historical && (
-                      <Badge
-                        variant="secondary"
-                        className="ml-2 align-middle"
-                        title={t("Qonshu no longer collects for this building, but transfers were recorded in this period")}
-                      >
-                        {t("No longer collecting")}
-                      </Badge>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">{money(r.collected)}</TableCell>
-                  <TableCell className="text-right tabular-nums">
-                    {formatMoney(r.transferred, { locale: t.locale })}
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums font-medium">
-                    {r.historical && r.collectionMode === "SELF" ? notApplicable : money(r.remaining ?? r.owed)}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+        <SettlementsTable
+          linkNames={user.role !== "PARTNER_VIEWER"}
+          rows={rows.map((r) => ({
+            accountId: r.accountId,
+            accountName: r.accountName,
+            collected: r.collected ?? null,
+            transferred: r.transferred,
+            owed: r.remaining ?? r.owed ?? null,
+            historical: Boolean(r.historical),
+            notApplicable: Boolean(r.historical) && r.collectionMode === "SELF",
+          }))}
+        />
       )}
       </>)}
     </div>

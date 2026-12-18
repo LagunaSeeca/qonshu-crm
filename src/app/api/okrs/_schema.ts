@@ -88,3 +88,15 @@ export const UpdateKeyResultBody = z.object({
 }).superRefine(requireShapeForManual);
 
 export const CloseBody = z.object({ fy: Fy, q: Q });
+
+/** One dashboard row: objective as text, and the aggregation is the service's to decide. */
+export const DeliverableBody = z.object({
+  objective: z.string().trim().min(1).max(200),
+  name: z.string().trim().min(1).max(200),
+  metric: z.string().trim().min(1).max(100),
+  unit: Unit.optional(),
+  target: z.number().finite().min(0),
+  baseline: z.number().finite().nullable().optional(),
+  manualActual: z.number().finite().nullable().optional(),
+});
+export const CreateDeliverableBody = DeliverableBody.extend({ fiscalYear: Fy, quarter: Q });

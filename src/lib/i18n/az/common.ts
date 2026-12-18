@@ -116,5 +116,6 @@ export const common = {
   "Your session has expired. Sign in again.": "Sessiyanızın vaxtı bitib. Yenidən daxil olun.",
   "Could not reach the server. Check your connection and try again.": "Serverlə əlaqə yaratmaq mümkün olmadı. İnternet bağlantınızı yoxlayıb yenidən cəhd edin.",
   "Partial data": "Natamam məlumat",
+  "Sort by": "Sırala",
 
 } as const;

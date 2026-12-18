@@ -16,7 +16,6 @@ import {
   Table,
   TableBody,
   TableCell,
-  TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
@@ -28,6 +27,7 @@ import {
 import { formatMoney } from "@/lib/money";
 import type { PeriodKey } from "@/lib/reports/period";
 import { PeriodControl, INVALID_RANGE_MESSAGE } from "@/components/PeriodControl";
+import { SortableHead, useTableSort } from "@/components/ui/sortable-head";
 import { useT } from "@/lib/i18n/client";
 import { periodLabel } from "@/lib/i18n/server-text";
 
@@ -215,7 +215,7 @@ export function ReportView({ accounts, initialReport }: Props) {
   }
 
   const k = report.kpis;
-  const rows = report.partnerRows;
+  const rows: (PartnerRow | PartnerRowUsage)[] = report.partnerRows;
   // Permission, not data: the service sends the cash columns for every row or for none. Keyed off
   // the report-level figure so header and body always agree on column count.
   // Narrow once, here, rather than testing capabilities in the markup. A property test is used
@@ -230,6 +230,16 @@ export function ReportView({ accounts, initialReport }: Props) {
   // never 0 and never blank, both of which read as "this partner collected nothing", a false
   // statement about money. The CSV does the same via cashCell() in reports.ts.
   const cash = (n: number | undefined) => (n === undefined ? t("unknown") : formatMoney(n, { locale: t.locale }));
+  // Sorts the whole report: every building row is already loaded (no paging). A cash figure that
+  // could not be retrieved ("unknown") or does not apply (self-collecting Owed) is blank: last.
+  const { rows: sortedRows, sort } = useTableSort(rows, {
+    name: (r) => r.accountName,
+    count: (r) => ("paymentsCount" in r ? r.paymentsCount : null),
+    amount: (r) => ("paymentsAmount" in r ? r.paymentsAmount : null),
+    collected: (r) => r.collected,
+    transferred: (r) => r.transferred,
+    owed: (r) => (r.collectionMode === "SELF" ? null : r.owed),
+  });
   const accountItems: Record<string, string> = {
     ALL: t("All buildings"),
     ...Object.fromEntries(accounts.map((a) => [a.id, a.name])),
@@ -356,16 +366,16 @@ export function ReportView({ accounts, initialReport }: Props) {
               <Table>
                 <TableHeader>
                   <TableRow className="bg-muted/40 hover:bg-muted/40">
-                    <TableHead className="font-semibold text-foreground">{t("Building")}</TableHead>
-                    {money && <TableHead className="text-right font-semibold text-foreground">{t("Payments")}</TableHead>}
-                    {money && <TableHead className="text-right font-semibold text-foreground">{t("Payments Amount")}</TableHead>}
-                    {showCash && <TableHead className="text-right font-semibold text-foreground">{t("Collected (Qonshu-held)")}</TableHead>}
-                    {showCash && <TableHead className="text-right font-semibold text-foreground">{t("Transferred")}</TableHead>}
-                    {showCash && <TableHead className="text-right font-semibold text-foreground">{t("Owed")}</TableHead>}
+                    <SortableHead sortKey="name" sort={sort}>{t("Building")}</SortableHead>
+                    {money && <SortableHead sortKey="count" sort={sort} align="right">{t("Payments")}</SortableHead>}
+                    {money && <SortableHead sortKey="amount" sort={sort} align="right">{t("Payments Amount")}</SortableHead>}
+                    {showCash && <SortableHead sortKey="collected" sort={sort} align="right">{t("Collected (Qonshu-held)")}</SortableHead>}
+                    {showCash && <SortableHead sortKey="transferred" sort={sort} align="right">{t("Transferred")}</SortableHead>}
+                    {showCash && <SortableHead sortKey="owed" sort={sort} align="right">{t("Owed")}</SortableHead>}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {rows.map((r) => (
+                  {sortedRows.map((r) => (
                     <TableRow key={r.accountId}>
                       <TableCell className="font-medium">
                         {r.accountName}

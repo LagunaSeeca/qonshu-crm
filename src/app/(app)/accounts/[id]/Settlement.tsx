@@ -26,6 +26,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatMoney } from "@/lib/money";
+import { SortableHead, useTableSort } from "@/components/ui/sortable-head";
 import { useT } from "@/lib/i18n/client";
 import type { MessageKey } from "@/lib/i18n/core";
 import { fmtBaku } from "@/lib/baku-time";
@@ -189,7 +190,12 @@ export function Settlement({ accountId, canWrite = false, initialData }: Props) 
     }
   }
 
-  const transfers = data?.transfers ?? [];
+  const { rows: transfers, sort } = useTableSort(data?.transfers ?? [], {
+    date: (e) => e.occurredAt,
+    method: (e) => METHOD_LABELS[e.method] ?? null,
+    amount: (e) => Number(e.amount),
+    note: (e) => e.note,
+  });
   const isSelf = data?.collectionMode === "SELF";
 
   return (
@@ -384,10 +390,10 @@ export function Settlement({ accountId, canWrite = false, initialData }: Props) 
                 <Table>
                   <TableHeader>
                     <TableRow className="bg-muted/40 hover:bg-muted/40">
-                      <TableHead className="font-semibold text-foreground">{t("Date")}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t("Method")}</TableHead>
-                      <TableHead className="text-right font-semibold text-foreground">{t("Amount")}</TableHead>
-                      <TableHead className="font-semibold text-foreground">{t("Note")}</TableHead>
+                      <SortableHead sortKey="date" sort={sort}>{t("Date")}</SortableHead>
+                      <SortableHead sortKey="method" sort={sort}>{t("Method")}</SortableHead>
+                      <SortableHead sortKey="amount" sort={sort} align="right">{t("Amount")}</SortableHead>
+                      <SortableHead sortKey="note" sort={sort}>{t("Note")}</SortableHead>
                       {canWrite && <TableHead className="w-10" />}
                     </TableRow>
                   </TableHeader>

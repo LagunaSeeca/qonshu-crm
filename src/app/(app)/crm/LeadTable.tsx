@@ -15,6 +15,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LeadPeople } from "./LeadPeople";
+import { SortableHead, useTableSort } from "@/components/ui/sortable-head";
 import { useT } from "@/lib/i18n/client";
 import { monthName, type Locale } from "@/lib/i18n/core";
 import { stageName } from "@/lib/i18n/server-text";
@@ -26,6 +27,8 @@ export type LeadRow = {
   contactName: string | null;
   phone: string | null;
   stageName: string;
+  /** Position in the pipeline, so sorting by stage follows the sales steps and not the alphabet. */
+  stageOrder?: number;
   priority: string;
   ownerName: string;
   /** Everyone else on the lead. The owner is never in it. */
@@ -106,8 +109,22 @@ function PriorityBadge({ priority }: { priority: string }) {
   }
 }
 
-export function LeadTable({ rows }: { rows: LeadRow[] }) {
+const PRIORITY_ORDER: Record<string, number> = { LOW: 0, MEDIUM: 1, HIGH: 2 };
+
+export function LeadTable({ rows: allRows }: { rows: LeadRow[] }) {
   const t = useT();
+  // The page hands over every lead in scope (no paging), so this sorts the whole list. The stage row
+  // carries only its name, so stages sort by the label the user reads.
+  const { rows, sort } = useTableSort(allRows, {
+    title: (r) => r.title,
+    contact: (r) => r.contactName,
+    stage: (r) => r.stageOrder ?? null,
+    owner: (r) => r.ownerName,
+    priority: (r) => PRIORITY_ORDER[r.priority] ?? PRIORITY_ORDER.MEDIUM,
+    last: (r) => r.lastActivityAt,
+    next: (r) => r.nextDate,
+    note: (r) => r.lastNote,
+  });
   const router = useRouter();
   const [deletingId, setDeletingId] = useState<string | null>(null);
   async function handleDelete(id: string) {
@@ -126,7 +143,7 @@ export function LeadTable({ rows }: { rows: LeadRow[] }) {
       setDeletingId(null);
     }
   }
-  if (rows.length === 0) {
+  if (allRows.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-16 text-center rounded-lg border border-dashed border-border">
         <Briefcase className="size-8 mb-2 opacity-40 text-muted-foreground" />
@@ -141,14 +158,14 @@ export function LeadTable({ rows }: { rows: LeadRow[] }) {
       <Table>
         <TableHeader>
           <TableRow className="bg-muted/40 hover:bg-muted/40">
-            <TableHead className="font-semibold text-foreground">{t("Building name")}</TableHead>
-            <TableHead className="font-semibold text-foreground">{t("Contact")}</TableHead>
-            <TableHead className="font-semibold text-foreground">{t("Stage")}</TableHead>
-            <TableHead className="font-semibold text-foreground">{t("Owner")}</TableHead>
-            <TableHead className="font-semibold text-foreground">{t("Priority")}</TableHead>
-            <TableHead className="font-semibold text-foreground whitespace-nowrap">{t("Last activity")}</TableHead>
-            <TableHead className="font-semibold text-foreground whitespace-nowrap">{t("Next")}</TableHead>
-            <TableHead className="font-semibold text-foreground">{t("Last note")}</TableHead>
+            <SortableHead sortKey="title" sort={sort}>{t("Building name")}</SortableHead>
+            <SortableHead sortKey="contact" sort={sort}>{t("Contact")}</SortableHead>
+            <SortableHead sortKey="stage" sort={sort}>{t("Stage")}</SortableHead>
+            <SortableHead sortKey="owner" sort={sort}>{t("Owner")}</SortableHead>
+            <SortableHead sortKey="priority" sort={sort}>{t("Priority")}</SortableHead>
+            <SortableHead sortKey="last" sort={sort}>{t("Last activity")}</SortableHead>
+            <SortableHead sortKey="next" sort={sort}>{t("Next")}</SortableHead>
+            <SortableHead sortKey="note" sort={sort}>{t("Last note")}</SortableHead>
             <TableHead className="w-12"><span className="sr-only">{t("Actions")}</span></TableHead>
           </TableRow>
         </TableHeader>

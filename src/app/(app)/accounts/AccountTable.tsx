@@ -17,6 +17,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ApartmentsSource, BuildingUsage } from "@/lib/tenant/building-usage";
 import { penetrationPct } from "@/lib/penetration";
+import { SortableHead, useTableSort, type SortState } from "@/components/ui/sortable-head";
 import { useT } from "@/lib/i18n/client";
 import type { MessageKey, Translator } from "@/lib/i18n/core";
 
@@ -44,16 +45,21 @@ const APARTMENTS_HELP: MessageKey = "Apartments the partner system lists for thi
 // "—" is "no figure". A 0 is only ever a real zero.
 const figure = (t: Translator, n: number | null, suffix = "") => (n === null ? "—" : `${t.num(n)}${suffix}`);
 
-function UsageHead({ label, help }: { label: MessageKey; help: MessageKey }) {
+type SortKey = "name" | "appUsers" | "users" | "apartments" | "penetration" | "manager";
+
+function UsageHead({ label, help, sortKey, sort }: { label: MessageKey; help: MessageKey; sortKey: SortKey; sort: SortState<SortKey> }) {
   const t = useT();
   return (
-    <TableHead className="text-right font-semibold text-foreground">
+    <SortableHead sortKey={sortKey} sort={sort} align="right">
       <span title={t(help)} className="cursor-help underline decoration-dotted underline-offset-4">
         {t(label)}
       </span>
-    </TableHead>
+    </SortableHead>
   );
 }
+
+// "loading" and "no figure" are both blank, so they sort last in either direction.
+const usageNum = (v: number | null | "loading" | undefined) => (typeof v === "number" ? v : null);
 
 function UsageCells({ usage }: { usage: NonNullable<AccountRow["usage"]> }) {
   const t = useT();
@@ -128,8 +134,16 @@ function KpiCards({ rows }: { rows: AccountRow[] }) {
   );
 }
 
-export function AccountTable({ rows }: { rows: AccountRow[] }) {
+export function AccountTable({ rows: allRows }: { rows: AccountRow[] }) {
   const t = useT();
+  const { rows, sort } = useTableSort<AccountRow, SortKey>(allRows, {
+    name: (r) => r.name,
+    appUsers: (r) => usageNum(r.usage?.appUsers),
+    users: (r) => usageNum(r.usage?.users),
+    apartments: (r) => usageNum(r.usage?.apartments),
+    penetration: (r) => usageNum(r.usage && "penetration" in r.usage ? r.usage.penetration : null),
+    manager: (r) => r.managerName,
+  });
   const router = useRouter();
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
@@ -150,7 +164,7 @@ export function AccountTable({ rows }: { rows: AccountRow[] }) {
     }
   }
 
-  if (rows.length === 0) {
+  if (allRows.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-16 text-center rounded-lg border border-dashed border-border">
         <Building2 className="size-8 mb-2 opacity-40 text-muted-foreground" />
@@ -161,9 +175,9 @@ export function AccountTable({ rows }: { rows: AccountRow[] }) {
   }
 
   // Every row carries usage or none does: it depends on the viewer, not on the building.
-  const showUsage = rows[0].usage !== undefined;
+  const showUsage = allRows[0].usage !== undefined;
   // Likewise the delete column: it exists only when at least one row can be deleted.
-  const showDelete = rows.some((r) => r.canDelete);
+  const showDelete = allRows.some((r) => r.canDelete);
 
   return (
     <div className="space-y-4">
@@ -172,16 +186,16 @@ export function AccountTable({ rows }: { rows: AccountRow[] }) {
         <Table>
           <TableHeader>
             <TableRow className="bg-muted/40 hover:bg-muted/40">
-              <TableHead className="font-semibold text-foreground">{t("Name")}</TableHead>
+              <SortableHead sortKey="name" sort={sort}>{t("Name")}</SortableHead>
               {showUsage && (
                 <>
-                  <UsageHead label="App users" help={APP_USERS_HELP} />
-                  <UsageHead label="Residents" help={USERS_HELP} />
-                  <UsageHead label="Apartments" help={APARTMENTS_HELP} />
-                  <UsageHead label="Penetration %" help={PENETRATION_HELP} />
+                  <UsageHead sortKey="appUsers" sort={sort} label="App users" help={APP_USERS_HELP} />
+                  <UsageHead sortKey="users" sort={sort} label="Residents" help={USERS_HELP} />
+                  <UsageHead sortKey="apartments" sort={sort} label="Apartments" help={APARTMENTS_HELP} />
+                  <UsageHead sortKey="penetration" sort={sort} label="Penetration %" help={PENETRATION_HELP} />
                 </>
               )}
-              <TableHead className="font-semibold text-foreground">{t("Building manager")}</TableHead>
+              <SortableHead sortKey="manager" sort={sort}>{t("Building manager")}</SortableHead>
               {showDelete && <TableHead className="w-12"><span className="sr-only">{t("Actions")}</span></TableHead>}
             </TableRow>
           </TableHeader>

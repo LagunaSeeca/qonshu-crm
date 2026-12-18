@@ -56,6 +56,7 @@ export default async function CrmListPage({ searchParams }: { searchParams: Prom
 
   const stageLabel = (s: { name: string; teamName: string }) =>
     crmTeams.length > 1 ? `${s.teamName} · ${t.dyn(s.name)}` : t.dyn(s.name);
+  const stageOrder = Object.fromEntries(crmStages.map((s) => [s.id, s.order]));
   const stageMap = Object.fromEntries(crmStages.map((s) => [s.id, s.name]));
   // The stage filter follows the team filter, so it never offers a stage the team filter hides.
   const stages = crmStages
@@ -68,6 +69,7 @@ export default async function CrmListPage({ searchParams }: { searchParams: Prom
     contactName: l.contactName,
     phone: l.phone,
     stageName: stageMap[l.stageId] ?? l.stageId,
+    stageOrder: stageOrder[l.stageId],
     priority: l.priority,
     ownerName: l.ownerName,
     assignees: l.assignees,

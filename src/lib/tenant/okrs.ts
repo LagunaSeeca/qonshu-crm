@@ -5,8 +5,10 @@ import {
   type FiscalQuarter,
   daysIn,
   monthsIn,
+  previousQuarter,
   quarterBounds,
   quarterLabel,
+  quarterOf as quarterAt,
   weeksIn,
 } from "@/lib/fiscal-quarter";
 import {
@@ -28,6 +30,7 @@ import {
   type MetricDef,
 } from "@/lib/okr/metrics";
 import {
+  computeCompanyPartnerTotals,
   getCompanyPartnerTotals,
   partnerWindowKey,
   type PartnerTotals,
@@ -643,6 +646,52 @@ export async function closeQuarter(
   return { frozen, alreadyFrozen, noData };
 }
 
+/**
+ * Freeze the AUTOMATIC figures of the quarter that has just ended, for every company. Run nightly by
+ * /api/cron/close-quarter, so last quarter's numbers stay what they were when it ended.
+ *
+ * Hand-entered rows are left alone: they cannot drift, and the owner may still be typing the final
+ * figure. Never overwrites a frozen value. No session: the cron secret is the caller's gate, and
+ * only counts are returned.
+ *
+ * ONLY IN THE WEEK AFTER THE QUARTER ENDS. The partner API answers "now", so a figure taken weeks
+ * later is not the quarter's and must not be made permanent without somebody choosing to close it.
+ */
+const FREEZE_WITHIN_MS = 7 * DAY_MS;
+export async function freezeEndedQuarter(
+  db: Db, now: Date, opts: { partnerTotals?: (companyId: string) => PartnerTotalsFetcher } = {},
+): Promise<{ frozen: number; noData: number }> {
+  const fq = previousQuarter(quarterAt(now));
+  if (now.getTime() - quarterBounds(fq).end.getTime() > FREEZE_WITHIN_MS) return { frozen: 0, noData: 0 };
+  const rows = await db.okrKeyResult.findMany({
+    where: {
+      frozenActual: null, manualActual: null, metric: { not: MANUAL_METRIC },
+      objective: { fiscalYear: fq.fy, quarter: fq.q },
+    },
+  });
+  let frozen = 0;
+  let noData = 0;
+  for (const companyId of new Set(rows.map((r) => r.companyId))) {
+    // A frozen figure is permanent, so a building that did not answer gets one more try.
+    const fetcher: PartnerTotalsFetcher = opts.partnerTotals?.(companyId) ?? (async (window) => {
+      const first = await computeCompanyPartnerTotals(db, companyId, window);
+      if (first.skippedAccounts === 0) return first;
+      const second = await computeCompanyPartnerTotals(db, companyId, window);
+      return second.skippedAccounts < first.skippedAccounts ? second : first;
+    });
+    const resolver = metricResolver(db, companyId, fq, now, fetcher);
+    for (const kr of rows.filter((r) => r.companyId === companyId)) {
+      const { actual } = await resolveActual(resolver, kr);
+      if (actual === null) { noData++; continue; }
+      const { count } = await db.okrKeyResult.updateMany({
+        where: { id: kr.id, frozenActual: null, manualActual: null }, data: { frozenActual: actual },
+      });
+      frozen += count;
+    }
+  }
+  return { frozen, noData };
+}
+
 // ===================================== THE BOARD ==============================================
 
 export type OkrSource = "auto" | "manual" | "frozen";
@@ -876,8 +925,12 @@ export async function getOkrBoard(
   // Weights summed over ALL rows for both shapes — see the money note above.
   const weights = (b: (typeof built)[number]) => {
     const sum = b.objective.keyResults.reduce((a, kr) => a + kr.weight, 0);
-    return { weightsSum: sum, weightsWarning: b.objective.keyResults.length > 0 && sum !== 100 };
+    return { weightsSum: sum, weightsWarning: sum !== 0 && sum !== 100 };
   };
+  // Nobody set any weight (rows added from the dashboard have none): every key result counts the
+  // same. Decided over ALL rows, so a hidden money row's weight still counts as "weights were set".
+  const scoreOf = (b: (typeof built)[number], rows: { weight: number; attainment: number | null }[]) =>
+    objectiveScore(weights(b).weightsSum === 0 ? rows.map((r) => ({ weight: 1, attainment: r.attainment })) : rows);
   // The board score weights every objective EQUALLY: objectives carry no weight of their own in
   // v1. A null objective (nothing measurable yet) is excluded rather than counted as zero, which
   // is objectiveScore's own rule applied one level up.
@@ -888,7 +941,7 @@ export async function getOkrBoard(
     const objs: OkrBoardObjective[] = built.map((b) => ({
       id: b.objective.id,
       name: b.objective.name,
-      score: objectiveScore(b.rows),
+      score: scoreOf(b, b.rows),
       ...weights(b),
       keyResults: b.rows,
     }));
@@ -901,7 +954,7 @@ export async function getOkrBoard(
       id: b.objective.id,
       name: b.objective.name,
       // Recomputed over the VISIBLE rows only — NOT the full-weight score, which is back-solvable.
-      score: objectiveScore(visible),
+      score: scoreOf(b, visible),
       ...weights(b),
       keyResults: visible.map(stripMoney),
     };

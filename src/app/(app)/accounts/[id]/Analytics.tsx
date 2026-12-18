@@ -29,10 +29,10 @@ import {
   Table,
   TableBody,
   TableCell,
-  TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { SortableHead, useTableSort } from "@/components/ui/sortable-head";
 import { CATEGORY_LABELS, CATEGORY_ORDER, CATEGORY_COLORS } from "@/lib/analytics/categories";
 import { formatMoney } from "@/lib/money";
 import { fmtBaku } from "@/lib/baku-time";
@@ -265,6 +265,17 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
   const [pageCount, setPageCount] = useState(0);
   const [page, setPage] = useState(1);
   const [paymentsLoading, setPaymentsLoading] = useState(false);
+  // Sorts the loaded page of transactions only: the partner API pages them and has no sort parameter.
+  const { rows: sortedPayments, sort: paymentSort } = useTableSort(
+    payments,
+    {
+      date: (p) => p.occurredAt,
+      amount: (p) => p.amount,
+      method: (p) => t.dyn(METHOD_LABELS[p.method] ?? p.method),
+      category: (p) => t.dyn(CATEGORY_LABELS[p.category] ?? p.category),
+      user: (p) => p.userName,
+    },
+  );
 
   // Local, manually-entered platform-download snapshots (separate from the live `data` above).
   // null = still loading; [] = loaded, no snapshots yet.
@@ -578,15 +589,15 @@ export function Analytics({ accountId, initialData, isAdmin = false, canSeeMoney
                   <Table>
                     <TableHeader>
                       <TableRow className="bg-muted/40 hover:bg-muted/40">
-                        <TableHead className="font-semibold text-foreground">{t("Date")}</TableHead>
-                        <TableHead className="text-right font-semibold text-foreground">{t("Amount")}</TableHead>
-                        <TableHead className="font-semibold text-foreground">{t("Method")}</TableHead>
-                        <TableHead className="font-semibold text-foreground">{t("Category")}</TableHead>
-                        <TableHead className="font-semibold text-foreground">{t("User")}</TableHead>
+                        <SortableHead sortKey="date" sort={paymentSort}>{t("Date")}</SortableHead>
+                        <SortableHead sortKey="amount" sort={paymentSort} align="right">{t("Amount")}</SortableHead>
+                        <SortableHead sortKey="method" sort={paymentSort}>{t("Method")}</SortableHead>
+                        <SortableHead sortKey="category" sort={paymentSort}>{t("Category")}</SortableHead>
+                        <SortableHead sortKey="user" sort={paymentSort}>{t("User")}</SortableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {payments.map((p) => (
+                      {sortedPayments.map((p) => (
                         <TableRow key={p.id}>
                           <TableCell className="text-muted-foreground">
                             {fmtBaku(p.occurredAt, "date", t.locale)}

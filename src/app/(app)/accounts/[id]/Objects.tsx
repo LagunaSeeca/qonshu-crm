@@ -21,11 +21,11 @@ import {
   Table,
   TableBody,
   TableCell,
-  TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
 import { formatMoney } from "@/lib/money";
+import { SortableHead, useTableSort } from "@/components/ui/sortable-head";
 import { useT } from "@/lib/i18n/client";
 import type { MessageKey } from "@/lib/i18n/core";
 import type {
@@ -185,21 +185,29 @@ function UnitTable({
   showType?: boolean;
 }) {
   const t = useT();
+  const { rows: sortedUnits, sort } = useTableSort(units, {
+    number: (u) => u.number,
+    owner: (u) => (u.ownerId === null ? null : u.ownerName),
+    type: (u) => (u.type ? t.dyn(u.type) : null),
+    debt: (u) => u.debt,
+    balance: (u) => u.balance,
+    net: (u) => u.net,
+  });
   return (
     <div className="rounded-lg border border-border overflow-x-auto">
       <Table>
         <TableHeader>
           <TableRow className="bg-muted/40 hover:bg-muted/40">
-            <TableHead className="font-semibold text-foreground">{t(numberLabel)}</TableHead>
-            <TableHead className="font-semibold text-foreground">{t("Owner")}</TableHead>
-            {showType && <TableHead className="font-semibold text-foreground">{t("Type")}</TableHead>}
-            <TableHead className="text-right font-semibold text-foreground">{t("Debt")}</TableHead>
-            <TableHead className="text-right font-semibold text-foreground">{t("Balance")}</TableHead>
-            <TableHead className="text-right font-semibold text-foreground">{t("Net")}</TableHead>
+            <SortableHead sortKey="number" sort={sort}>{t(numberLabel)}</SortableHead>
+            <SortableHead sortKey="owner" sort={sort}>{t("Owner")}</SortableHead>
+            {showType && <SortableHead sortKey="type" sort={sort}>{t("Type")}</SortableHead>}
+            <SortableHead sortKey="debt" sort={sort} align="right">{t("Debt")}</SortableHead>
+            <SortableHead sortKey="balance" sort={sort} align="right">{t("Balance")}</SortableHead>
+            <SortableHead sortKey="net" sort={sort} align="right">{t("Net")}</SortableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {units.map((u) => (
+          {sortedUnits.map((u) => (
             <TableRow key={u.id}>
               <TableCell className="font-medium text-foreground whitespace-nowrap">{u.number}</TableCell>
               <TableCell>

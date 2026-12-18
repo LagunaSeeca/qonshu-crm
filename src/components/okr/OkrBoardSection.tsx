@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { Target } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { SessionUser } from "@/lib/auth/guards";
 import { can } from "@/lib/auth/guards";
@@ -7,10 +6,8 @@ import { quarterLabel } from "@/lib/fiscal-quarter";
 import type { Translator } from "@/lib/i18n/core";
 import { getT } from "@/lib/i18n/server";
 import { loadCurrentBoard } from "./load-board";
-import {
-  ActualSuffix, AttainmentCell, CadenceChip, MonthCell, SkippedAccountsBanner, SourceBadge, StatusPill,
-  ScoreText, WeightsWarning, fmtValue,
-} from "./okr-ui";
+import { OkrBoardTable } from "./OkrBoardTable";
+import { SkippedAccountsBanner, ScoreText } from "./okr-ui";
 
 function Shell({ label, t, children }: { label?: string; t: Translator; children: React.ReactNode }) {
   return (
@@ -64,59 +61,7 @@ export async function OkrBoardSection({ user }: { user: SessionUser }) {
             </CardTitle>
           </CardHeader>
           <CardContent className="overflow-x-auto pt-2">
-            <table className="w-full min-w-[60rem] text-sm">
-              <thead>
-                <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                  <th className="py-2 pr-3 font-medium">{t("Key result")}</th>
-                  <th className="px-3 py-2 text-right font-medium">{t("Weight")}</th>
-                  <th className="px-3 py-2 font-medium">{t("Target")}</th>
-                  <th className="px-3 py-2 font-medium">{t("This month")}</th>
-                  <th className="px-3 py-2 text-right font-medium">{t("Expected by today")}</th>
-                  <th className="px-3 py-2 font-medium">{t("Actual")}</th>
-                  <th className="px-3 py-2 text-right font-medium">%</th>
-                  <th className="px-3 py-2 font-medium">{t("Status")}</th>
-                  <th className="py-2 pl-3 font-medium">{t("Source")}</th>
-                </tr>
-              </thead>
-              {objectives.map((obj) => (
-                <tbody key={obj.id} className="divide-y divide-border">
-                  <tr className="bg-muted/40">
-                    <th colSpan={9} scope="colgroup" className="px-0 py-2 text-left font-semibold">
-                      <span className="inline-flex flex-wrap items-center gap-2 px-2">
-                        <Target className="size-4 text-muted-foreground" aria-hidden="true" />
-                        {obj.name}
-                        <span className="text-sm font-normal text-muted-foreground">
-                          <ScoreText text={t("score {score}")} score={obj.score} />
-                        </span>
-                        {obj.weightsWarning && <WeightsWarning sum={obj.weightsSum} t={t} />}
-                      </span>
-                    </th>
-                  </tr>
-                  {obj.keyResults.length === 0 && (
-                    <tr><td colSpan={9} className="py-3 pr-3 text-muted-foreground">{t("No key results yet.")}</td></tr>
-                  )}
-                  {obj.keyResults.map((kr) => (
-                    <tr key={kr.id} className="align-top">
-                      <td className="py-3 pr-3 font-medium text-foreground">{kr.name}</td>
-                      <td className="px-3 py-3 text-right tabular-nums">{kr.weight}%</td>
-                      <td className="px-3 py-3"><CadenceChip value={kr.target} unit={kr.unit} aggregation={kr.aggregation} t={t} /></td>
-                      <td className="px-3 py-3"><MonthCell kr={kr} t={t} /></td>
-                      <td className="px-3 py-3 text-right tabular-nums">{kr.expectedToDate == null ? "—" : fmtValue(kr.expectedToDate, kr.unit, t.locale)}</td>
-                      <td className="px-3 py-3">
-                        {kr.actual == null ? (
-                          <span className="text-muted-foreground">—</span>
-                        ) : (
-                          <span className="tabular-nums">{fmtValue(kr.actual, kr.unit, t.locale)}<ActualSuffix aggregation={kr.aggregation} t={t} /></span>
-                        )}
-                      </td>
-                      <td className="px-3 py-3"><AttainmentCell value={kr.attainment} t={t} /></td>
-                      <td className="px-3 py-3"><StatusPill status={kr.status} t={t} /></td>
-                      <td className="py-3 pl-3"><SourceBadge kr={kr} t={t} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              ))}
-            </table>
+            <OkrBoardTable objectives={objectives} />
           </CardContent>
         </Card>
       )}

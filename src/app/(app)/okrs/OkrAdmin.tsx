@@ -30,9 +30,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import {
-  ActualSuffix, CadenceChip, MonthCell, ScoreText, SkippedAccountsBanner, SourceBadge, StatusPill, WeightsWarning, fmtPct, fmtValue,
+  ActualSuffix, CadenceChip, MonthCell, ScoreText, SkippedAccountsBanner, SourceBadge, StatusPill, WeightsWarning, STATUS_META, fmtPct, fmtValue,
   type Aggregation, type Status, type Unit,
 } from "@/components/okr/okr-ui";
+import { SortableHead, useTableSort } from "@/components/ui/sortable-head";
 import { quarterLabel } from "@/lib/fiscal-quarter";
 import { useT } from "@/lib/i18n/client";
 import type { MessageKey, Translator } from "@/lib/i18n/core";
@@ -483,6 +484,19 @@ function ObjectiveCard({
   onSaveActual: (kr: KeyResult, value: number | null) => Promise<boolean>;
 }) {
   const t = useT();
+  // Sorts this objective's key results only. The reorder buttons above act on the objectives
+  // (original order, by position), so they are unaffected by a column sort.
+  const { rows: keyResults, sort } = useTableSort(obj.keyResults, {
+    name: (k) => k.name,
+    weight: (k) => k.weight,
+    target: (k) => k.target,
+    month: (k) => (k.aggregation === "LEVEL" ? null : k.monthTarget),
+    expected: (k) => k.expectedToDate,
+    actual: (k) => k.actual,
+    attainment: (k) => k.attainment,
+    status: (k) => t(STATUS_META[k.status].label),
+  });
+  const head = "h-auto px-3 py-2 text-xs";
   return (
     <Card>
       <CardHeader className="space-y-2 border-b border-border pb-4">
@@ -523,19 +537,19 @@ function ObjectiveCard({
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                    <th className="py-2 pr-3 font-medium">{t("Key result")}</th>
-                    <th className="px-3 py-2 text-right font-medium">{t("Weight")}</th>
-                    <th className="px-3 py-2 font-medium">{t("Target")}</th>
-                    <th className="px-3 py-2 font-medium">{t("This month")}</th>
-                    <th className="px-3 py-2 text-right font-medium">{t("Expected by today")}</th>
-                    <th className="px-3 py-2 font-medium">{t("Actual")}</th>
-                    <th className="px-3 py-2 text-right font-medium">{t("Attainment")}</th>
-                    <th className="px-3 py-2 font-medium">{t("Status")}</th>
+                    <SortableHead sortKey="name" sort={sort} className={`${head} pl-0 pr-3`}>{t("Key result")}</SortableHead>
+                    <SortableHead sortKey="weight" sort={sort} align="right" className={head}>{t("Weight")}</SortableHead>
+                    <SortableHead sortKey="target" sort={sort} className={head}>{t("Target")}</SortableHead>
+                    <SortableHead sortKey="month" sort={sort} className={head}>{t("This month")}</SortableHead>
+                    <SortableHead sortKey="expected" sort={sort} align="right" className={head}>{t("Expected by today")}</SortableHead>
+                    <SortableHead sortKey="actual" sort={sort} className={head}>{t("Actual")}</SortableHead>
+                    <SortableHead sortKey="attainment" sort={sort} align="right" className={head}>{t("Attainment")}</SortableHead>
+                    <SortableHead sortKey="status" sort={sort} className={head}>{t("Status")}</SortableHead>
                     {editable && <th className="py-2 pl-3"><span className="sr-only">{t("Actions")}</span></th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {obj.keyResults.map((kr) => (
+                  {keyResults.map((kr) => (
                     <tr key={kr.id} className="align-top">
                       <td className="py-3 pr-3">
                         <div className="font-medium text-foreground">{kr.name}</div>
@@ -561,7 +575,7 @@ function ObjectiveCard({
 
             {/* Mobile cards */}
             <ul className="space-y-3 md:hidden">
-              {obj.keyResults.map((kr) => (
+              {keyResults.map((kr) => (
                 <li key={kr.id} className="space-y-3 rounded-lg border border-border p-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">

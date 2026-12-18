@@ -7,9 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Table, TableBody, TableCell, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHeader } from "@/components/PageHeader";
 import { fmtBaku } from "@/lib/baku-time";
+import { SortableHead, useTableSort } from "@/components/ui/sortable-head";
 import { useT } from "@/lib/i18n/client";
 import { serverText } from "@/lib/i18n/server-text";
 
@@ -24,6 +25,12 @@ export type TeamRow = {
 
 export function TeamAdmin({ initial }: { initial: TeamRow[] }) {
   const t = useT();
+  const { rows: teams, sort } = useTableSort(initial, {
+    team: (r) => r.name,
+    admin: (r) => r.admin?.name ?? null,
+    members: (r) => r.members,
+    created: (r) => r.createdAt,
+  });
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
@@ -93,14 +100,14 @@ export function TeamAdmin({ initial }: { initial: TeamRow[] }) {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>{t("Team")}</TableHead>
-                <TableHead>{t("Admin")}</TableHead>
-                <TableHead className="text-right">{t("Members")}</TableHead>
-                <TableHead>{t("Created")}</TableHead>
+                <SortableHead sortKey="team" sort={sort}>{t("Team")}</SortableHead>
+                <SortableHead sortKey="admin" sort={sort}>{t("Admin")}</SortableHead>
+                <SortableHead sortKey="members" sort={sort} align="right">{t("Members")}</SortableHead>
+                <SortableHead sortKey="created" sort={sort}>{t("Created")}</SortableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {initial.map((team) => (
+              {teams.map((team) => (
                 <TableRow key={team.id}>
                   <TableCell className="font-medium">{team.name}</TableCell>
                   <TableCell>
