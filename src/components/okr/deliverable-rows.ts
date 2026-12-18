@@ -13,7 +13,7 @@ export type DeliverableBoard = {
     keyResults: {
       id: string; name: string; metric: string; isAuto: boolean; unit: Unit; aggregation: Aggregation;
       target: number; baseline: number | null; actual: number | null; attainment: number | null;
-      status: Status; source: "auto" | "manual" | "frozen";
+      status: Status; source: "auto" | "manual" | "frozen"; featured: boolean;
     }[];
   }[];
 };
@@ -30,10 +30,11 @@ export function quarterPhase(q: DeliverableBoard["quarter"], current: FiscalQuar
   return d < 0 ? "past" : d > 0 ? "future" : "current";
 }
 
+/** The chosen key results only; the rest stay on the OKRs page. */
 export function toRows(board: DeliverableBoard, ended: boolean): DeliverableRow[] {
   let no = 0;
   return board.objectives.flatMap((o) =>
-    o.keyResults.map((kr) => {
+    o.keyResults.filter((kr) => kr.featured).map((kr) => {
       // `attainment` has no answer when start equals target, so compare the figures themselves then.
       const reached =
         kr.actual !== null && (kr.attainment === null ? kr.actual >= kr.target : kr.attainment >= 1);

@@ -1078,6 +1078,8 @@ model OkrKeyResult {
   manualActualAt DateTime?
   // Written when the quarter is closed; closed quarters read this instead of live values.
   frozenActual   Decimal?
+  // Chosen as one of the quarter's deliverables: tracked at the top of the dashboard.
+  featured       Boolean        @default(false)
   sortOrder      Int            @default(0)
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @updatedAt

@@ -11,6 +11,7 @@ import {
   Lock,
   Pencil,
   Plus,
+  Star,
   Target,
   Trash2,
 } from "lucide-react";
@@ -60,6 +61,7 @@ type KeyResult = {
   // Absent for a caller without money access (the server omits the key); the UI never reads it.
   money?: boolean;
   source: "auto" | "manual" | "frozen";
+  featured: boolean;
 };
 type Objective = {
   id: string;
@@ -371,6 +373,10 @@ export function OkrAdmin({ initialFy, initialQ }: { initialFy: number; initialQ:
                 }
                 onAddKr={() => setDlg({ kind: "kr", objective: obj })}
                 onEditKr={(kr) => setDlg({ kind: "kr", objective: obj, kr })}
+                onFeatureKr={(kr) =>
+                  void send("PATCH", `/api/okrs/key-results/${kr.id}`, { featured: !kr.featured }, "Update key result",
+                    kr.featured ? "Taken off the dashboard. It is still in the OKRs." : "Shown on the dashboard.")
+                }
                 onDeleteKr={(kr) => setDlg({ kind: "deleteKr", kr })}
                 onSaveActual={(kr, value) =>
                   // `null` CLEARS the actual back to no-data; a number sets it. Never `undefined`
@@ -468,7 +474,7 @@ export function OkrAdmin({ initialFy, initialQ }: { initialFy: number; initialQ:
 // ---- objective card ---------------------------------------------------------------------------
 
 function ObjectiveCard({
-  obj, index, count, editable, busy, onEdit, onDelete, onMove, onAddKr, onEditKr, onDeleteKr, onSaveActual,
+  obj, index, count, editable, busy, onEdit, onDelete, onMove, onAddKr, onEditKr, onDeleteKr, onFeatureKr, onSaveActual,
 }: {
   obj: Objective;
   index: number;
@@ -481,6 +487,7 @@ function ObjectiveCard({
   onAddKr: () => void;
   onEditKr: (kr: KeyResult) => void;
   onDeleteKr: (kr: KeyResult) => void;
+  onFeatureKr: (kr: KeyResult) => void;
   onSaveActual: (kr: KeyResult, value: number | null) => Promise<boolean>;
 }) {
   const t = useT();
@@ -564,7 +571,7 @@ function ObjectiveCard({
                       <td className="px-3 py-3"><StatusPill status={kr.status} t={t} /></td>
                       {editable && (
                         <td className="py-3 pl-3">
-                          <KrActions kr={kr} onEdit={onEditKr} onDelete={onDeleteKr} />
+                          <KrActions kr={kr} busy={busy} onFeature={onFeatureKr} onEdit={onEditKr} onDelete={onDeleteKr} />
                         </td>
                       )}
                     </tr>
@@ -594,7 +601,7 @@ function ObjectiveCard({
                     </Field>
                     <Field label={t("Actual")}><ActualCell kr={kr} editable={editable} onSave={onSaveActual} /></Field>
                   </dl>
-                  {editable && <KrActions kr={kr} onEdit={onEditKr} onDelete={onDeleteKr} />}
+                  {editable && <KrActions kr={kr} busy={busy} onFeature={onFeatureKr} onEdit={onEditKr} onDelete={onDeleteKr} />}
                 </li>
               ))}
             </ul>
@@ -626,10 +633,14 @@ function TargetCell({ kr }: { kr: KeyResult }) {
 }
 
 
-function KrActions({ kr, onEdit, onDelete }: { kr: KeyResult; onEdit: (kr: KeyResult) => void; onDelete: (kr: KeyResult) => void }) {
+function KrActions({ kr, busy, onFeature, onEdit, onDelete }: { kr: KeyResult; busy: boolean; onFeature: (kr: KeyResult) => void; onEdit: (kr: KeyResult) => void; onDelete: (kr: KeyResult) => void }) {
   const t = useT();
   return (
     <div className="flex items-center justify-end gap-1">
+      <Button type="button" size="icon" variant="ghost" disabled={busy} onClick={() => onFeature(kr)} aria-pressed={kr.featured}
+        aria-label={t("Show {name} on the dashboard", { name: kr.name })} title={kr.featured ? t("Take off the dashboard") : t("Show on the dashboard")}>
+        <Star className={cn("size-4", kr.featured && "fill-amber-400 text-amber-500")} aria-hidden="true" />
+      </Button>
       <Button type="button" size="icon" variant="ghost" onClick={() => onEdit(kr)} aria-label={t("Edit {name}", { name: kr.name })}>
         <Pencil className="size-4" aria-hidden="true" />
       </Button>

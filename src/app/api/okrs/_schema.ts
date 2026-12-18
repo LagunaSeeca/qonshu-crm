@@ -78,6 +78,7 @@ export const UpdateKeyResultBody = z.object({
   target: z.number().finite().min(0).optional(),
   baseline: z.number().finite().nullable().optional(),
   weight: z.number().int().min(0).max(100).optional(),
+  featured: z.boolean().optional(),
   sortOrder: z.number().int().optional(),
   position: z.number().int().min(0).optional(),
   // NULLABLE, NOT MERELY OPTIONAL, and the two mean different things: `undefined` (key absent) is
@@ -99,4 +100,5 @@ export const DeliverableBody = z.object({
   baseline: z.number().finite().nullable().optional(),
   manualActual: z.number().finite().nullable().optional(),
 });
+export const ChooseDeliverablesBody = z.object({ fiscalYear: Fy, quarter: Q, ids: z.array(z.string().min(1)).max(500) });
 export const CreateDeliverableBody = DeliverableBody.extend({ fiscalYear: Fy, quarter: Q });

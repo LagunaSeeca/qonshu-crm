@@ -7,7 +7,7 @@ import { startMonth, type DeliverableBoard } from "./deliverable-rows";
 const Q2 = { fy: 2026, q: 2 as const };
 const kr = (id: string, name: string, over = {}) => ({
   id, name, metric: "MANUAL", isAuto: false, unit: "COUNT" as const, aggregation: "LEVEL" as const,
-  target: 10, baseline: 0, actual: 5, attainment: 0.5, status: "on_track" as const, source: "manual" as const, ...over,
+  target: 10, baseline: 0, actual: 5, attainment: 0.5, status: "on_track" as const, source: "manual" as const, featured: true, ...over,
 });
 const board = (over: Partial<DeliverableBoard> = {}): DeliverableBoard => ({
   quarter: { ...Q2, daysTotal: 90, daysElapsed: 17, closed: false },
@@ -47,9 +47,34 @@ describe("Deliverables", () => {
     expect(screen.queryByRole("button", { name: "Add deliverable" })).toBeNull();
   });
 
+  it("shows only the chosen key results, and saves a new choice", async () => {
+    const some = board({ objectives: [{ id: "o", name: "Grow", keyResults: [kr("a", "Buildings"), kr("b", "QR scans", { featured: false })] }] });
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
+      init?.method === "PUT" ? new Response(null, { status: 204 }) : new Response(JSON.stringify(some)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Deliverables current={Q2} initial={some} metrics={[]} />);
+    expect(names()).toEqual(["Buildings"]);
+    fireEvent.click(screen.getByRole("button", { name: "Choose deliverables" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /Buildings/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /QR scans/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(fetchMock.mock.calls[0][1]?.body as string)).toEqual({ fiscalYear: 2026, quarter: 2, ids: ["b"] });
+  });
+
+  it("takes a row off the dashboard without deleting the OKR", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify(board())));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<Deliverables current={Q2} initial={board()} metrics={[]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Take Services off the dashboard" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/okrs/key-results/c");
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "PATCH", body: JSON.stringify({ featured: false }) });
+  });
+
   it("gives a reader no edit controls", () => {
     render(<Deliverables current={Q2} initial={board({ canManage: false })} metrics={[]} />);
-    expect(screen.queryByRole("button", { name: /Add|Edit|Delete/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Add|Edit|Choose|Take/ })).toBeNull();
   });
 
   it("reads numbers the way people type them", () => {

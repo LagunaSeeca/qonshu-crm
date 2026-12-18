@@ -3,11 +3,11 @@ import { assertCan, ForbiddenError, NotFoundError, type SessionUser } from "@/li
 import type { FiscalQuarter } from "@/lib/fiscal-quarter";
 import { getMetric } from "@/lib/okr/metrics";
 import {
-  createKeyResult, createObjective, deleteKeyResult, isManualMetric, listObjectives, updateKeyResult,
+  createKeyResult, createObjective, isManualMetric, listObjectives, updateKeyResult,
   type PartnerTotalsFetcher,
 } from "./okrs";
 
-// QUARTERLY DELIVERABLES ARE OKR KEY RESULTS, EDITED AS ONE FLAT ROW. The dashboard form takes the
+// QUARTERLY DELIVERABLES ARE THE OKR KEY RESULTS SOMEBODY CHOSE (`featured`), EDITED AS ONE FLAT ROW. The dashboard form takes the
 // objective as plain text; this file finds or creates the objective behind it and tidies up one that
 // has been left empty. Permissions, company scoping and the closed-quarter rule all live in okrs.ts.
 
@@ -51,6 +51,7 @@ export async function createDeliverable(
   const objectiveId = await objectiveIdFor(db, user, fq, input.objective);
   const row = await createKeyResult(db, user, {
     objectiveId, name: input.name, metric: input.metric, target: input.target, baseline: input.baseline ?? null,
+    featured: true, // added from the dashboard, so it belongs on the dashboard
     // LEVEL: "from 14 to 27" — start and target are both running totals.
     ...(manual ? { unit: input.unit ?? "COUNT", aggregation: "LEVEL" as const } : {}),
   }, opts);
@@ -92,10 +93,21 @@ export async function updateDeliverable(
   return db.okrKeyResult.findFirstOrThrow({ where: { id, companyId } });
 }
 
-export async function deleteDeliverable(db: PrismaClient, user: SessionUser, id: string): Promise<void> {
+/**
+ * Choose which of a quarter's key results are its deliverables: exactly `ids`, nothing else.
+ *
+ * Allowed on a closed quarter too. It decides what the dashboard shows and changes no figure.
+ */
+export async function chooseDeliverables(
+  db: PrismaClient, user: SessionUser, fq: FiscalQuarter, ids: string[],
+): Promise<void> {
   assertCan(user, "manage_okrs");
   if (!user.companyId) throw new ForbiddenError("no company context");
-  const row = await db.okrKeyResult.findFirst({ where: { id, companyId: user.companyId }, select: { objectiveId: true } });
-  await deleteKeyResult(db, user, id);
-  if (row) await dropIfEmpty(db, user.companyId, row.objectiveId);
+  const inQuarter = { companyId: user.companyId, objective: { fiscalYear: fq.fy, quarter: fq.q } };
+  const wanted = [...new Set(ids)];
+  await db.$transaction(async (tx) => {
+    const { count } = await tx.okrKeyResult.updateMany({ where: { ...inQuarter, id: { in: wanted } }, data: { featured: true } });
+    if (count !== wanted.length) throw new NotFoundError("key result not found"); // rolls back
+    await tx.okrKeyResult.updateMany({ where: { ...inQuarter, id: { notIn: wanted }, featured: true }, data: { featured: false } });
+  });
 }

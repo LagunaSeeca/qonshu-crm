@@ -2,7 +2,7 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { CheckCircle2, ChevronLeft, ChevronRight, Loader2, Lock, Pencil, Plus, Target, Trash2, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronLeft, ChevronRight, ListChecks, Loader2, Lock, Pencil, Plus, Target, X, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -35,6 +35,7 @@ export function Deliverables({
   const [failed, setFailed] = useState(initial === null);
   const [loading, setLoading] = useState(false);
   const [dialog, setDialog] = useState<{ row: DeliverableRow | null } | null>(null);
+  const [choosing, setChoosing] = useState(false);
   const request = useRef(0);
 
   async function load(next: FiscalQuarter) {
@@ -68,12 +69,15 @@ export function Deliverables({
     outcome: (r) => OUTCOME_RANK[r.outcome],
   });
   const stats = summarize(rows);
+  const canChoose = board?.canManage === true && board.objectives.some((o) => o.keyResults.length > 0);
   const editable = board?.canManage === true && !board.quarter.closed;
 
   async function remove(row: DeliverableRow) {
-    if (!confirm(t("Delete “{name}”? This cannot be undone.", { name: row.name }))) return;
-    const res = await fetch(`/api/okrs/deliverables/${row.id}`, { method: "DELETE" }).catch(() => null);
-    if (res?.ok) toast.success(t("Deliverable deleted."));
+    // Only off the dashboard: the OKR, its target and its figures stay on the OKRs page.
+    const res = await fetch(`/api/okrs/key-results/${row.id}`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ featured: false }),
+    }).catch(() => null);
+    if (res?.ok) toast.success(t("Taken off the dashboard. It is still in the OKRs."));
     else toast.error(saveError(res, t));
     await load(fq);
   }
@@ -102,6 +106,11 @@ export function Deliverables({
             <Button variant="outline" size="icon-sm" aria-label={t("Next quarter")} title={t("Next quarter")} onClick={() => void load(nextQuarter(fq))}>
               <ChevronRight className="size-4" />
             </Button>
+            {canChoose && (
+              <Button variant="outline" size="sm" onClick={() => setChoosing(true)}>
+                <ListChecks className="size-4" />{t("Choose deliverables")}
+              </Button>
+            )}
             {editable && (
               <Button size="sm" onClick={() => setDialog({ row: null })}>
                 <Plus className="size-4" />{t("Add deliverable")}
@@ -120,7 +129,8 @@ export function Deliverables({
           <div className="flex h-32 items-center justify-center"><Loader2 className="size-5 animate-spin text-muted-foreground" aria-label={t("Loading…")} /></div>
         ) : rows.length === 0 ? (
           <p className="rounded-lg border border-dashed border-border py-8 text-center text-sm text-muted-foreground">
-            {t("No deliverables for this quarter yet.")}
+            {canChoose ? t("Nothing chosen yet. Use “Choose deliverables” to pick the OKRs that matter most this quarter.")
+              : t("No deliverables for this quarter yet.")}
           </p>
         ) : (
           <>
@@ -167,8 +177,8 @@ export function Deliverables({
                           <Button variant="ghost" size="icon-sm" aria-label={t("Edit {name}", { name: r.name })} title={t("Edit deliverable")} onClick={() => setDialog({ row: r })}>
                             <Pencil className="size-4" />
                           </Button>
-                          <Button variant="ghost" size="icon-sm" className="text-destructive hover:text-destructive" aria-label={t("Delete {name}", { name: r.name })} title={t("Delete deliverable")} onClick={() => void remove(r)}>
-                            <Trash2 className="size-4" />
+                          <Button variant="ghost" size="icon-sm" aria-label={t("Take {name} off the dashboard", { name: r.name })} title={t("Take off the dashboard")} onClick={() => void remove(r)}>
+                            <X className="size-4" />
                           </Button>
                         </TableCell>
                       )}
@@ -181,6 +191,9 @@ export function Deliverables({
         )}
         <Link href={`/okrs?fy=${fq.fy}&q=${fq.q}`} className="inline-block text-sm font-medium underline underline-offset-4">{t("Manage OKRs")}</Link>
       </CardContent>
+      {choosing && board && (
+        <ChooseDialog fq={fq} board={board} onClose={() => setChoosing(false)} onSaved={() => { setChoosing(false); void load(fq); }} />
+      )}
       {dialog && (
         <DeliverableDialog
           fq={fq} row={dialog.row} metrics={metrics}
@@ -190,6 +203,71 @@ export function Deliverables({
         />
       )}
     </Card>
+  );
+}
+
+function ChooseDialog({
+  fq, board, onClose, onSaved,
+}: { fq: FiscalQuarter; board: DeliverableBoard; onClose: () => void; onSaved: () => void }) {
+  const t = useT();
+  const [ids, setIds] = useState(() => new Set(board.objectives.flatMap((o) => o.keyResults.filter((k) => k.featured).map((k) => k.id))));
+  const [busy, setBusy] = useState(false);
+
+  function toggle(id: string) {
+    setIds((cur) => {
+      const next = new Set(cur);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    const res = await fetch("/api/okrs/deliverables", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ fiscalYear: fq.fy, quarter: fq.q, ids: [...ids] }),
+    }).catch(() => null);
+    setBusy(false);
+    if (!res?.ok) { toast.error(res?.status === 404 ? t("The OKRs changed meanwhile. Reload the page and choose again.") : saveError(res, t)); return; }
+    toast.success(t("Deliverables updated."));
+    onSaved();
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
+      <DialogContent>
+        <form className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4" onSubmit={(e) => void submit(e)}>
+          <DialogHeader>
+            <DialogTitle>{t("Choose deliverables")}</DialogTitle>
+            <DialogDescription>{t("Tick the OKRs to track at the top of the dashboard. The rest stay on the OKRs page.")}</DialogDescription>
+          </DialogHeader>
+          <div className="max-h-[55vh] space-y-4 overflow-y-auto pr-1">
+            {board.objectives.filter((o) => o.keyResults.length > 0).map((o) => (
+              <fieldset key={o.id} className="min-w-0 space-y-1">
+                <legend className="text-xs font-medium text-muted-foreground">{o.name}</legend>
+                {o.keyResults.map((k) => (
+                  <label key={k.id} className="flex cursor-pointer items-start gap-2.5 rounded-md px-2 py-1.5 text-sm hover:bg-muted/60">
+                    <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" checked={ids.has(k.id)} onChange={() => toggle(k.id)} />
+                    <span className="min-w-0 flex-1">{k.name}</span>
+                    <span className="shrink-0 tabular-nums text-muted-foreground">
+                      {t("Q{q} target", { q: fq.q })}: {fmtValue(k.target, k.unit, t.locale)}
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+            ))}
+          </div>
+          <DialogFooter className="items-center">
+            <span className="text-sm text-muted-foreground sm:mr-auto" aria-live="polite">{t("{n} chosen", { n: ids.size })}</span>
+            <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>{t("Cancel")}</Button>
+            <Button type="submit" disabled={busy}>{busy && <Loader2 className="size-4 animate-spin" />}{t("Save")}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 

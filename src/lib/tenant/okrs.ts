@@ -438,6 +438,7 @@ export type CreateKeyResultInput = {
   target: number;
   weight?: number;
   baseline?: number | null;
+  featured?: boolean;
   sortOrder?: number;
   // MANUAL only; DISCARDED for an AUTO metric (see shapeOf).
   unit?: OkrUnit;
@@ -483,6 +484,7 @@ export async function createKeyResult(
       money: shape.money,
       target: input.target,
       baseline,
+      featured: input.featured ?? false,
       weight: input.weight ?? 0,
       sortOrder,
     },
@@ -501,6 +503,7 @@ export type UpdateKeyResultPatch = {
   target?: number;
   baseline?: number | null;
   weight?: number;
+  featured?: boolean;
   sortOrder?: number;
   position?: number;
   unit?: OkrUnit;
@@ -546,6 +549,7 @@ export async function updateKeyResult(
     if (patch.target !== undefined) data.target = patch.target;
     if (patch.baseline !== undefined) data.baseline = patch.baseline;
     if (patch.weight !== undefined) data.weight = patch.weight;
+    if (patch.featured !== undefined) data.featured = patch.featured;
     if (patch.sortOrder !== undefined) data.sortOrder = patch.sortOrder;
     // `in patch`, not `!== undefined`: null is a real instruction here (clear), and the two must
     // stay distinguishable right up to the write.
@@ -717,6 +721,8 @@ export type OkrBoardKeyResult = {
   status: OkrStatus;
   money: boolean;
   source: OkrSource;
+  /** Chosen for the dashboard's quarterly deliverables. */
+  featured: boolean;
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -905,6 +911,7 @@ export async function getOkrBoard(
         status: status(attainmentVsExpected(actual, expected, baseline, aggregation)),
         money: kr.money,
         source,
+        featured: kr.featured,
       });
     }
     built.push({ objective: o, rows });

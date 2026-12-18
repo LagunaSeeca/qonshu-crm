@@ -4,8 +4,8 @@ import { makeCompany, makeTeam, makeUser, su } from "@/test/fixtures";
 import { ForbiddenError, NotFoundError, type SessionUser } from "@/lib/auth/guards";
 import type { FiscalQuarter } from "@/lib/fiscal-quarter";
 import type { PartnerTotals } from "@/lib/okr/company-partner-totals";
-import { createDeliverable, deleteDeliverable, updateDeliverable, type DeliverableInput } from "./deliverables";
-import { closeQuarter, freezeEndedQuarter, getOkrBoard, QuarterClosedError } from "./okrs";
+import { chooseDeliverables, createDeliverable, updateDeliverable, type DeliverableInput } from "./deliverables";
+import { closeQuarter, createKeyResult, createObjective, freezeEndedQuarter, getOkrBoard, QuarterClosedError } from "./okrs";
 
 const FQ: FiscalQuarter = { fy: 2026, q: 2 }; // 1 Dec 2026 – 28 Feb 2027
 const MID = new Date("2027-01-15T08:00:00Z");
@@ -60,8 +60,6 @@ describe("deliverables", () => {
     const b = await board();
     expect(b.objectives.map((o) => o.name)).toEqual(["User activity"]);
     expect(b.objectives[0].keyResults[0].actual).toBeNull();
-    await deleteDeliverable(testPrisma, admin, row.id);
-    expect((await board()).objectives).toEqual([]);
   });
 
   it("drops the typed figure when a row becomes automatic, so the live one shows", async () => {
@@ -75,9 +73,26 @@ describe("deliverables", () => {
     expect((await board(0, MID, member)).objectives).toHaveLength(1);
     await expect(createDeliverable(testPrisma, member, FQ, manual())).rejects.toThrow(ForbiddenError);
     await expect(updateDeliverable(testPrisma, member, row.id, manual())).rejects.toThrow(ForbiddenError);
-    await expect(deleteDeliverable(testPrisma, member, row.id)).rejects.toThrow(ForbiddenError);
+    await expect(chooseDeliverables(testPrisma, member, FQ, [row.id])).rejects.toThrow(ForbiddenError);
     await expect(updateDeliverable(testPrisma, stranger, row.id, manual())).rejects.toThrow(NotFoundError);
-    await expect(deleteDeliverable(testPrisma, stranger, row.id)).rejects.toThrow(NotFoundError);
+    await expect(chooseDeliverables(testPrisma, stranger, FQ, [row.id])).rejects.toThrow(NotFoundError);
+  });
+
+  it("marks exactly the chosen key results, in that quarter only, even once it is closed", async () => {
+    const chosen = async () => (await testPrisma.okrKeyResult.findMany({ where: { featured: true }, orderBy: { name: "asc" } })).map((k) => k.name);
+    const o = await createObjective(testPrisma, admin, { fiscalYear: FQ.fy, quarter: FQ.q, name: "Grow" });
+    const plain = await createKeyResult(testPrisma, admin, { objectiveId: o.id, name: "Plain", metric: "MANUAL", unit: "COUNT", aggregation: "LEVEL", target: 4 });
+    const added = await createDeliverable(testPrisma, admin, FQ, manual({ name: "Added" }));
+    await createDeliverable(testPrisma, admin, { fy: 2026, q: 3 }, manual({ name: "Next quarter" }));
+    expect(await chosen()).toEqual(["Added", "Next quarter"]);
+    await chooseDeliverables(testPrisma, admin, FQ, [plain.id]);
+    expect(await chosen()).toEqual(["Next quarter", "Plain"]);
+    await expect(chooseDeliverables(testPrisma, admin, FQ, [added.id, "gone"])).rejects.toThrow(NotFoundError);
+    expect(await chosen()).toEqual(["Next quarter", "Plain"]);
+    await testPrisma.okrKeyResult.update({ where: { id: plain.id }, data: { manualActual: 4 } });
+    await closeQuarter(testPrisma, admin, FQ);
+    await chooseDeliverables(testPrisma, admin, FQ, []);
+    expect(await chosen()).toEqual(["Next quarter"]);
   });
 
   it("leaves no empty objective behind a refused metric", async () => {
