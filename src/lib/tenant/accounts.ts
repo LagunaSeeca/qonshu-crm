@@ -559,6 +559,27 @@ export function listAccounts(db: PrismaClient, user: SessionUser, opts?: Account
   return findAccounts(db, accountScopeWhere(user), opts);
 }
 
+/**
+ * ONLY WON BUILDINGS, for the Partner Buildings list. A building that came from a lead stays while
+ * that lead is in a Won stage, and leaves the list if the lead moves back or is lost. One with no
+ * lead (added by hand, or its lead since deleted) has no stage to ask, so it counts as a customer
+ * unless it is still on trial.
+ *
+ * A filter over rows the caller was already allowed to read: it only narrows, keeps their order,
+ * and hides nothing from a direct link, the reports or the analytics.
+ */
+export async function onlyWonBuildings(db: PrismaClient, accounts: Account[]): Promise<Account[]> {
+  const leadIds = accounts.map((a) => a.sourceLeadId).filter((id): id is string => id !== null);
+  const leads = leadIds.length === 0 ? [] : await db.lead.findMany({
+    where: { id: { in: leadIds } }, select: { id: true, stage: { select: { type: true } } },
+  });
+  const stageOf = new Map(leads.map((l) => [l.id, l.stage.type]));
+  return accounts.filter((a) => {
+    const stage = a.sourceLeadId === null ? undefined : stageOf.get(a.sourceLeadId);
+    return stage === undefined ? a.status !== "DEMO" : stage === "WON";
+  });
+}
+
 function findAccounts(db: PrismaClient, scope: AccountScope, opts?: AccountListOptions): Promise<Account[]> {
   // accountScopeWhere (./scope.ts) is the single source of truth: manager-or-assigned inside their
   // own team for a MEMBER, own team for a team admin, assigned-only for ONBOARDING, the whole

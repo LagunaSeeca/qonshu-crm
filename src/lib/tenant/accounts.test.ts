@@ -3,7 +3,7 @@ import { Prisma } from "@prisma/client";
 import { testPrisma, resetDb } from "@/test/db";
 import { makeTeam, makeTeamWithUsers, makeUser, su, uniq, buildingKey } from "@/test/fixtures";
 import {
-  createAccount, createAccountWithLogin, listAccounts, getAccount, updateAccount, deleteAccount,
+  createAccount, createAccountWithLogin, listAccounts, getAccount, updateAccount, deleteAccount, onlyWonBuildings,
   createPartnerLogin, listPartnerLogins,
   isPartnerKeyConflict, PartnerLoginExistsError,
   InvalidTrialError, InvalidStatusTransitionError,
@@ -1137,3 +1137,32 @@ describe("deleteAccount permission", () => {
   });
 });
 
+
+describe("onlyWonBuildings", () => {
+  beforeEach(resetDb);
+
+  it("keeps won leads' buildings and hand-added ones, and follows the lead when it moves", async () => {
+    const team = await makeTeam();
+    const admin = await makeUser("COMPANY_ADMIN", team);
+    const stage = (type: "OPEN" | "WON" | "LOST", order: number) =>
+      testPrisma.stage.create({ data: { companyId: team.companyId, teamId: team.id, name: type, order, type } });
+    const [open, won, lost] = [await stage("OPEN", 0), await stage("WON", 1), await stage("LOST", 2)];
+    const make = async (name: string, stageId: string | null, extra: object = {}) => {
+      const key = buildingKey(name);
+      const base = { companyId: team.companyId, teamId: team.id, buildingKey: key };
+      const lead = stageId && (await testPrisma.lead.create({ data: { ...base, title: name, stageId, ownerId: admin.id } }));
+      await testPrisma.account.create({ data: { ...base, name, accountManagerId: admin.id, sourceLeadId: lead ? lead.id : null, ...extra } });
+      return lead ? lead.id : "";
+    };
+    await make("Won", won.id);
+    const back = await make("Back to open", open.id);
+    await make("Lost", lost.id);
+    await make("By hand", null);
+    await make("Trial", null, { status: "DEMO", trialStartsAt: new Date("2026-12-01"), trialEndsAt: new Date("2027-02-01") });
+    await make("Lead deleted", null, { sourceLeadId: "gone" });
+    const shown = async () => (await onlyWonBuildings(testPrisma, await listAccounts(testPrisma, su(admin)))).map((a) => a.name).sort();
+    expect(await shown()).toEqual(["By hand", "Lead deleted", "Won"]);
+    await testPrisma.lead.update({ where: { id: back }, data: { stageId: won.id } });
+    expect(await shown()).toEqual(["Back to open", "By hand", "Lead deleted", "Won"]);
+  });
+});

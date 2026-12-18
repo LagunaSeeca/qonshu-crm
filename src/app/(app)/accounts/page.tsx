@@ -6,7 +6,7 @@ import { getSessionUser } from "@/lib/auth/session";
 import { prisma } from "@/db/client";
 import { can, isAdmin } from "@/lib/auth/guards";
 import { canEditReadableAccount } from "@/lib/tenant/scope";
-import { listAccountsForView } from "@/lib/tenant/accounts";
+import { listAccountsForView, onlyWonBuildings } from "@/lib/tenant/accounts";
 import { loadOwnerOptions, loadTeams, type OwnerOption } from "../_lib/pickers";
 import { AccountCreate } from "./AccountCreate";
 import { AccountTable, type AccountRow } from "./AccountTable";
@@ -38,7 +38,7 @@ export default async function AccountsPage({ searchParams }: { searchParams: Pro
   const canCreate = can(user, "edit_accounts");
   const teams = canCreate ? await loadTeams(user) : [];
   const [accounts, owners] = await Promise.all([
-    listAccountsForView(prisma, user, { q: sp.q }),
+    listAccountsForView(prisma, user, { q: sp.q }).then((all) => onlyWonBuildings(prisma, all)),
     canCreate ? loadOwnerOptions(user, teams) : Promise.resolve([] as OwnerOption[]),
   ]);
 
